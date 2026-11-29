@@ -22,6 +22,8 @@ package io.jawk.intermediate;
  * ╲╱╲╱╲╱╲╱╲╱╲╱╲╱╲╱╲╱╲╱╲╱╲╱╲╱╲╱╲╱╲╱╲╱╲╱╲╱╲╱
  */
 
+import java.io.IOException;
+import java.io.ObjectInputStream;
 import java.io.PrintStream;
 import java.io.Serializable;
 import java.util.ArrayDeque;
@@ -2970,11 +2972,10 @@ public class AwkTuples implements Serializable {
 	private boolean metadataFrozen;
 
 	/**
-	 * Global layout of this tuple stream, built on first use once the metadata
-	 * is frozen. It is derived from the offset map, so it is not serialized.
-	 * The layout is immutable (final fields only), which makes it safe to
-	 * publish through this plain field: a thread reads either {@code null} and
-	 * builds an equivalent layout, or a fully built one.
+	 * Global layout of this tuple stream, built when the metadata is frozen,
+	 * before the compiled tuples are exposed, and never changed afterwards. It
+	 * is derived from the tuples and the offset map, so it is not serialized:
+	 * deserialization builds it again.
 	 */
 	private transient GlobalVariableLayout globalVariableLayout;
 
@@ -3028,13 +3029,50 @@ public class AwkTuples implements Serializable {
 		globalVarOffsetMap = freezeMap(globalVarOffsetMap);
 		globalVarAarrayMap = freezeMap(globalVarAarrayMap);
 		functionNames = freezeSet(functionNames);
+		globalVariableLayout = buildGlobalVariableLayout();
 		metadataFrozen = true;
 	}
 
 	/**
+	 * Builds the global layout from the {@code SET_NUM_GLOBALS} tuple of this
+	 * stream and the offset map.
+	 *
+	 * @return the layout, or {@code null} when this stream does not set its
+	 *         number of globals
+	 */
+	private GlobalVariableLayout buildGlobalVariableLayout() {
+		for (Tuple tuple : queue) {
+			if (tuple.getOpcode() == Opcode.SET_NUM_GLOBALS) {
+				return GlobalVariableLayout.of((int) ((Tuple.CountTuple) tuple).getCount(), globalVarOffsetMap);
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * Restores the transient global layout of deserialized frozen tuples.
+	 *
+	 * @param in stream to read this object from
+	 * @throws IOException if reading fails
+	 * @throws ClassNotFoundException if a serialized class cannot be found
+	 */
+	private void readObject(ObjectInputStream in) throws IOException, ClassNotFoundException {
+		in.defaultReadObject();
+		if (metadataFrozen) {
+			globalVariableLayout = buildGlobalVariableLayout();
+		}
+	}
+
+	/**
 	 * Returns the layout of the {@code numGlobals} global variables of this
-	 * tuple stream. Once the metadata is frozen, the layout is built only once
-	 * and the same immutable instance is returned to every caller.
+	 * tuple stream. Frozen tuples return the same immutable instance to every
+	 * caller, on any thread: it is built once, when the metadata is frozen.
+	 * Tuples that are not frozen yet, and a {@code numGlobals} that is not the
+	 * one of this stream, get a new layout on each call.
+	 * <p>
+	 * This is runtime plumbing between the tuple stream and the interpreter,
+	 * not an API for embedders.
+	 * </p>
 	 *
 	 * @param numGlobals number of global slots, as given by the
 	 *        {@code SET_NUM_GLOBALS} tuple of this stream
@@ -3044,9 +3082,6 @@ public class AwkTuples implements Serializable {
 		GlobalVariableLayout layout = globalVariableLayout;
 		if (layout == null || layout.size() != numGlobals) {
 			layout = GlobalVariableLayout.of(numGlobals, globalVarOffsetMap);
-			if (metadataFrozen) {
-				globalVariableLayout = layout;
-			}
 		}
 		return layout;
 	}

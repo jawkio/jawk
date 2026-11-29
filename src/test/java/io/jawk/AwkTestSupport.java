@@ -126,6 +126,87 @@ public final class AwkTestSupport {
 	}
 
 	/**
+	 * Describes a plain execution of an AWK program, as one of the runs of
+	 * {@link AwkTestBuilder#runsOnSharedRuntime(SharedRuntimeRun...)}. Its
+	 * output is appended to the output of the test.
+	 *
+	 * @param script AWK program to execute
+	 * @param stdin standard-input text of the execution
+	 * @return the run
+	 */
+	public static SharedRuntimeRun executeRun(String script, String stdin) {
+		return new SharedRuntimeRun(SharedRuntimeRun.Kind.EXECUTE, script, stdin);
+	}
+
+	/**
+	 * Describes an execution of an AWK program that keeps the globals of the
+	 * shared runtime, as one of the runs of
+	 * {@link AwkTestBuilder#runsOnSharedRuntime(SharedRuntimeRun...)}. Its
+	 * output is appended to the output of the test.
+	 *
+	 * @param script AWK program to execute
+	 * @param stdin standard-input text of the execution
+	 * @return the run
+	 */
+	public static SharedRuntimeRun persistentRun(String script, String stdin) {
+		return new SharedRuntimeRun(SharedRuntimeRun.Kind.PERSISTENT, script, stdin);
+	}
+
+	/**
+	 * Describes the evaluation of an AWK expression against one record, from a
+	 * fresh eval state, as one of the runs of
+	 * {@link AwkTestBuilder#runsOnSharedRuntime(SharedRuntimeRun...)}. The value
+	 * of the expression is appended to the output of the test, as one line.
+	 *
+	 * @param expression AWK expression to evaluate
+	 * @param record record exposed as {@code $0}
+	 * @return the run
+	 */
+	public static SharedRuntimeRun evalRun(String expression, String record) {
+		return new SharedRuntimeRun(SharedRuntimeRun.Kind.EVAL, expression, record);
+	}
+
+	/**
+	 * Describes the evaluation of an AWK expression against the state the
+	 * previous run left in the shared runtime (same record, same globals), as
+	 * one of the runs of
+	 * {@link AwkTestBuilder#runsOnSharedRuntime(SharedRuntimeRun...)}. The value
+	 * of the expression is appended to the output of the test, as one line.
+	 *
+	 * @param expression AWK expression to evaluate
+	 * @return the run
+	 */
+	public static SharedRuntimeRun evalAgainRun(String expression) {
+		return new SharedRuntimeRun(SharedRuntimeRun.Kind.EVAL_AGAIN, expression, null);
+	}
+
+	/**
+	 * One run of a sequence executed on a single reused runtime. Instances are
+	 * created with {@link #executeRun(String, String)},
+	 * {@link #persistentRun(String, String)}, {@link #evalRun(String, String)}
+	 * and {@link #evalAgainRun(String)}.
+	 */
+	public static final class SharedRuntimeRun {
+
+		private enum Kind {
+			EXECUTE,
+			PERSISTENT,
+			EVAL,
+			EVAL_AGAIN
+		}
+
+		private final Kind kind;
+		private final String source;
+		private final String input;
+
+		private SharedRuntimeRun(Kind kind, String source, String input) {
+			this.kind = kind;
+			this.source = source;
+			this.input = input;
+		}
+	}
+
+	/**
 	 * Returns the shared temporary directory that builders use when a test opts
 	 * into creating temporary files. Tests can reference this value directly when
 	 * they need deterministic paths outside the per-test sandbox.
@@ -411,6 +492,7 @@ public final class AwkTestSupport {
 		private Reader scriptReader;
 		private Path scriptPath;
 		private final List<String> sharedRuntimeInputs = new ArrayList<>();
+		private final List<SharedRuntimeRun> sharedRuntimeRuns = new ArrayList<>();
 		private Function<Appendable, AwkSink> sinkFactory;
 
 		private AwkTestBuilder(String description) {
@@ -597,6 +679,31 @@ public final class AwkTestSupport {
 			return this;
 		}
 
+		/**
+		 * Runs a sequence of programs and expressions on a single reused runtime,
+		 * and captures the output of all of them in order: the output of each
+		 * executed program, and the value of each evaluated expression as one
+		 * line. This is how a test exercises the state a runtime carries, or must
+		 * not carry, from one program or expression to another. The same source
+		 * text is compiled only once, so that a repeated run reuses the very same
+		 * compiled program or expression. The builder needs no
+		 * {@link #script(String)} then. Placeholders in the sources and inputs are
+		 * resolved as usual; operands and pre-assigned variables apply to the
+		 * executed programs.
+		 *
+		 * @param runs runs to perform, in order
+		 * @return this builder for method chaining
+		 * @throws IllegalArgumentException when no run is supplied
+		 */
+		public AwkTestBuilder runsOnSharedRuntime(SharedRuntimeRun... runs) {
+			if (runs == null || runs.length == 0) {
+				throw new IllegalArgumentException("At least one run is required");
+			}
+			sharedRuntimeRuns.clear();
+			sharedRuntimeRuns.addAll(Arrays.asList(runs));
+			return this;
+		}
+
 		@Override
 		protected AwkTestCase buildTestCase(
 				TestLayout layout,
@@ -621,6 +728,7 @@ public final class AwkTestSupport {
 					scriptReader,
 					scriptPath,
 					sharedRuntimeInputs,
+					sharedRuntimeRuns,
 					sinkFactory);
 		}
 	}
@@ -1210,13 +1318,14 @@ public final class AwkTestSupport {
 		private final Reader scriptReader;
 		private final Path scriptPath;
 		private final List<String> sharedRuntimeInputs;
+		private final List<SharedRuntimeRun> sharedRuntimeRuns;
 		private final Function<Appendable, AwkSink> sinkFactory;
 
 		AwkTestCase(TestLayout layout, Map<String, String> fileContents, Map<String, String> symbolicLinks,
 				List<String> operandSpecs, List<String> pathPlaceholders, PlatformRequirement platformRequirement,
 				Map<String, Object> preAssignments, Awk customAwk, List<JawkExtension> extensions, InputSource inputSource,
 				Reader scriptReader, Path scriptPath, List<String> sharedRuntimeInputs,
-				Function<Appendable, AwkSink> sinkFactory) {
+				List<SharedRuntimeRun> sharedRuntimeRuns, Function<Appendable, AwkSink> sinkFactory) {
 			super(layout, fileContents, symbolicLinks, operandSpecs, pathPlaceholders, platformRequirement);
 			this.preAssignments = new LinkedHashMap<>(preAssignments);
 			this.customAwk = customAwk;
@@ -1225,6 +1334,7 @@ public final class AwkTestSupport {
 			this.scriptReader = scriptReader;
 			this.scriptPath = scriptPath;
 			this.sharedRuntimeInputs = new ArrayList<>(sharedRuntimeInputs);
+			this.sharedRuntimeRuns = new ArrayList<>(sharedRuntimeRuns);
 			this.sinkFactory = sinkFactory;
 		}
 
@@ -1241,6 +1351,9 @@ public final class AwkTestSupport {
 				awk = new Awk(extensions);
 			}
 			StringBuilder out = new StringBuilder();
+			if (!sharedRuntimeRuns.isEmpty()) {
+				return executeRunsOnSharedRuntime(awk, env, out);
+			}
 			AwkProgram program;
 			if (scriptPath != null) {
 				try (BufferedReader reader = Files.newBufferedReader(scriptPath, StandardCharsets.UTF_8)) {
@@ -1309,6 +1422,60 @@ public final class AwkTestSupport {
 				for (InputSource source : sources) {
 					try {
 						avm.execute(program, source, resolvedOperands(env), preAssignments);
+					} catch (ExitException ex) {
+						exitCode = ex.getCode();
+						break;
+					}
+				}
+			}
+			return new ActualResult(out.toString(), "", exitCode);
+		}
+
+		/**
+		 * Performs the configured runs on a single reused runtime, collecting the
+		 * output of every executed program and the value of every evaluated
+		 * expression in order.
+		 *
+		 * @param awk engine owning the runtime settings and extensions
+		 * @param env execution environment used to resolve placeholders
+		 * @param out buffer collecting the output of all runs
+		 * @return the captured result
+		 * @throws Exception when a run fails unexpectedly
+		 */
+		private ActualResult executeRunsOnSharedRuntime(Awk awk, ExecutionEnvironment env, StringBuilder out)
+				throws Exception {
+			int exitCode = 0;
+			Map<String, AwkProgram> programs = new LinkedHashMap<>();
+			Map<String, AwkExpression> expressions = new LinkedHashMap<>();
+			try (AVM avm = awk.createAvm()) {
+				avm.setAwkSink(sinkFactory == null ? AwkSink.from(out) : sinkFactory.apply(out));
+				for (SharedRuntimeRun run : sharedRuntimeRuns) {
+					String source = env.resolveScript(run.source);
+					if (run.kind == SharedRuntimeRun.Kind.EVAL || run.kind == SharedRuntimeRun.Kind.EVAL_AGAIN) {
+						AwkExpression expression = expressions.get(source);
+						if (expression == null) {
+							expression = awk.compileExpression(source);
+							expressions.put(source, expression);
+						}
+						if (run.kind == SharedRuntimeRun.Kind.EVAL) {
+							avm.prepareForEval(env.resolve(run.input));
+						}
+						out.append(avm.eval(expression)).append('\n');
+						continue;
+					}
+					AwkProgram program = programs.get(source);
+					if (program == null) {
+						program = awk.compile(source);
+						programs.put(source, program);
+					}
+					InputStream stream = new ByteArrayInputStream(env.resolve(run.input).getBytes(StandardCharsets.UTF_8));
+					InputSource runInput = new StreamInputSource(stream, avm, avm.getJrt());
+					try {
+						if (run.kind == SharedRuntimeRun.Kind.PERSISTENT) {
+							avm.executePersistingGlobals(program, runInput, resolvedOperands(env), preAssignments);
+						} else {
+							avm.execute(program, runInput, resolvedOperands(env), preAssignments);
+						}
 					} catch (ExitException ex) {
 						exitCode = ex.getCode();
 						break;

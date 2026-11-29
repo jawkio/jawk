@@ -37,6 +37,11 @@ import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
  * {@link AwkTuples#getGlobalVariableLayout(int)}) and shared, read-only, by
  * every runtime that executes it, on any thread.
  * </p>
+ * <p>
+ * This class is runtime plumbing between the tuple stream and the
+ * interpreter. It is public only because they live in different packages: it
+ * is not an API for embedders, and may change in any release.
+ * </p>
  */
 public final class GlobalVariableLayout {
 

@@ -36,7 +36,12 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import org.junit.Test;
 import io.jawk.Awk;
 import io.jawk.AwkExpression;
@@ -117,6 +122,33 @@ public class GlobalVariableLayoutTest {
 
 		assertSame(layout, program.getGlobalVariableLayout(numGlobals));
 		assertTrue(layout.getOffsetsByName().containsKey("total"));
+	}
+
+	@Test
+	public void concurrentFirstUsesGetTheSameLayout() throws Exception {
+		int threads = 8;
+		ExecutorService executor = Executors.newFixedThreadPool(threads);
+		try {
+			for (int round = 0; round < 50; round++) {
+				AwkExpression expression = new Awk().compileExpression("total + count");
+				int numGlobals = numGlobals(expression);
+				CountDownLatch start = new CountDownLatch(1);
+				List<Future<GlobalVariableLayout>> results = new ArrayList<Future<GlobalVariableLayout>>();
+				for (int i = 0; i < threads; i++) {
+					results.add(executor.submit(() -> {
+						start.await();
+						return expression.getGlobalVariableLayout(numGlobals);
+					}));
+				}
+				start.countDown();
+				GlobalVariableLayout expected = results.get(0).get();
+				for (Future<GlobalVariableLayout> result : results) {
+					assertSame(expected, result.get());
+				}
+			}
+		} finally {
+			executor.shutdownNow();
+		}
 	}
 
 	@Test

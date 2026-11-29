@@ -2638,16 +2638,15 @@ public class AVM implements VariableManager, Closeable {
 	 * Ties a failure of the interpreter loop to its source line. A value
 	 * refused by strict numbers keeps its type, so that the caller of
 	 * {@code eval()} or {@code execute()} can catch it and read the value.
+	 * The located exception has no stack trace of its own, which would only
+	 * show the interpreter loop: its cause keeps the trace of the failure,
+	 * when that one has any (see #679).
 	 */
 	private static AwkRuntimeException atLine(int lineNumber, RuntimeException re) {
 		if (re instanceof AwkNumberFormatException) {
-			AwkNumberFormatException located = new AwkNumberFormatException(
-					lineNumber,
-					((AwkNumberFormatException) re).getValue());
-			located.initCause(re);
-			return located;
+			return new AwkNumberFormatException(lineNumber, ((AwkNumberFormatException) re).getValue(), re);
 		}
-		return new AwkRuntimeException(lineNumber, re.getMessage(), re);
+		return new AwkRuntimeException(lineNumber, re.getMessage(), re, false);
 	}
 
 	// The exec* helpers below are extracted from executeTuples on purpose:

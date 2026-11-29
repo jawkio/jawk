@@ -20,6 +20,13 @@ released version automatically via .github/scripts/stamp-behavior-changes.sh.
 
 ## Unreleased
 
+- An `AwkNumberFormatException` no longer has a stack trace, and neither has the
+  `AwkRuntimeException` that reports the line of a failure of the script: `getStackTrace()` is
+  empty for both, and a logger prints no frame for them. Their types, messages, line numbers and
+  `getValue()` are unchanged, and `getCause()` still returns the original exception, with its
+  stack trace when it has one. The output of the command line is unchanged. A value refused by
+  strict numbers used to fill two stack traces, which was most of the cost of the refusal
+  ([#679](https://github.com/jawkio/jawk/issues/679)).
 - In sandbox mode (`SandboxedAwk` and `-S`), `ENVIRON` is now empty: a sandboxed script or
   expression can no longer read the environment variables of the process, and `strftime()` and
   `mktime()` use the default time zone unless `ENVIRON["TZ"]` is set. A host that passes its own

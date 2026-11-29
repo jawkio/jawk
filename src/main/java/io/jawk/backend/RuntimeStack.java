@@ -166,8 +166,9 @@ class RuntimeStack {
 
 	/**
 	 * Stores a value in the global of the given name, and adds a global of that
-	 * name when there is none. A {@code null} or uninitialized value adds
-	 * nothing: a global that was only read, never assigned, needs no slot.
+	 * name when there is none. A {@code null} value adds nothing: a global
+	 * that was never read nor assigned needs no slot. An uninitialized value
+	 * does add one, because it may have been assigned (<code>x = unset</code>).
 	 *
 	 * @param name name of the global
 	 * @param value its value
@@ -179,7 +180,7 @@ class RuntimeStack {
 			named[offset.intValue()] = value;
 			return;
 		}
-		if (value == null || value instanceof UninitializedObject) {
+		if (value == null) {
 			return;
 		}
 		int count = named == null ? 0 : named.length;

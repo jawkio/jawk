@@ -3772,6 +3772,15 @@ public class AVM implements VariableManager, Closeable {
 
 		private void validateGlobalType(String name, Object value) {
 			Boolean array = globalVariableArrays == null ? null : globalVariableArrays.get(name);
+			if (array == null && isRetainedGlobal(name)) {
+				// the script does not name this retained global: its value tells its type
+				Object retained = runtimeStack.getGlobalVariable(name);
+				if (retained instanceof Map) {
+					array = Boolean.TRUE;
+				} else if (retained != null && !(retained instanceof UninitializedObject)) {
+					array = Boolean.FALSE;
+				}
+			}
 			if (Boolean.TRUE.equals(array) && !(value instanceof Map)) {
 				throw new AwkRuntimeException("Attempting to use array `" + name + "' in a scalar context.");
 			}

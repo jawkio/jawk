@@ -125,12 +125,12 @@ public class RuntimeStackGlobalFrameTest {
 		stack.setGlobalVariable("a", "A");
 
 		stack.retainGlobalVariable("unassigned", null);
-		stack.retainGlobalVariable("onlyRead", RuntimeStack.BLANK);
 		assertFalse(stack.hasGlobalVariable("unassigned"));
-		assertFalse(stack.hasGlobalVariable("onlyRead"));
 		assertEquals(1, stack.getNumGlobals().length);
 
 		stack.retainGlobalVariable("b", "B");
+		// an uninitialized value may have been assigned: it gets a slot
+		stack.retainGlobalVariable("c", RuntimeStack.BLANK);
 		stack.retainGlobalVariable("c", "C");
 
 		assertArrayEquals(new Object[] { "A", "B", "C" }, stack.getNumGlobals());

@@ -201,6 +201,16 @@ public class AwkEvalPersistingGlobalsTest {
 	}
 
 	@Test
+	public void symtabCannotReplaceRetainedArrayWithScalar() throws Exception {
+		AwkTestSupport.awkTest("SYMTAB preserves the type of an array that the expression does not name")
+				.script(PREPARE_SCRIPT)
+				.stdin(PREPARE_INPUT)
+				.evalPersistingGlobals("(SYMTAB[$1] = $2)", "temp 5")
+				.expectThrow(AwkRuntimeException.class)
+				.runAndAssert();
+	}
+
+	@Test
 	public void failingExpressionThrows() throws Exception {
 		AwkTestSupport.awkTest("An array of the program used as a scalar is refused")
 				.script(PREPARE_SCRIPT)
@@ -263,8 +273,9 @@ public class AwkEvalPersistingGlobalsTest {
 	}
 
 	@Test
-	public void snapshotHoldsWhatExpressionsAssignedNotWhatTheyOnlyRead() throws Exception {
-		AwkExpression assign = AWK.compileExpression("(fresh = 7) + onlyRead");
+	public void snapshotHoldsEveryGlobalThatExpressionUsed() throws Exception {
+		// an uninitialized value is retained too: it may have been assigned
+		AwkExpression assign = AWK.compileExpression("(fresh = 7) + (blank = unset) + (0 && skipped)");
 
 		try (AVM avm = AWK.createAvm()) {
 			retainNameAndTemp(avm);
@@ -272,10 +283,12 @@ public class AwkEvalPersistingGlobalsTest {
 			Map<String, Object> snapshot = avm.snapshotPersistentMemory();
 			assertEquals(7L, JRT.toLong(snapshot.get("fresh")));
 			assertEquals("srv", snapshot.get("name"));
-			assertFalse(snapshot.containsKey("onlyRead"));
+			assertTrue(snapshot.containsKey("blank"));
+			assertTrue(snapshot.containsKey("unset"));
+			// never read nor assigned
+			assertFalse(snapshot.containsKey("skipped"));
 			assertFalse(snapshot.containsKey("NR"));
 			assertFalse(snapshot.containsKey("ENVIRON"));
-			assertNull(avm.getVariable("onlyRead"));
 		}
 	}
 

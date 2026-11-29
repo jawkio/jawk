@@ -152,6 +152,40 @@ public class StrictNumbersTest {
 			JRT.requireNumber(value);
 			return JRT.toDouble(value) * 2;
 		}
+
+		/**
+		 * Reports that there is no value, with an exception that has no stack
+		 * trace and is the same instance every time.
+		 *
+		 * @return never
+		 */
+		@JawkFunction("noValue")
+		public Object noValue() {
+			throw NO_VALUE;
+		}
+
+		/**
+		 * Fails as a function with a bug does.
+		 *
+		 * @return never
+		 */
+		@JawkFunction("broken")
+		public Object broken() {
+			throw new IllegalStateException("broken extension");
+		}
+	}
+
+	/** What an extension throws to mean "no value": created once, without a stack trace. */
+	private static final RuntimeException NO_VALUE = new StacklessException("no value");
+
+	/** An exception without a stack trace. */
+	private static final class StacklessException extends RuntimeException {
+
+		private static final long serialVersionUID = 1L;
+
+		StacklessException(String message) {
+			super(message, null, false, false);
+		}
 	}
 
 	private static Awk awk(boolean strict, boolean optimize) {
@@ -616,6 +650,121 @@ public class StrictNumbersTest {
 		assertEquals(-1, new AwkNumberFormatException("x").getLineNumber());
 		assertEquals(7, new AwkNumberFormatException(7, null).getLineNumber());
 		assertEquals("An unassigned value is not a number", new AwkNumberFormatException(null).getMessage());
+	}
+
+	@Test
+	public void testARefusalFillsNoStackTrace() throws Exception {
+		// From an expression and from a script: neither the located exception
+		// nor the one JRT threw first has a stack trace (#679)
+		AwkNumberFormatException fromExpression = assertExpressionRefused("$3 * 2", NOT_A_NUMBER);
+		AwkNumberFormatException fromScript = assertScriptRefused("BEGIN { x = 1 }\n{ print $3 * 2 }", NOT_A_NUMBER);
+		for (AwkNumberFormatException located : Arrays.asList(fromExpression, fromScript)) {
+			assertEquals("\"" + NOT_A_NUMBER + "\" is not a number", located.getMessage());
+			assertEquals(0, located.getStackTrace().length);
+			assertSame(AwkNumberFormatException.class, located.getCause().getClass());
+			AwkNumberFormatException first = (AwkNumberFormatException) located.getCause();
+			assertEquals(located.getMessage(), first.getMessage());
+			assertEquals(NOT_A_NUMBER, first.getValue());
+			assertEquals(-1, first.getLineNumber());
+			assertEquals(0, first.getStackTrace().length);
+			assertNull(first.getCause());
+		}
+		assertEquals(1, fromExpression.getLineNumber());
+		assertEquals(2, fromScript.getLineNumber());
+	}
+
+	@Test
+	public void testNumberFormatExceptionHasNoStackTrace() {
+		AwkNumberFormatException unlocated = new AwkNumberFormatException("x");
+		assertEquals("\"x\" is not a number", unlocated.getMessage());
+		assertEquals("x", unlocated.getValue());
+		assertEquals(-1, unlocated.getLineNumber());
+		assertNull(unlocated.getCause());
+		assertEquals(0, unlocated.getStackTrace().length);
+
+		AwkNumberFormatException located = new AwkNumberFormatException(7, "x", unlocated);
+		assertEquals("\"x\" is not a number", located.getMessage());
+		assertEquals("x", located.getValue());
+		assertEquals(7, located.getLineNumber());
+		assertSame(unlocated, located.getCause());
+		assertEquals(0, located.getStackTrace().length);
+
+		assertEquals(0, new AwkNumberFormatException(7, null).getStackTrace().length);
+		try {
+			JRT.requireNumber("12 W");
+			fail("12 W must be refused");
+		} catch (AwkNumberFormatException e) {
+			assertEquals("12 W", e.getValue());
+			assertEquals(0, e.getStackTrace().length);
+		}
+	}
+
+	@Test
+	public void testRuntimeExceptionWithOrWithoutStackTrace() {
+		IllegalStateException cause = new IllegalStateException("cause");
+
+		AwkRuntimeException stackless = new AwkRuntimeException(3, "failure", cause, false);
+		assertEquals("failure", stackless.getMessage());
+		assertEquals(3, stackless.getLineNumber());
+		assertSame(cause, stackless.getCause());
+		assertEquals(0, stackless.getStackTrace().length);
+
+		AwkRuntimeException traced = new AwkRuntimeException(-1, "failure", null, true);
+		assertEquals(-1, traced.getLineNumber());
+		assertNull(traced.getCause());
+		assertTrue(traced.getStackTrace().length > 0);
+
+		// The other constructors fill a stack trace, as before
+		assertTrue(new AwkRuntimeException("failure").getStackTrace().length > 0);
+		assertTrue(new AwkRuntimeException("failure", cause).getStackTrace().length > 0);
+		assertTrue(new AwkRuntimeException(3, "failure").getStackTrace().length > 0);
+		assertTrue(new AwkRuntimeException(3, "failure", cause).getStackTrace().length > 0);
+	}
+
+	@Test
+	public void testAFailureIsLocatedWithoutASecondStackTrace() throws Exception {
+		for (boolean optimize : BOTH) {
+			// An extension that fails: the located exception has no stack
+			// trace, its cause keeps the one of the failure
+			AwkRuntimeException located = assertScriptFails("BEGIN { x = 1 }\n{ print broken() }", optimize);
+			assertSame(AwkRuntimeException.class, located.getClass());
+			assertEquals("broken extension", located.getMessage());
+			assertEquals(2, located.getLineNumber());
+			assertEquals(0, located.getStackTrace().length);
+			assertSame(IllegalStateException.class, located.getCause().getClass());
+			assertEquals("broken extension", located.getCause().getMessage());
+			assertEquals("broken", located.getCause().getStackTrace()[0].getMethodName());
+
+			// An extension that throws an exception without a stack trace:
+			// nothing fills one, and its exception is passed as it is
+			located = assertScriptFails("{ print noValue() }", optimize);
+			assertSame(AwkRuntimeException.class, located.getClass());
+			assertEquals("no value", located.getMessage());
+			assertEquals(1, located.getLineNumber());
+			assertEquals(0, located.getStackTrace().length);
+			assertSame(NO_VALUE, located.getCause());
+			assertEquals(0, NO_VALUE.getStackTrace().length);
+
+			// A failure of the runtime itself
+			located = assertScriptFails("function f(a) { a[1] = 1 }\nBEGIN { x = 1\n f(x) }", optimize);
+			assertSame(AwkRuntimeException.class, located.getClass());
+			assertEquals(0, located.getStackTrace().length);
+			assertSame(AwkRuntimeException.class, located.getCause().getClass());
+			assertEquals(located.getMessage(), located.getCause().getMessage());
+			assertTrue(located.getCause().getStackTrace().length > 0);
+		}
+	}
+
+	/** Runs a script on {@link #RECORD} and expects it to fail with an {@link AwkRuntimeException}. */
+	private static AwkRuntimeException assertScriptFails(String script, boolean optimize) throws Exception {
+		AwkTestSupport.TestResult result = AwkTestSupport.awkTest("Failure of " + script + mode(false, optimize))
+				.script(script)
+				.withAwk(awk(false, optimize))
+				.stdin(RECORD + "\n")
+				.expectThrow(AwkRuntimeException.class)
+				.run();
+		result.assertExpected();
+		return (AwkRuntimeException) result.thrownException();
 	}
 
 	@Test

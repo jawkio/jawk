@@ -22,7 +22,9 @@ package io.jawk;
  * ╲╱╲╱╲╱╲╱╲╱╲╱╲╱╲╱╲╱╲╱╲╱╲╱╲╱╲╱╲╱╲╱╲╱╲╱╲╱╲╱
  */
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotEquals;
 
 import org.junit.Test;
 import io.jawk.jrt.BSDRandom;
@@ -49,5 +51,52 @@ public class BSDRandomTest {
 		for (double expectedValue : expected) {
 			assertEquals(expectedValue, rng.nextDouble(), 1e-15);
 		}
+	}
+
+	@Test
+	public void testSeedIsReportedBeforeAnyValueIsDrawn() {
+		BSDRandom rng = new BSDRandom(1);
+		assertEquals(1, rng.getSeed());
+		rng.setSeed(42);
+		assertEquals(42, rng.getSeed());
+		rng.setSeed(0);
+		assertEquals(0, rng.getSeed());
+	}
+
+	@Test
+	public void testReseedingRestartsTheSequence() {
+		BSDRandom rng = new BSDRandom(1);
+		double[] first = draw(rng, 5);
+		// Several seedings in a row, with no value drawn in between: only the last one counts
+		rng.setSeed(7);
+		rng.setSeed(1);
+		assertArrayEquals(first, draw(rng, 5), 0.0);
+		assertEquals(1, rng.getSeed());
+	}
+
+	@Test
+	public void testReseedingAfterUseMatchesFreshGenerator() {
+		BSDRandom reused = new BSDRandom(1);
+		draw(reused, 100);
+		reused.setSeed(12345);
+		assertArrayEquals(draw(new BSDRandom(12345), 50), draw(reused, 50), 0.0);
+	}
+
+	@Test
+	public void testSeedZeroBehavesLikeSeedOne() {
+		assertArrayEquals(draw(new BSDRandom(1), 10), draw(new BSDRandom(0), 10), 0.0);
+	}
+
+	@Test
+	public void testDifferentSeedsGiveDifferentSequences() {
+		assertNotEquals(new BSDRandom(1).nextDouble(), new BSDRandom(2).nextDouble(), 0.0);
+	}
+
+	private static double[] draw(BSDRandom rng, int count) {
+		double[] values = new double[count];
+		for (int i = 0; i < count; i++) {
+			values[i] = rng.nextDouble();
+		}
+		return values;
 	}
 }

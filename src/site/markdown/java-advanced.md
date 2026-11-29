@@ -69,6 +69,36 @@ try (AVM avm = awk.createAvm()) {
 
 If you need to carry that retained global bank into another `AVM` instance, serialize `avm.snapshotPersistentMemory()` and later restore it with `restorePersistentMemory(...)` before the next `executePersistingGlobals(...)` call.
 
+## Evaluate Expressions Against the Globals of a Program
+
+A host can run a program once over a text, then evaluate many small expressions that read what the program extracted. `evalPersistingGlobals(...)` evaluates a compiled expression against the globals that the `AVM` retains, scalars and arrays:
+
+```java
+Awk awk = new Awk();
+AwkProgram prepare = awk.compile(
+        "/^Name: / { name = $2 }\n"
+        + "/^T / { temp[$2] = $3 }");
+AwkExpression label = awk.compileExpression("name \" \" temp[$1]");
+AwkExpression doubled = awk.compileExpression("temp[$1] * 2");
+
+try (AVM avm = awk.createAvm()) {
+    avm.setAwkSink(new AppendableAwkSink(new StringBuilder(), Locale.US));
+    // once: "Name: srv", "T cpu 40", "T disk 31"
+    avm.executePersistingGlobals(prepare, textSource);
+
+    // then once per row of a table
+    Object first = avm.evalPersistingGlobals(label, cpuRow);    // "srv 40"
+    Object second = avm.evalPersistingGlobals(doubled, diskRow); // 62
+}
+```
+
+- The expression reads the retained globals by name. A name that it uses and that no run has set is uninitialized, as in any AWK script.
+- What the expression assigns stays, as with `executePersistingGlobals(...)`: `count++` or `(seen[$1] = 1)` is visible to the next evaluation and to the next persisting execution, also when the evaluation fails after the assignment.
+- The variables of `AwkSettings.putVariable()` and the per-call overrides of `evalPersistingGlobals(expression, source, overrides)` are assigned before the evaluation to the variables of the same name that the expression uses, in place of their retained value. The others are left alone.
+- The special variables (`NR`, `NF`, `FS`, `RSTART`, ...) start from their defaults, as with `eval(...)`. `ARGV`, `ARGC` and `ENVIRON` are not retained either.
+- The retained globals are not copied: an evaluation only binds the variables that its expression uses, so its cost does not depend on how many globals the program left. An array is the same object for the program, for every expression, and for `getVariable(...)`.
+- `avm.getVariable(name)` reads a retained global by name after the evaluation. `clearPersistentGlobals()` drops the retained globals, and a plain `eval(...)` or `execute(...)` resets the runtime, retained globals included.
+
 ## Why Stateful Eval Is Powerful and Dangerous
 
 Raw repeated eval against one runtime is intentionally stateful:

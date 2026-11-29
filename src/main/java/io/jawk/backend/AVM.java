@@ -45,6 +45,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.WeakHashMap;
 import java.util.function.BiConsumer;
 import java.util.regex.Pattern;
 import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
@@ -210,6 +211,12 @@ public class AVM implements VariableManager, Closeable {
 	private InputSource resolvedInputSource;
 	private AwkExpression installedEvalExpression;
 	private boolean mergedGlobalLayoutActive;
+	/**
+	 * What {@link #evalPersistingGlobals(AwkExpression, InputSource, Map)} binds
+	 * for each expression it has evaluated. The keys are compared by identity
+	 * and held weakly, so that an expression the host drops is forgotten.
+	 */
+	private final Map<AwkExpression, RetainedGlobalBinding> retainedGlobalBindings = new WeakHashMap<>();
 
 	/** Optional extension-provided ordering for {@code for (index in array)} traversal. */
 	private ForInKeyOrder forInKeyOrder;
@@ -576,14 +583,97 @@ public class AVM implements VariableManager, Closeable {
 	}
 
 	/**
+	 * Evaluates a compiled expression against the user-defined globals that
+	 * this AVM retains, typically those a program left with
+	 * {@link #executePersistingGlobals(AwkProgram, InputSource)}.
+	 * <p>
+	 * See {@link #evalPersistingGlobals(AwkExpression, InputSource, Map)} for
+	 * the rules.
+	 * </p>
+	 *
+	 * @param expression compiled expression to evaluate
+	 * @param inputSource input source providing the current record
+	 * @return the resulting value
+	 * @throws IOException if evaluation fails
+	 */
+	public Object evalPersistingGlobals(AwkExpression expression, InputSource inputSource) throws IOException {
+		return evalPersistingGlobals(expression, inputSource, null);
+	}
+
+	/**
+	 * Evaluates a compiled expression against the user-defined globals that
+	 * this AVM retains, typically those a program left with
+	 * {@link #executePersistingGlobals(AwkProgram, InputSource)}, with per-call
+	 * variable overrides.
+	 * <ul>
+	 * <li>The expression reads the retained globals by name, scalars and
+	 * arrays. A name that it uses and that no run has set is uninitialized.</li>
+	 * <li>What the expression assigns stays, as with
+	 * {@link #executePersistingGlobals(AwkProgram, InputSource, List, Map)}: the
+	 * next evaluation and the next persisting execution see it, also when the
+	 * evaluation fails after the assignment.</li>
+	 * <li>The settings-level variables and the overrides are assigned before
+	 * the evaluation to the variables of the same name that the expression
+	 * uses, in place of their retained value. The others are left alone.</li>
+	 * <li>The special variables ({@code NR}, {@code NF}, {@code FS}, ...) start
+	 * from their defaults, as with
+	 * {@link #eval(AwkExpression, InputSource, Map)}.</li>
+	 * </ul>
+	 * <p>
+	 * The retained globals are not copied: the evaluation only binds the
+	 * variables that the expression uses, so that its cost does not depend on
+	 * how many globals are retained. {@link #getVariable(String)} reads the
+	 * retained globals by name afterwards, and
+	 * {@link #clearPersistentGlobals()} drops them.
+	 * </p>
+	 *
+	 * @param expression compiled expression to evaluate
+	 * @param inputSource input source providing the current record
+	 * @param variableOverrides additional variable assignments applied on top of
+	 *        the settings-level variables (may be {@code null})
+	 * @return the resulting value
+	 * @throws IOException if evaluation fails
+	 */
+	public Object evalPersistingGlobals(
+			AwkExpression expression,
+			InputSource inputSource,
+			Map<String, Object> variableOverrides)
+			throws IOException {
+		AwkExpression compiledExpression = Objects.requireNonNull(expression, "expression");
+		InputSource resolvedSource = Objects.requireNonNull(inputSource, "inputSource");
+		if (runtimeStack.isGlobalFrameBound()) {
+			throw new IllegalStateException("evalPersistingGlobals() cannot be called from the expression it evaluates.");
+		}
+		RetainedGlobalBinding binding = retainedGlobalBindingOf(compiledExpression);
+		resetTransientRuntimeState(Collections.<String>emptyList(), variableOverrides);
+		try {
+			installExpressionMetadata(compiledExpression);
+			bindRetainedGlobals(binding);
+			rebindResolvedInputSource(resolvedSource);
+
+			jrt.jrtCloseAll();
+			jrt.prepareForExecution(settings.getFieldSeparator(), settings.getDefaultRS());
+			if (!executionSpecialVariables.isEmpty()) {
+				jrt.applySpecialVariables(executionSpecialVariables);
+			}
+			jrt.consumeInputForEval(resolvedInputSource);
+			return eval(compiledExpression);
+		} finally {
+			unbindRetainedGlobals(binding);
+		}
+	}
+
+	/**
 	 * Clears the user-defined globals retained in the current runtime stack.
 	 * <p>
 	 * The next {@link #executePersistingGlobals(AwkProgram, InputSource, List, Map)}
-	 * call will therefore start from an empty persistent global bank.
+	 * or {@link #evalPersistingGlobals(AwkExpression, InputSource, Map)} call will
+	 * therefore start from an empty persistent global bank.
 	 */
 	public void clearPersistentGlobals() {
 		runtimeStack.clearGlobals();
 		mergedGlobalLayoutActive = false;
+		uninstallGlobalLayout();
 	}
 
 	/**
@@ -618,6 +708,7 @@ public class AVM implements VariableManager, Closeable {
 			applyGlobalsToStack(restoredGlobals);
 		}
 		mergedGlobalLayoutActive = false;
+		uninstallGlobalLayout();
 	}
 
 	// Offsets for globals that remain runtime-managed by the tuple stream.
@@ -865,6 +956,119 @@ public class AVM implements VariableManager, Closeable {
 		applyGlobalsToStack(basePersistentSeeds);
 		applyGlobalsToStack(executionUserSeeds);
 		mergedGlobalLayoutActive = true;
+	}
+
+	/**
+	 * The slots of one compiled expression that
+	 * {@link #evalPersistingGlobals(AwkExpression, InputSource, Map)} binds to
+	 * the retained globals: its user-defined globals, without the special
+	 * variables that never persist. Computed once per expression.
+	 */
+	private static final class RetainedGlobalBinding {
+		private final int frameLength;
+		private final String[] names;
+		private final int[] offsets;
+
+		private RetainedGlobalBinding(int frameLengthParam, String[] namesParam, int[] offsetsParam) {
+			this.frameLength = frameLengthParam;
+			this.names = namesParam;
+			this.offsets = offsetsParam;
+		}
+	}
+
+	/**
+	 * Returns the binding of the given expression to the retained globals,
+	 * computed on its first persisting evaluation on this AVM.
+	 *
+	 * @param compiledExpression expression about to be evaluated
+	 * @return the slots of the expression that hold persistent globals
+	 */
+	private RetainedGlobalBinding retainedGlobalBindingOf(AwkExpression compiledExpression) {
+		RetainedGlobalBinding binding = retainedGlobalBindings.get(compiledExpression);
+		if (binding == null) {
+			Map<String, Integer> offsetsByName = compiledExpression.getGlobalVariableOffsetMap();
+			int frameLength = offsetsByName.size();
+			List<String> names = new ArrayList<>();
+			List<Integer> offsets = new ArrayList<>();
+			for (Map.Entry<String, Integer> entry : offsetsByName.entrySet()) {
+				frameLength = Math.max(frameLength, entry.getValue().intValue() + 1);
+				if (isPersistentEligibleGlobal(entry.getKey())) {
+					names.add(entry.getKey());
+					offsets.add(entry.getValue());
+				}
+			}
+			int[] offsetArray = new int[offsets.size()];
+			for (int i = 0; i < offsetArray.length; i++) {
+				offsetArray[i] = offsets.get(i).intValue();
+			}
+			binding = new RetainedGlobalBinding(frameLength, names.toArray(new String[0]), offsetArray);
+			retainedGlobalBindings.put(compiledExpression, binding);
+		}
+		return binding;
+	}
+
+	/**
+	 * Gives the expression about to be evaluated a frame of its own layout,
+	 * where its user-defined globals hold the retained values of the same
+	 * name. The retained globals themselves stay where they are: only the
+	 * slots that the expression uses are bound.
+	 *
+	 * @param binding slots of the expression that hold persistent globals
+	 */
+	private void bindRetainedGlobals(RetainedGlobalBinding binding) {
+		Object[] frame = new Object[binding.frameLength];
+		for (int i = 0; i < binding.names.length; i++) {
+			frame[binding.offsets[i]] = runtimeStack.getGlobalVariable(binding.names[i]);
+		}
+		// Settings-level variables and per-call overrides replace the retained
+		// value, as they do before a persisting execution.
+		for (Map.Entry<String, Object> entry : executionInitialVariables.entrySet()) {
+			String name = entry.getKey();
+			Integer offset = globalVariableOffsets.get(name);
+			if (offset != null && isPersistentEligibleGlobal(name)) {
+				validateSeededGlobalName(name);
+				Object value = normalizeExternalVariableValue(entry.getValue());
+				validateSeededGlobalValue(name, value);
+				frame[offset.intValue()] = value;
+			}
+		}
+		runtimeStack.bindGlobalFrame(frame);
+	}
+
+	/**
+	 * Ends a persisting evaluation: stores what the expression left in its
+	 * user-defined globals back into the retained globals, which become the
+	 * globals of this AVM again.
+	 *
+	 * @param binding slots of the expression that hold persistent globals
+	 */
+	private void unbindRetainedGlobals(RetainedGlobalBinding binding) {
+		Object[] frame = runtimeStack.unbindGlobalFrame();
+		if (frame != null) {
+			for (int i = 0; i < binding.names.length; i++) {
+				runtimeStack.retainGlobalVariable(binding.names[i], frame[binding.offsets[i]]);
+			}
+		}
+		uninstallGlobalLayout();
+	}
+
+	/**
+	 * Forgets the global layout of the last script, when its offsets no longer
+	 * address the globals of the runtime stack: the retained globals were
+	 * put back after a persisting evaluation, cleared, or replaced by a
+	 * snapshot. The globals are read by name from then on (see
+	 * {@link #getVariable(String)}), until the next script installs its layout.
+	 */
+	private void uninstallGlobalLayout() {
+		environOffset = NULL_OFFSET;
+		argcOffset = NULL_OFFSET;
+		argvOffset = NULL_OFFSET;
+		symtabOffset = NULL_OFFSET;
+		globalVariableOffsets = null;
+		globalVariableArrays = null;
+		initializedEvalGlobalVariableOffsets = null;
+		initializedEvalGlobalVariableArrays = null;
+		installedEvalExpression = null;
 	}
 
 	/**
@@ -3294,7 +3498,14 @@ public class AVM implements VariableManager, Closeable {
 	private void execSetNumGlobals(CountTuple tuple) {
 		long numGlobals = tuple.getCount();
 		Object[] globals = runtimeStack.getNumGlobals();
-		if (mergedGlobalLayoutActive) {
+		if (runtimeStack.isGlobalFrameBound()) {
+			// evalPersistingGlobals() bound a frame of the layout of the expression,
+			// with the retained globals and the user variables already in it
+			if (globals == null || globals.length < numGlobals) {
+				throw new IllegalStateException("The frame of globals bound to the expression is too small.");
+			}
+			applyExecutionInitialVariablesToGlobalSlots(true);
+		} else if (mergedGlobalLayoutActive) {
 			if (!hasCompatiblePersistentGlobalLayout(numGlobals)) {
 				throw new IllegalStateException("AVM globals are already initialized for an incompatible persistent layout.");
 			}
@@ -4117,12 +4328,16 @@ public class AVM implements VariableManager, Closeable {
 		default:
 			break;
 		}
-		if (globalVariableOffsets == null) {
-			return executionInitialVariables.get(name);
-		}
-		Integer offsetObj = globalVariableOffsets.get(name);
+		Integer offsetObj = globalVariableOffsets == null ? null : globalVariableOffsets.get(name);
 		if (offsetObj != null) {
 			return runtimeStack.getVariable(offsetObj.intValue(), true);
+		}
+		// A global retained for the persisting executions and evaluations has no
+		// compiled offset when the current script does not use it, or when
+		// evalPersistingGlobals() has put the retained globals back: it is read
+		// by name.
+		if (isPersistentEligibleGlobal(name) && runtimeStack.hasGlobalVariable(name)) {
+			return runtimeStack.getGlobalVariable(name);
 		}
 		// Variables supplied through -v or the Java API but never referenced in
 		// the script have no compiled offset; they are still observable (e.g.

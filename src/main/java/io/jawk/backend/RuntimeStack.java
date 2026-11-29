@@ -41,6 +41,13 @@ class RuntimeStack {
 	private static final Object[] NULL_LOCALS_SENTINEL = new Object[0];
 
 	private Object[] globals = null;
+	/**
+	 * The globals kept aside while an expression frame is bound (see
+	 * {@link #bindGlobalFrame(Object[])}). The names of the globals are theirs,
+	 * not the frame's.
+	 */
+	private Object[] retainedGlobals = null;
+	private boolean globalFrameBound;
 	private List<String> globalNamesByOffset = Collections.emptyList();
 	private Map<String, Integer> globalOffsetsByName = Collections.emptyMap();
 	private Object[] locals = null;
@@ -67,6 +74,8 @@ class RuntimeStack {
 
 	void clearGlobals() {
 		globals = null;
+		retainedGlobals = null;
+		globalFrameBound = false;
 		globalNamesByOffset = Collections.emptyList();
 		globalOffsetsByName = Collections.emptyMap();
 	}
@@ -111,15 +120,94 @@ class RuntimeStack {
 		setGlobalLayoutMetadata(namesByOffset);
 	}
 
+	/**
+	 * Makes the given frame the globals that the tuples address by offset, and
+	 * keeps the current globals aside until {@link #unbindGlobalFrame()}.
+	 * <p>
+	 * The frame has the layout of one compiled expression, so that the
+	 * expression runs on a few slots instead of on a copy of all the globals.
+	 * While it is bound, the methods that take a name ({@link #hasGlobalVariable},
+	 * {@link #getGlobalVariable}, {@link #setGlobalVariable},
+	 * {@link #snapshotGlobalVariables}) still address the globals kept aside.
+	 * </p>
+	 *
+	 * @param frame the slots of the expression, already filled
+	 */
+	void bindGlobalFrame(Object[] frame) {
+		if (globalFrameBound) {
+			throw new IllegalStateException("A frame of globals is already bound.");
+		}
+		retainedGlobals = globals;
+		globals = frame;
+		globalFrameBound = true;
+	}
+
+	/**
+	 * Puts back the globals that {@link #bindGlobalFrame(Object[])} kept aside.
+	 *
+	 * @return the frame that was bound, or {@code null} when none was (the
+	 *         globals were cleared in the meantime, for example)
+	 */
+	Object[] unbindGlobalFrame() {
+		if (!globalFrameBound) {
+			return null;
+		}
+		Object[] frame = globals;
+		globals = retainedGlobals;
+		retainedGlobals = null;
+		globalFrameBound = false;
+		return frame;
+	}
+
+	boolean isGlobalFrameBound() {
+		return globalFrameBound;
+	}
+
+	/**
+	 * Stores a value in the global of the given name, and adds a global of that
+	 * name when there is none. A {@code null} or uninitialized value adds
+	 * nothing: a global that was only read, never assigned, needs no slot.
+	 *
+	 * @param name name of the global
+	 * @param value its value
+	 */
+	void retainGlobalVariable(String name, Object value) {
+		Integer offset = globalOffsetsByName.get(name);
+		Object[] named = namedGlobals();
+		if (offset != null) {
+			named[offset.intValue()] = value;
+			return;
+		}
+		if (value == null || value instanceof UninitializedObject) {
+			return;
+		}
+		int count = named == null ? 0 : named.length;
+		Object[] grown = new Object[count + 1];
+		List<String> names = new ArrayList<String>(count + 1);
+		for (int i = 0; i < count; i++) {
+			grown[i] = named[i];
+			names.add(getGlobalName(i));
+		}
+		grown[count] = value;
+		names.add(name);
+		if (globalFrameBound) {
+			retainedGlobals = grown;
+		} else {
+			globals = grown;
+		}
+		setGlobalLayoutMetadata(names);
+	}
+
 	Map<String, Object> snapshotGlobalVariables() {
 		Map<String, Object> snapshot = new LinkedHashMap<String, Object>();
-		if (globals == null) {
+		Object[] named = namedGlobals();
+		if (named == null) {
 			return snapshot;
 		}
-		for (int i = 0; i < globals.length && i < globalNamesByOffset.size(); i++) {
+		for (int i = 0; i < named.length && i < globalNamesByOffset.size(); i++) {
 			String name = globalNamesByOffset.get(i);
 			if (name != null) {
-				snapshot.put(name, globals[i]);
+				snapshot.put(name, named[i]);
 			}
 		}
 		return snapshot;
@@ -131,14 +219,24 @@ class RuntimeStack {
 
 	Object getGlobalVariable(String name) {
 		Integer offset = globalOffsetsByName.get(name);
-		return offset == null ? null : globals[offset.intValue()];
+		return offset == null ? null : namedGlobals()[offset.intValue()];
 	}
 
 	void setGlobalVariable(String name, Object value) {
 		Integer offset = globalOffsetsByName.get(name);
 		if (offset != null) {
-			globals[offset.intValue()] = value;
+			namedGlobals()[offset.intValue()] = value;
 		}
+	}
+
+	/**
+	 * Returns the globals that the names stand for: the ones kept aside while
+	 * an expression frame is bound, the current ones otherwise.
+	 *
+	 * @return the globals addressed by name, {@code null} when there are none
+	 */
+	private Object[] namedGlobals() {
+		return globalFrameBound ? retainedGlobals : globals;
 	}
 
 	String getGlobalName(int offset) {

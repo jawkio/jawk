@@ -2970,6 +2970,15 @@ public class AwkTuples implements Serializable {
 	private boolean metadataFrozen;
 
 	/**
+	 * Global layout of this tuple stream, built on first use once the metadata
+	 * is frozen. It is derived from the offset map, so it is not serialized.
+	 * The layout is immutable (final fields only), which makes it safe to
+	 * publish through this plain field: a thread reads either {@code null} and
+	 * builds an equivalent layout, or a fully built one.
+	 */
+	private transient GlobalVariableLayout globalVariableLayout;
+
+	/**
 	 * Accept a {variable_name -&gt; offset} mapping such that global variables can be
 	 * assigned while processing name=value and filename command-line arguments.
 	 *
@@ -3020,6 +3029,26 @@ public class AwkTuples implements Serializable {
 		globalVarAarrayMap = freezeMap(globalVarAarrayMap);
 		functionNames = freezeSet(functionNames);
 		metadataFrozen = true;
+	}
+
+	/**
+	 * Returns the layout of the {@code numGlobals} global variables of this
+	 * tuple stream. Once the metadata is frozen, the layout is built only once
+	 * and the same immutable instance is returned to every caller.
+	 *
+	 * @param numGlobals number of global slots, as given by the
+	 *        {@code SET_NUM_GLOBALS} tuple of this stream
+	 * @return the immutable global layout
+	 */
+	public GlobalVariableLayout getGlobalVariableLayout(int numGlobals) {
+		GlobalVariableLayout layout = globalVariableLayout;
+		if (layout == null || layout.size() != numGlobals) {
+			layout = GlobalVariableLayout.of(numGlobals, globalVarOffsetMap);
+			if (metadataFrozen) {
+				globalVariableLayout = layout;
+			}
+		}
+		return layout;
 	}
 
 	/**

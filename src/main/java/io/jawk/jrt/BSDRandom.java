@@ -34,6 +34,11 @@ public class BSDRandom {
 	private int fptr;
 	private int rptr;
 	private int seed;
+	/**
+	 * {@code true} when {@link #seed} was recorded but the state table was not
+	 * built from it yet.
+	 */
+	private boolean seedPending;
 
 	/**
 	 * Creates a new generator with the specified seed.
@@ -47,12 +52,25 @@ public class BSDRandom {
 	/**
 	 * Seed the generator. A seed of {@code 0} is transformed to {@code 1}
 	 * as in the original implementation.
+	 * <p>
+	 * The seed is only recorded here: the state table is built when the next
+	 * value is requested, so seeding a generator that is never used costs
+	 * nothing. The sequence of values is the same as with an immediate seeding.
+	 * </p>
 	 *
 	 * @param newSeed New pseudo-random seed
 	 */
 	public final void setSeed(int newSeed) {
 		seed = newSeed;
-		int effectiveSeed = newSeed;
+		seedPending = true;
+	}
+
+	/**
+	 * Builds the state table from the recorded seed.
+	 */
+	private void applySeed() {
+		seedPending = false;
+		int effectiveSeed = seed;
 		if (effectiveSeed == 0) {
 			effectiveSeed = 1;
 		}
@@ -95,6 +113,9 @@ public class BSDRandom {
 	 * @return Next pseudo-random floating-point value
 	 */
 	public double nextDouble() {
+		if (seedPending) {
+			applySeed();
+		}
 		return ((double) nextInt()) / 2147483647.0;
 	}
 }

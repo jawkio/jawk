@@ -64,6 +64,7 @@ public class RuntimeStackGlobalFrameTest {
 		assertEquals("changed", frame[0]);
 		// the names still stand for the globals kept aside
 		assertTrue(stack.hasGlobalVariable("b"));
+		assertEquals(Arrays.asList("a", "b"), Arrays.asList(stack.getGlobalNames().toArray()));
 		assertEquals("B", stack.getGlobalVariable("b"));
 		stack.setGlobalVariable("b", "B2");
 		assertEquals("B2", stack.snapshotGlobalVariables().get("b"));

@@ -217,6 +217,11 @@ public class AVM implements VariableManager, Closeable {
 	 * and held weakly, so that an expression the host drops is forgotten.
 	 */
 	private final Map<AwkExpression, RetainedGlobalBinding> retainedGlobalBindings = new WeakHashMap<>();
+	/**
+	 * The global names of the last script, once its layout is uninstalled
+	 * (see {@link #uninstallGlobalLayout()}).
+	 */
+	private Set<String> detachedGlobalVariableNames = Collections.emptySet();
 
 	/** Optional extension-provided ordering for {@code for (index in array)} traversal. */
 	private ForInKeyOrder forInKeyOrder;
@@ -881,6 +886,7 @@ public class AVM implements VariableManager, Closeable {
 		initializedEvalGlobalVariableArrays = null;
 		installedEvalExpression = null;
 		mergedGlobalLayoutActive = false;
+		detachedGlobalVariableNames = Collections.emptySet();
 		runtimeStack.resetTransientState();
 		randomNumberGenerator.setSeed(1);
 
@@ -1058,8 +1064,14 @@ public class AVM implements VariableManager, Closeable {
 	 * put back after a persisting evaluation, cleared, or replaced by a
 	 * snapshot. The globals are read by name from then on (see
 	 * {@link #getVariable(String)}), until the next script installs its layout.
+	 * The names that the script declares are kept for
+	 * {@link #getGlobalVariableNames()}.
 	 */
 	private void uninstallGlobalLayout() {
+		if (globalVariableOffsets != null) {
+			// still what getGlobalVariableNames() answers
+			detachedGlobalVariableNames = globalVariableOffsets.keySet();
+		}
 		environOffset = NULL_OFFSET;
 		argcOffset = NULL_OFFSET;
 		argvOffset = NULL_OFFSET;
@@ -1291,6 +1303,18 @@ public class AVM implements VariableManager, Closeable {
 	 */
 	private boolean isPersistentEligibleGlobal(String name) {
 		return name != null && !isManagedSpecialVariable(name) && !NON_PERSISTENT_GLOBALS.contains(name);
+	}
+
+	/**
+	 * Returns whether the given name is a user-defined global that the runtime
+	 * stack retains for the persisting executions and evaluations. Such a
+	 * global is addressed by name when the current script has no slot for it.
+	 *
+	 * @param name global variable name
+	 * @return {@code true} when the runtime stack retains a global of that name
+	 */
+	private boolean isRetainedGlobal(String name) {
+		return isPersistentEligibleGlobal(name) && runtimeStack.hasGlobalVariable(name);
 	}
 
 	/**
@@ -3617,6 +3641,14 @@ public class AVM implements VariableManager, Closeable {
 			}
 			symtab.put(name, getVariable(name));
 		}
+		// the globals retained for the persisting executions and evaluations
+		// that this script has no slot for are symbols too
+		for (String name : runtimeStack.getGlobalNames()) {
+			if (isPersistentEligibleGlobal(name)
+					&& (globalVariableOffsets == null || !globalVariableOffsets.containsKey(name))) {
+				symtab.put(name, runtimeStack.getGlobalVariable(name));
+			}
+		}
 		// specials last: their accessors are authoritative even when the name
 		// also has a (possibly not yet materialized) global slot
 		for (String name : getSpecialVariableNames()) {
@@ -3645,6 +3677,9 @@ public class AVM implements VariableManager, Closeable {
 			Integer offset = globalVariableOffsets == null ? null : globalVariableOffsets.get(name);
 			if (active && !isMetaTableName(name) && offset != null) {
 				return runtimeStack.getVariable(offset.intValue(), true);
+			}
+			if (active && !isMetaTableName(name) && isRetainedGlobal(name)) {
+				return runtimeStack.getGlobalVariable(name);
 			}
 			return entries.get(key);
 		}
@@ -3683,6 +3718,8 @@ public class AVM implements VariableManager, Closeable {
 			Integer offset = globalVariableOffsets == null ? null : globalVariableOffsets.get(name);
 			if (offset != null) {
 				runtimeStack.setVariable(offset.intValue(), value, true);
+			} else if (isRetainedGlobal(name)) {
+				runtimeStack.setGlobalVariable(name, value);
 			}
 			return previous;
 		}
@@ -4221,9 +4258,8 @@ public class AVM implements VariableManager, Closeable {
 	 *         metadata is installed
 	 */
 	public Set<String> getGlobalVariableNames() {
-		return globalVariableOffsets == null ?
-				Collections.<String>emptySet() :
-				Collections.unmodifiableSet(globalVariableOffsets.keySet());
+		return Collections
+				.unmodifiableSet(globalVariableOffsets == null ? detachedGlobalVariableNames : globalVariableOffsets.keySet());
 	}
 
 	/**
@@ -4336,7 +4372,7 @@ public class AVM implements VariableManager, Closeable {
 		// compiled offset when the current script does not use it, or when
 		// evalPersistingGlobals() has put the retained globals back: it is read
 		// by name.
-		if (isPersistentEligibleGlobal(name) && runtimeStack.hasGlobalVariable(name)) {
+		if (isRetainedGlobal(name)) {
 			return runtimeStack.getGlobalVariable(name);
 		}
 		// Variables supplied through -v or the Java API but never referenced in

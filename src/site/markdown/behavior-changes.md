@@ -24,10 +24,12 @@ released version automatically via .github/scripts/stamp-behavior-changes.sh.
   globals that the `AVM` retains, typically those that a program run with
   `executePersistingGlobals()` left: scalars and arrays, read by name and without copying them.
   What the expression assigns stays. An `eval()` used to start from no globals, and its
-  overrides refused an array. `AVM.getVariable()` now also reads by name a retained global that
-  the last script does not use, and no longer fails after `clearPersistentGlobals()` (it threw a
-  `NullPointerException`) or `restorePersistentMemory()` (it read another variable, or threw an
-  `ArrayIndexOutOfBoundsException`) ([#680](https://github.com/jawkio/jawk/issues/680)).
+  overrides refused an array. `AVM.getVariable()` and `SYMTAB` now also give a retained global
+  that the running script does not name: a program run with `executePersistingGlobals()` used to
+  see in `SYMTAB` only the globals that it named itself. `getVariable()` no longer fails after
+  `clearPersistentGlobals()` (it threw a `NullPointerException`) or `restorePersistentMemory()`
+  (it read another variable, or threw an `ArrayIndexOutOfBoundsException`)
+  ([#680](https://github.com/jawkio/jawk/issues/680)).
 - In sandbox mode (`SandboxedAwk` and `-S`), `ENVIRON` is now empty: a sandboxed script or
   expression can no longer read the environment variables of the process, and `strftime()` and
   `mktime()` use the default time zone unless `ENVIRON["TZ"]` is set. A host that passes its own

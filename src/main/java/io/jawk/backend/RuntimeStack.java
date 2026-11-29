@@ -30,6 +30,7 @@ import java.util.Deque;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import io.jawk.intermediate.UninitializedObject;
 
 /**
@@ -211,6 +212,16 @@ class RuntimeStack {
 			}
 		}
 		return snapshot;
+	}
+
+	/**
+	 * Returns the names of the globals that the names stand for (see
+	 * {@link #getGlobalVariable(String)}).
+	 *
+	 * @return unmodifiable set of names, in slot order
+	 */
+	Set<String> getGlobalNames() {
+		return Collections.unmodifiableSet(globalOffsetsByName.keySet());
 	}
 
 	boolean hasGlobalVariable(String name) {

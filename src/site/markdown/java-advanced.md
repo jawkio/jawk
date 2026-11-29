@@ -92,7 +92,7 @@ try (AVM avm = awk.createAvm()) {
 }
 ```
 
-- The expression reads the retained globals by name. A name that it uses and that no run has set is uninitialized, as in any AWK script.
+- The expression reads the retained globals by name, also through `SYMTAB`. A name that it uses and that no run has set is uninitialized, as in any AWK script.
 - What the expression assigns stays, as with `executePersistingGlobals(...)`: `count++` or `(seen[$1] = 1)` is visible to the next evaluation and to the next persisting execution, also when the evaluation fails after the assignment.
 - The variables of `AwkSettings.putVariable()` and the per-call overrides of `evalPersistingGlobals(expression, source, overrides)` are assigned before the evaluation to the variables of the same name that the expression uses, in place of their retained value. The others are left alone.
 - The special variables (`NR`, `NF`, `FS`, `RSTART`, ...) start from their defaults, as with `eval(...)`. `ARGV`, `ARGC` and `ENVIRON` are not retained either.

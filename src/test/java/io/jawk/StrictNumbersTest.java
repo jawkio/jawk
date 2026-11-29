@@ -690,6 +690,17 @@ public class StrictNumbersTest {
 		assertEquals(0, located.getStackTrace().length);
 
 		assertEquals(0, new AwkNumberFormatException(7, null).getStackTrace().length);
+
+		// A cause can still be attached to an exception created without one
+		AwkNumberFormatException chained = new AwkNumberFormatException("y");
+		assertSame(chained, chained.initCause(unlocated));
+		assertSame(unlocated, chained.getCause());
+		chained = new AwkNumberFormatException(7, "y");
+		chained.initCause(unlocated);
+		assertSame(unlocated, chained.getCause());
+		assertEquals(0, chained.getStackTrace().length);
+		assertSame(chained, chained.fillInStackTrace());
+		assertEquals(0, chained.getStackTrace().length);
 		try {
 			JRT.requireNumber("12 W");
 			fail("12 W must be refused");

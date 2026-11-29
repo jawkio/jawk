@@ -62,7 +62,9 @@ public class AwkNumberFormatException extends AwkRuntimeException {
 	 *        never assigned
 	 */
 	public AwkNumberFormatException(int lineno, String value) {
-		this(lineno, value, null);
+		// No cause is passed to the superclass, so that initCause() remains available
+		super(lineno, message(value));
+		this.value = value;
 	}
 
 	/**
@@ -75,12 +77,22 @@ public class AwkNumberFormatException extends AwkRuntimeException {
 	 * @param cause exception that first refused the operand, or {@code null}
 	 */
 	public AwkNumberFormatException(int lineno, String value, Throwable cause) {
-		super(
-				lineno,
-				value == null ? "An unassigned value is not a number" : "\"" + value + "\" is not a number",
-				cause,
-				false);
+		super(lineno, message(value), cause);
 		this.value = value;
+	}
+
+	private static String message(String value) {
+		return value == null ? "An unassigned value is not a number" : "\"" + value + "\" is not a number";
+	}
+
+	/**
+	 * Does nothing: this exception has no stack trace.
+	 *
+	 * @return this exception
+	 */
+	@Override
+	public Throwable fillInStackTrace() {
+		return this;
 	}
 
 	/**

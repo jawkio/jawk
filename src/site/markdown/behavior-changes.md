@@ -20,6 +20,10 @@ released version automatically via .github/scripts/stamp-behavior-changes.sh.
 
 ## Unreleased
 
+- `Awk.compileExpression()` and `Awk.eval()` now accept the `in` operator: `$1 in arr`,
+  `("a" in arr) ? 1 : 0`, `!("PATH" in ENVIRON)` and `(i, j) in arr` are evaluated as in a
+  program. They used to fail with a `ParserException` (`Expecting EOF. Found: KW_IN (in)`), also
+  inside parentheses ([#685](https://github.com/jawkio/jawk/issues/685)).
 - In sandbox mode (`SandboxedAwk` and `-S`), `ENVIRON` is now empty: a sandboxed script or
   expression can no longer read the environment variables of the process, and `strftime()` and
   `mktime()` use the default time zone unless `ENVIRON["TZ"]` is set. A host that passes its own

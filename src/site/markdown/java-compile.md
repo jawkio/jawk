@@ -36,6 +36,22 @@ Object value = awk.eval("$2", source);
 
 Each high-level `Awk.eval(...)` call creates, prepares, uses, and closes a fresh runtime, so evaluations stay isolated from one another.
 
+### Test Whether a Key Is in an Array
+
+An expression accepts the `in` operator, as a program does. It tells whether a key is in an array without creating the element, which reading `arr[key]` would do:
+
+```java
+AwkSettings settings = new AwkSettings();
+settings.putVariable("allowed", Map.of("alpha", 1, "beta", 1));
+
+Awk awk = new Awk(settings);
+awk.eval("$1 in allowed", "alpha gamma");                  // 1
+awk.eval("($2 in allowed) ? $2 : \"n/a\"", "alpha gamma"); // "n/a"
+awk.eval("!(\"TZ\" in ENVIRON)");                          // 1 when TZ is not set
+```
+
+The multi-dimensional form works too: `(i, j) in arr` tests the key `i SUBSEP j`.
+
 ## Precompile an Expression
 
 When the same expression runs many times, compile it once and reuse it:

@@ -86,6 +86,30 @@ public class AwkRuntimeException extends RuntimeException {
 	}
 
 	/**
+	 * Creates a runtime exception tied to a source line and a root cause,
+	 * with or without a stack trace of its own.
+	 * <p>
+	 * Filling a stack trace is most of the cost of an exception, and that cost
+	 * grows with the depth of the caller's stack. An exception whose message,
+	 * line number and cause already tell where it comes from is created with
+	 * {@code writableStackTrace} set to {@code false}: its
+	 * {@link #getStackTrace()} is then empty, and the stack trace of the
+	 * cause, when it has one, remains available.
+	 * </p>
+	 *
+	 * @param lineno AWK source line associated with the failure, or {@code -1}
+	 *        when unknown
+	 * @param msg Failure message
+	 * @param cause Root cause, or {@code null}
+	 * @param writableStackTrace {@code false} to create the exception without
+	 *        a stack trace
+	 */
+	public AwkRuntimeException(int lineno, String msg, Throwable cause, boolean writableStackTrace) {
+		super(msg, cause, true, writableStackTrace);
+		this.lineNumber = lineno;
+	}
+
+	/**
 	 * Returns the line number associated with this exception or {@code -1} if
 	 * unavailable.
 	 *

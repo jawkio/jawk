@@ -106,6 +106,8 @@ try {
 
 The setting is off by default, and an `AVM` reads it when it is created. `eval()` and `execute()` throw the [`AwkNumberFormatException`](apidocs/io/jawk/jrt/AwkNumberFormatException.html) as it is (it is an `AwkRuntimeException`), and the `Awk` or the `AVM` that threw it remains usable.
 
+A value that is not a number is an expected outcome on external data, so the exception is cheap to throw: it has no stack trace (`getStackTrace()` is empty). Its message, `getValue()` and `getLineNumber()` tell where it comes from. Likewise, the `AwkRuntimeException` that reports the line of any other failure of a script has no stack trace of its own: `getCause()` returns the original exception, with its stack trace.
+
 An operand that is not a number makes these operations fail: `+ - * / % ^`, unary `-` and `+`, the compound assignments (`+=`, `-=`, `*=`, `/=`, `%=`, `^=`), `++`, `--`, and `int()`, `sqrt()`, `exp()`, `log()`, `sin()`, `cos()`, `atan2()` and `srand()`, also when they are called indirectly (`@f(x)`).
 
 | Operand | With strict numbers |

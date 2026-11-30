@@ -1121,6 +1121,202 @@ public class AwkParserTest {
 	}
 
 	@Test
+	public void testNoIncDecOfParenthesizedExpression() throws Exception {
+		String[] scripts = {
+				// variables
+				"BEGIN { i = 1; x = (i)++; print x, i }",
+				"BEGIN { i = 1; x = (i)--; print x, i }",
+				"BEGIN { i = 1; x = ++(i); print x, i }",
+				"BEGIN { i = 1; x = --(i); print x, i }",
+				"BEGIN { i = 1; (i)++; print i }",
+				"BEGIN { i = 1; ++(i); print i }",
+				"BEGIN { i = 1; x = (i) ++; print x, i }",
+				"BEGIN { i = 1; x = ++ (i); print x, i }",
+				"BEGIN { i = 1; x = ((i))++; print x, i }",
+				"BEGIN { i = 1; x = -(i)++; print x, i }",
+				"BEGIN { i = 1; x = !(i)++; print x, i }",
+				// array elements
+				"BEGIN { a[1] = 1; x = (a[1])++; print x, a[1] }",
+				"BEGIN { a[1] = 1; x = (a[1])--; print x, a[1] }",
+				"BEGIN { a[1] = 1; x = ++(a[1]); print x, a[1] }",
+				"BEGIN { a[1] = 1; x = --(a[1]); print x, a[1] }",
+				// fields: mawk accepts these, gawk does not
+				"{ x = ($1)++; print x, $1 }",
+				"{ x = ($1)--; print x, $1 }",
+				"{ x = ++($1); print x, $1 }",
+				"{ x = --($1); print x, $1 }",
+				"{ x = ($(1))++; print x, $1 }",
+				"{ x = $++(i); print x, i }",
+				// ++ and -- that have no operand to apply to once the group is not one
+				"BEGIN { i = 1; j = 5; x = (i)++(j); print x, i, j }",
+				"BEGIN { i = 1; j = 5; x = (i)++ + j; print x, i, j }",
+				"BEGIN { i = 1; j = 5; x = (i)++j++; print x, i, j }",
+				"BEGIN { i = 1; x = (i)+++i; print x, i }",
+				"BEGIN { i = 1; x = (i)---i; print x, i }",
+				"BEGIN { i = 1; j = 2; x = i++ (j)++; print x, i, j }",
+				// everywhere an expression is parsed
+				"BEGIN { i = 1; print ++(i) }",
+				"BEGIN { i = 1; print (i), (i)++ }",
+				"BEGIN { i = 1; print((i)++) }",
+				"BEGIN { i = 1; printf \"%s\\n\", (i)++ }",
+				"BEGIN { i = 1; print length((i)++) }",
+				"BEGIN { i = 1; a[(i)++] = 1 }",
+				"BEGIN { i = 1; x = (i) ? (i)++ : 2 }",
+				"BEGIN { i = 1; if ((i)++) print \"y\" }",
+				"BEGIN { i = 1; while ((i)++ < 3); print i }",
+				"BEGIN { for (i = 0; i < 2; (i)++) print i }",
+				"BEGIN { i = 1; print \"a\" > \"/dev/stdout\" (i)++ }",
+				"function f(v) { return (v)++ } BEGIN { print f(3) }",
+				"(NR)++ { print \"p\" }" };
+		for (String script : scripts) {
+			AwkTestSupport.awkTest("A parenthesized expression cannot be incremented or decremented: " + script)
+					.script(script)
+					.stdin("3 4\n")
+					.expectThrow(ParserException.class)
+					.runAndAssert();
+		}
+	}
+
+	@Test
+	public void testIncDecAfterParenthesizedOperand() throws Exception {
+		AwkTestSupport.awkTest("++ after a parenthesized operand is the pre-increment of the next operand")
+				.script("BEGIN { i = 1; j = 5; x = (i)++j; print x, i, j }")
+				.expectLines("16 1 6")
+				.runAndAssert();
+		AwkTestSupport.awkTest("-- after a parenthesized operand is the pre-decrement of the next operand")
+				.script("BEGIN { i = 1; j = 5; x = (i)--j; print x, i, j }")
+				.expectLines("14 1 4")
+				.runAndAssert();
+		AwkTestSupport.awkTest("Spaces do not attach ++ to the parenthesized operand before it")
+				.script("BEGIN { i = 1; j = 5; x = (i) ++j; y = (i)++ j; print x, y, i, j }")
+				.expectLines("16 17 1 7")
+				.runAndAssert();
+		AwkTestSupport.awkTest("++ after a parenthesized operand is the pre-increment of the next array element")
+				.script("BEGIN { i = 1; a[1] = 5; x = (i)++a[1]; print x, i, a[1] }")
+				.expectLines("16 1 6")
+				.runAndAssert();
+		AwkTestSupport.awkTest("++ after a parenthesized operand is the pre-increment of the next field")
+				.script("{ i = 1; x = (i)++$1; print x, i, $0 }")
+				.stdin("3 4\n")
+				.expectLines("14 1 4 4")
+				.runAndAssert();
+		AwkTestSupport.awkTest("-- after a parenthesized operand is the pre-decrement of the next field")
+				.script("{ i = 1; x = (i)--$1; print x, i, $0 }")
+				.stdin("3 4\n")
+				.expectLines("12 1 2 4")
+				.runAndAssert();
+		AwkTestSupport.awkTest("++ on the next line is not applied to the parenthesized operand either")
+				.script("BEGIN { i = 1; x = (i)\n++i; print x, i }")
+				.expectLines("1 2")
+				.runAndAssert();
+		AwkTestSupport.awkTest("++ after print parentheses is the pre-increment of the next operand")
+				.script("BEGIN { i = 1; j = 5; print (i)++j; print i, j }")
+				.expectLines("16", "1 6")
+				.runAndAssert();
+	}
+
+	@Test
+	public void testNoAssignmentToParenthesizedExpression() throws Exception {
+		String[] operators = { "=", "+=", "-=", "*=", "/=", "%=", "^=", "**=" };
+		String[] templates = {
+				// variables
+				"BEGIN { x = 3; (x) OP 2; print x }",
+				"BEGIN { x = 3; ((x)) OP 2; print x }",
+				"BEGIN { x = 3; y = (x) OP 2; print x, y }",
+				"BEGIN { x = 3; y = z = (x) OP 2; print x, y }",
+				"BEGIN { x = 3; a[(x) OP 2] = 1; print x }",
+				"BEGIN { x = 3; if ((x) OP 2) print x }",
+				"function f(v) { (v) OP 9; return v } BEGIN { print f(3) }",
+				// array elements
+				"BEGIN { a[1] = 3; (a[1]) OP 2; print a[1] }",
+				// fields: mawk accepts these, gawk does not
+				"{ ($1) OP 2; print }",
+				"{ ($(1)) OP 2; print }",
+				// after print and printf
+				"BEGIN { x = 3; print (x) OP 2; print x }",
+				"BEGIN { a[1] = 3; print (a[1]) OP 2; print a[1] }",
+				"{ print ($1) OP 2; print }",
+				"BEGIN { x = 3; print 1, (x) OP 2; print x }",
+				"BEGIN { x = 3; print((x) OP 2); print x }",
+				"BEGIN { x = 3; print (x) OP 2, 1; print x }",
+				"BEGIN { x = 3; print (x) OP 2 > \"/dev/stdout\" }",
+				"BEGIN { x = 3; printf (x) OP 2; print x }",
+				"BEGIN { x = 3; printf \"%s\\n\", (x) OP 2; print x }",
+				"BEGIN { x = 3; printf(\"%s\\n\", (x) OP 2); print x }" };
+		for (String template : templates) {
+			for (String operator : operators) {
+				String script = template.replace("OP", operator);
+				AwkTestSupport.awkTest("A parenthesized expression cannot be assigned to: " + script)
+						.script(script)
+						.stdin("3 4\n")
+						.expectThrow(ParserException.class)
+						.runAndAssert();
+			}
+		}
+	}
+
+	@Test
+	public void testParenthesesAroundLvalueOperations() throws Exception {
+		AwkTestSupport.awkTest("An assignment can be parenthesized")
+				.script("BEGIN { x = 3; y = (x = 2); (x += 5); print x, y }")
+				.expectLines("7 2")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A parenthesized assignment can be printed")
+				.script("BEGIN { x = 3; print (x = 2); print (x ^= 2), x }")
+				.expectLines("2", "4 4")
+				.runAndAssert();
+		AwkTestSupport.awkTest("An increment can be parenthesized")
+				.script("BEGIN { i = 1; x = (i++); y = (++i); print x, y, i; print (i--), (--i) }")
+				.expectLines("1 3 3", "3 1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("An incremented field can be parenthesized")
+				.script("{ x = ($1++); y = (++$2); print x, y, $0 }")
+				.stdin("3 4\n")
+				.expectLines("3 5 4 5")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A parenthesized variable can be the right-hand side of an assignment")
+				.script("BEGIN { x = 3; y = (x); y += (x); z = y = (x) + 1; print x, y, z }")
+				.expectLines("3 4 4")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A parenthesized variable can be the base of a power")
+				.script("BEGIN { i = 2; x = (i)^2; print x }")
+				.expectLines("4")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A parenthesized variable can follow a post-increment")
+				.script("BEGIN { i = 1; j = 2; x = i++(j); print x, i, j }")
+				.expectLines("12 2 2")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A parenthesized subscript does not prevent the increment of an array element")
+				.script("BEGIN { i = 1; a[(i)]++; ++a[(i)]; print a[1] }")
+				.expectLines("2")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A parenthesized subscript does not prevent the assignment of an array element")
+				.script("BEGIN { i = 1; a[(i)] = 7; a[(i)] += 1; print a[1] }")
+				.expectLines("8")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A field with a parenthesized number can be post-incremented")
+				.script("{ i = 1; x = $(i)++; y = $(i)--; print x, y, $0 }")
+				.stdin("3 4\n")
+				.expectLines("3 4 3 4")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A field with a parenthesized number can be pre-incremented")
+				.script("{ i = 1; x = ++$(i); y = --$(2); print x, y, $0 }")
+				.stdin("3 4\n")
+				.expectLines("4 3 4 3")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A field with a parenthesized number can be assigned")
+				.script("{ i = 1; $(i) = 2; $(2) ^= 2; $(i) += 5; print }")
+				.stdin("3 4\n")
+				.expectLines("7 16")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A field with a parenthesized number can be post-incremented and concatenated")
+				.script("{ i = 1; x = $(i)++ $2; print x, $0 }")
+				.stdin("3 4\n")
+				.expectLines("34 4 4")
+				.runAndAssert();
+	}
+
+	@Test
 	public void testRegExpConstant() throws Exception {
 		AwkTestSupport.awkTest("/\\\\/ must be supported")
 				.script("/\\\\/ { printf \"success\" }")

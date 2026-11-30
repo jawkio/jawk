@@ -510,6 +510,49 @@ public class AwkParserTest {
 	}
 
 	@Test
+	public void testLexerExceptionReportsTheLineOfTheOffendingCharacter() throws Exception {
+		assertLexerErrorLine("an invalid character in the middle of a line", "BEGIN {\n  x = 1 ` 2\n}\n", ":2)");
+		assertLexerErrorLine("a lone '&' at the end of a line", "BEGIN {\n  x = 1 &\n}\n", ":2)");
+		assertLexerErrorLine("a string that runs to the end of its line", "BEGIN {\n  x = \"abc\n}\n", ":2)");
+		assertLexerErrorLine("a string that runs to the end of the source", "BEGIN {\n  x = \"abc", ":2)");
+		assertLexerErrorLine("a regexp that runs to the end of the source", "BEGIN {\n  x = 1\n}\n/abc", ":4)");
+
+		AwkTestSupport.TestResult result = AwkTestSupport.cliTest("a lexer error is counted in its own source")
+				.file("t1.awk", "BEGIN {\n  x = 1\n}\n")
+				.file("t2.awk", "\nBEGIN { y = 1 ` 2 }\n")
+				.argument("-f", "{{t1.awk}}", "-f", "{{t2.awk}}")
+				.expectThrow(LexerException.class)
+				.run();
+		result.assertExpected();
+		String message = result.thrownException().getMessage();
+		assertTrue(message, message.endsWith("t2.awk:2)"));
+	}
+
+	@Test
+	public void testEndOfSourceAfterIncludeReportsTheLastLineOfTheIncludingSource() throws Exception {
+		AwkTestSupport.TestResult result = AwkTestSupport
+				.cliTest("a missing '}' after an include at the end of the source reports the last line of the source")
+				.file("main.awk", "# main\n\n@include \"lib.awk\"")
+				.file("lib.awk", "BEGIN {\n  x = 1\n")
+				.argument("-f", "{{main.awk}}")
+				.expectThrow(ParserException.class)
+				.run();
+		result.assertExpected();
+		String message = result.thrownException().getMessage();
+		assertTrue(message, message.endsWith("main.awk:3)"));
+	}
+
+	private static void assertLexerErrorLine(String description, String script, String expectedEnd) throws Exception {
+		AwkTestSupport.TestResult result = AwkTestSupport.awkTest(description)
+				.script(script)
+				.expectThrow(LexerException.class)
+				.run();
+		result.assertExpected();
+		String message = result.thrownException().getMessage();
+		assertTrue(message, message.endsWith(expectedEnd));
+	}
+
+	@Test
 	public void testIncludeDirective() throws Exception {
 		AwkTestSupport.cliTest("Include resolves relative to the main source and restores its namespace")
 				.file(

@@ -1051,6 +1051,7 @@ public class AVM implements VariableManager, Closeable {
 		List<String> overrides = pendingVariableOverrides;
 		pendingVariableOverrides = null;
 		// before anything is assigned: a refused call leaves no variable behind
+		validateSettingsVariables();
 		validateVariableOverrides(overrides);
 		if (runtimeStack.getNumGlobals() == null) {
 			runtimeStack.setNumGlobals(binding.layout);
@@ -1080,6 +1081,23 @@ public class AVM implements VariableManager, Closeable {
 		installedGlobalLayout = binding.layout;
 		assignInitialValues(slots);
 		applyExecutionInitialVariablesToGlobalSlots(true);
+	}
+
+	/**
+	 * Checks the settings-level variables against the script about to run: it
+	 * refuses one that has the name of one of its functions, or a scalar for
+	 * one of its arrays, whether the AVM has globals or not.
+	 */
+	private void validateSettingsVariables() {
+		for (Map.Entry<String, Object> entry : baseInitialVariables.entrySet()) {
+			String name = entry.getKey();
+			if (functionNames.contains(name)) {
+				throw new IllegalArgumentException("Cannot assign a scalar to a function name (" + name + ").");
+			}
+			if (isPersistentEligibleGlobal(name)) {
+				validateSeededGlobalValue(name, entry.getValue());
+			}
+		}
 	}
 
 	/**
@@ -1136,11 +1154,6 @@ public class AVM implements VariableManager, Closeable {
 	private void assignInitialValues(Object[] slots) {
 		for (Map.Entry<String, Object> entry : baseInitialVariables.entrySet()) {
 			String name = entry.getKey();
-			// refused whether the AVM has globals or not: see
-			// applyExecutionInitialVariablesToGlobalSlots()
-			if (functionNames.contains(name)) {
-				throw new IllegalArgumentException("Cannot assign a scalar to a function name (" + name + ").");
-			}
 			Integer offset = globalVariableOffsets.get(name);
 			if (offset == null || !isPersistentEligibleGlobal(name)) {
 				continue;

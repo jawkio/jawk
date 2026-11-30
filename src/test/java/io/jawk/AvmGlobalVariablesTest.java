@@ -660,6 +660,27 @@ public class AvmGlobalVariablesTest {
 	}
 
 	@Test
+	public void overrideOfARunRefusedForASettingsVariableIsNotKept() throws Exception {
+		AwkSettings settings = new AwkSettings();
+		settings.putVariable("f", Long.valueOf(1L));
+		Awk awk = new Awk(settings);
+		AwkProgram withFunction = awk.compile("function f() { return 7 } BEGIN { print f() }");
+
+		try (AVM avm = awk.createAvm()) {
+			assertEquals("", run(avm, awk, "BEGIN { y = 1 }"));
+			avm.setAwkSink(new AppendableAwkSink(new StringBuilder(), Locale.US));
+			AwkRuntimeException refused = assertThrows(
+					AwkRuntimeException.class,
+					() -> avm.execute(withFunction, records(), Collections.<String>emptyList(), variable("x", "X")));
+			assertTrue(refused.getCause() instanceof IllegalArgumentException);
+			// the override of the refused run was not assigned
+			assertNull(avm.getVariable("x"));
+			assertEquals("[]", eval(avm, "\"[\" x \"]\"", ""));
+			assertEquals(1L, JRT.toLong(avm.getVariable("y")));
+		}
+	}
+
+	@Test
 	public void declaredGlobalNamesOutliveTheEvaluation() throws Exception {
 		AwkExpression label = AWK.compileExpression(LABEL);
 

@@ -631,6 +631,359 @@ public class AwkParserTest {
 	}
 
 	@Test
+	public void testConcatenationWithNegatedRightOperand() throws Exception {
+		// The expected results of the tests on concatenation below are those of
+		// gawk 5.2.1 and mawk 1.3.4, which agree (mawk has no indirect call)
+		AwkTestSupport.awkTest("A number is concatenated with a negated number")
+				.script("BEGIN { print 1 !0 }")
+				.expectLines("11")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A space is allowed after the ! of a concatenated operand")
+				.script("BEGIN { print 1 ! 0 }")
+				.expectLines("11")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A string is concatenated with a negated string")
+				.script("BEGIN { print \"a\" !\"b\" \"c\" }")
+				.expectLines("a0c")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A variable is concatenated with its own negation")
+				.script("BEGIN { x = \"A\"; print x !x }")
+				.expectLines("A0")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A concatenation continues after a negated operand")
+				.script("BEGIN { x = \"X\"; z = \"Z\"; print x !y z }")
+				.expectLines("X1Z")
+				.runAndAssert();
+		AwkTestSupport.awkTest("Several negated operands are concatenated")
+				.script("BEGIN { print 1 !0 !0 !0 }")
+				.expectLines("1111")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A negated operand is concatenated with a negated operand")
+				.script("BEGIN { print !0 !0 }")
+				.expectLines("11")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A builtin without parentheses is concatenated with a negated operand")
+				.script("BEGIN { print length !0 }")
+				.expectLines("01")
+				.runAndAssert();
+		AwkTestSupport.awkTest("Fields are concatenated with negated fields")
+				.script("{ print $1 !$2 !$4 }")
+				.stdin("a b c\n")
+				.expectLines("a01")
+				.runAndAssert();
+		AwkTestSupport.awkTest("An array element is concatenated with a negated array element")
+				.script("BEGIN { a[\"k\"] = 5; print a[\"k\"] !a[\"k\"] }")
+				.expectLines("50")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A negated operand keeps its post-increment")
+				.script("BEGIN { x = \"X\"; print x !i++; print i }")
+				.expectLines("X1", "1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A negated operand keeps its pre-increment")
+				.script("BEGIN { x = \"X\"; print x !++i; print i }")
+				.expectLines("X0", "1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A negated regular expression is concatenated")
+				.script("BEGIN { $0 = \"x\"; print 1 ! /x/ 2 }")
+				.expectLines("102")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A negated parenthesized expression is concatenated")
+				.script("BEGIN { print 1 ! (2 == 2) }")
+				.expectLines("10")
+				.runAndAssert();
+	}
+
+	@Test
+	public void testConcatenationWithNegatedRightOperandPrecedence() throws Exception {
+		AwkTestSupport.awkTest("A negated operand continues with an addition")
+				.script("BEGIN { x = \"X\"; print x !y + 1 }")
+				.expectLines("X2")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A negated operand continues with a subtraction")
+				.script("BEGIN { x = \"X\"; print x !y - 1 }")
+				.expectLines("X0")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A negated operand continues with a multiplication")
+				.script("BEGIN { x = \"X\"; print x !y * 3 }")
+				.expectLines("X3")
+				.runAndAssert();
+		AwkTestSupport.awkTest("! applies to the whole power that follows it")
+				.script("BEGIN { x = \"X\"; y = 2; print x !y ^ 2 }")
+				.expectLines("X0")
+				.runAndAssert();
+		AwkTestSupport.awkTest("The concatenation is the left operand of ==")
+				.script("BEGIN { print 1 !0 == 11 }")
+				.expectLines("1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("The concatenation is the right operand of ==")
+				.script("BEGIN { print 1 == 1 !0 }")
+				.expectLines("0")
+				.runAndAssert();
+		AwkTestSupport.awkTest("The concatenation is the left operand of <, compared as a string")
+				.script("BEGIN { print (1 !0 < 2), (1 !0 < 10) }")
+				.expectLines("1 0")
+				.runAndAssert();
+		AwkTestSupport.awkTest("The concatenation is the left operand of !=")
+				.script("BEGIN { print (1 !0 != 11) }")
+				.expectLines("0")
+				.runAndAssert();
+		AwkTestSupport.awkTest("The concatenation is the left operand of ~")
+				.script("BEGIN { print (1 !0 ~ 2), (1 !0 ~ 1) }")
+				.expectLines("0 1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("The concatenation is the left operand of !~")
+				.script("BEGIN { print (1 !0 !~ 12), (1 !0 !~ 11) }")
+				.expectLines("1 0")
+				.runAndAssert();
+		AwkTestSupport.awkTest("The concatenation is the right operand of !~")
+				.script("BEGIN { print (1 !~ 1 !0) }")
+				.expectLines("1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("The concatenation is the key of in")
+				.script("BEGIN { a[11]; print 1 !0 in a }")
+				.expectLines("1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("The negated operand alone is not the key of in")
+				.script("BEGIN { a[1]; a[0]; print (1 !0 in a) }")
+				.expectLines("0")
+				.runAndAssert();
+		AwkTestSupport.awkTest("The concatenation is the left operand of &&")
+				.script("BEGIN { print 1 !0 && 0 }")
+				.expectLines("0")
+				.runAndAssert();
+		AwkTestSupport.awkTest("The concatenation is the left operand of ||")
+				.script("BEGIN { print \"\" !1 || 0 }")
+				.expectLines("1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("The concatenation is the condition of a ternary")
+				.script("BEGIN { print 0 !1 ? \"y\" : \"n\" }")
+				.expectLines("y")
+				.runAndAssert();
+		AwkTestSupport.awkTest("The concatenation is the first branch of a ternary")
+				.script("BEGIN { print 1 ? 2 !0 : 3 }")
+				.expectLines("21")
+				.runAndAssert();
+		AwkTestSupport.awkTest("The concatenation is the second branch of a ternary")
+				.script("BEGIN { print 0 ? 2 : 3 !0 }")
+				.expectLines("31")
+				.runAndAssert();
+	}
+
+	@Test
+	public void testConcatenationWithNegatedRightOperandInEveryContext() throws Exception {
+		AwkTestSupport.awkTest("In a parenthesized print").script("BEGIN { print(1 !0) }").expectLines("11").runAndAssert();
+		AwkTestSupport.awkTest("In a parenthesized print list")
+				.script("BEGIN { print(1 !0, \"b\") }")
+				.expectLines("11 b")
+				.runAndAssert();
+		AwkTestSupport.awkTest("After a parenthesized print argument")
+				.script("BEGIN { print (1) !0 }")
+				.expectLines("11")
+				.runAndAssert();
+		AwkTestSupport.awkTest("In a print list").script("BEGIN { print 1 !0, 2 !3 }").expectLines("11 20").runAndAssert();
+		AwkTestSupport.awkTest("In a printf list")
+				.script("BEGIN { printf \"%s-%s\\n\", \"a\" !0, \"b\" !1 }")
+				.expectLines("a1-b0")
+				.runAndAssert();
+		AwkTestSupport.awkTest("In a parenthesized printf list")
+				.script("BEGIN { printf(\"%s\\n\", 1 !0) }")
+				.expectLines("11")
+				.runAndAssert();
+		AwkTestSupport.awkTest("In a print redirected to a file")
+				.path("out.txt")
+				.script("BEGIN { f = \"{{out.txt}}\"; x = \"X\"; print x !y > f; close(f); getline line < f; print line }")
+				.expectLines("X1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("In a parenthesized print redirected to a file")
+				.path("out.txt")
+				.script("BEGIN { f = \"{{out.txt}}\"; print(1 !0) > f; close(f); getline line < f; print line }")
+				.expectLines("11")
+				.runAndAssert();
+		AwkTestSupport.awkTest("In a print appended to a file")
+				.path("out.txt")
+				.script("BEGIN { f = \"{{out.txt}}\"; print 1 !0 >> f; close(f); getline line < f; print line }")
+				.expectLines("11")
+				.runAndAssert();
+		AwkTestSupport.awkTest("In an assignment").script("BEGIN { x = 1 !0; print x }").expectLines("11").runAndAssert();
+		AwkTestSupport.awkTest("In a compound assignment")
+				.script("BEGIN { x = 1; x += 2 !0; print x }")
+				.expectLines("22")
+				.runAndAssert();
+		AwkTestSupport.awkTest("In an expression statement")
+				.script("BEGIN { a = 1; a !0; print a }")
+				.expectLines("1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("In an if condition, where \"05\" is true")
+				.script("BEGIN { x = 0; y = 5; if (x !y) print \"yes\"; else print \"no\" }")
+				.expectLines("yes")
+				.runAndAssert();
+		AwkTestSupport.awkTest("In a while condition")
+				.script("BEGIN { while (i !j < 3) i++; print i }")
+				.expectLines("3")
+				.runAndAssert();
+		AwkTestSupport.awkTest("In a do-while condition")
+				.script("BEGIN { do { i++ } while (i !0 < 31); print i }")
+				.expectLines("3")
+				.runAndAssert();
+		AwkTestSupport.awkTest("In a for clause")
+				.script("BEGIN { for (i = 1 !0; i < 13; i++) printf \"%s \", i; print \"\" }")
+				.expectLines("11 12 ")
+				.runAndAssert();
+		AwkTestSupport.awkTest("In a builtin function argument")
+				.script("BEGIN { print length(1 !0), toupper(\"a\" !0), index(\"a11b\", 1 !0) }")
+				.expectLines("2 A1 2")
+				.runAndAssert();
+		AwkTestSupport.awkTest("In a user function argument")
+				.script("function f(s) { return \"[\" s \"]\" } BEGIN { print f(1 !0) }")
+				.expectLines("[11]")
+				.runAndAssert();
+		AwkTestSupport.awkTest("In a return statement")
+				.script("function f() { return 1 !0 } BEGIN { print f() }")
+				.expectLines("11")
+				.runAndAssert();
+		AwkTestSupport.awkTest("In an array subscript")
+				.script("BEGIN { a[1 !0] = \"v\"; for (k in a) print k, a[k] }")
+				.expectLines("11 v")
+				.runAndAssert();
+		AwkTestSupport.awkTest("In a pattern, which is one rule and not two")
+				.script("$1 !$4 { print \"match\" }")
+				.stdin("a b c\n")
+				.expectLines("match")
+				.runAndAssert();
+		AwkTestSupport.awkTest("In a pattern that is always true, as \"a0\" is a non-empty string")
+				.script("$1 !$2 { print \"match\" }")
+				.stdin("a b c\n")
+				.expectLines("match")
+				.runAndAssert();
+		AwkTestSupport.awkTest("In a pattern compared with a string")
+				.script("$1 !$4 == \"a1\" { print \"match\" }")
+				.stdin("a b c\n")
+				.expectLines("match")
+				.runAndAssert();
+		AwkTestSupport.awkTest("In a pattern with no action")
+				.script("NR !0")
+				.stdin("a b c\n")
+				.expectLines("a b c")
+				.runAndAssert();
+		AwkTestSupport.awkTest("In an END rule")
+				.script("END { print NR !0 }")
+				.stdin("a b c\n")
+				.expectLines("11")
+				.runAndAssert();
+	}
+
+	@Test
+	public void testNegatedRightOperandDoesNotChangeOtherOperators() throws Exception {
+		AwkTestSupport.awkTest("!~ is still a single operator")
+				.script("BEGIN { x = \"ab\"; y = \"b\"; z = \"z\"; print x !~ y, x !~ z, x !~y, x !~z }")
+				.expectLines("0 1 0 1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("!= is still a single operator")
+				.script("BEGIN { x = 1; y = 2; print x != y, x != x, x !=y, x !=x }")
+				.expectLines("1 0 1 0")
+				.runAndAssert();
+		AwkTestSupport.awkTest("- and + after an operand are still binary")
+				.script("BEGIN { print 1 -1, 1 +1, 1 \" \" -1 }")
+				.expectLines("0 2 1-1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("/ after an operand is still a division")
+				.script("BEGIN { x = 6; a = 2; print x /a/ 1 }")
+				.expectLines("3")
+				.runAndAssert();
+		AwkTestSupport.awkTest("! after a binary operator still negates its operand")
+				.script("BEGIN { x = 3; y = 1; print x - !y, x * !y, x -!y }")
+				.expectLines("3 0 3")
+				.runAndAssert();
+		AwkTestSupport.awkTest("! at the start of a concatenation still negates the first operand only")
+				.script("BEGIN { x = 0; print !x x }")
+				.expectLines("10")
+				.runAndAssert();
+		AwkTestSupport.awkTest("! and ~ separated by a space are not !~")
+				.script("BEGIN { x = \"ab\"; y = \"b\"; print x ! ~ y }")
+				.expectThrow(ParserException.class)
+				.runAndAssert();
+		AwkTestSupport.awkTest("! and = separated by a space are not !=")
+				.script("BEGIN { x = 1; y = 2; print x ! = y }")
+				.expectThrow(ParserException.class)
+				.runAndAssert();
+		AwkTestSupport.awkTest("A newline is not allowed after the ! of a concatenated operand")
+				.script("BEGIN { print 1 !\n0 }")
+				.expectThrow(ParserException.class)
+				.runAndAssert();
+		AwkTestSupport.awkTest("A concatenation with a negated operand is not a loop variable")
+				.script("BEGIN { for (x !y in a) print \"in\" }")
+				.expectThrow(ParserException.class)
+				.runAndAssert();
+		AwkTestSupport.awkTest("A regular expression is not concatenated without parentheses")
+				.script("BEGIN { x = \"X\"; print x /a/ }")
+				.expectThrow(ParserException.class)
+				.runAndAssert();
+		AwkTestSupport.awkTest("A strongly typed regular expression is not concatenated")
+				.script("BEGIN { x = \"X\"; print x @/a/ }")
+				.expectThrow(ParserException.class)
+				.runAndAssert();
+	}
+
+	@Test
+	public void testConcatenationWithGetlineAsRightOperand() throws Exception {
+		AwkTestSupport.awkTest("getline is concatenated as a right operand")
+				.script("BEGIN { print \"A\" getline \"B\"; print $0 }")
+				.stdin("a b c\n")
+				.expectLines("A1B", "a b c")
+				.runAndAssert();
+		AwkTestSupport.awkTest("getline into a variable is concatenated as a right operand")
+				.script("BEGIN { print \"A\" getline x \"B\"; print x }")
+				.stdin("a b c\n")
+				.expectLines("A1B", "a b c")
+				.runAndAssert();
+		AwkTestSupport.awkTest("getline is concatenated in an assignment")
+				.script("BEGIN { x = \"A\" getline; print x; print $0 }")
+				.stdin("a b c\n")
+				.expectLines("A1", "a b c")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A negated getline is concatenated")
+				.script("BEGIN { print \"A\" !getline }")
+				.stdin("a b c\n")
+				.expectLines("A0")
+				.runAndAssert();
+		AwkTestSupport.awkTest("getline is concatenated with a negated operand")
+				.script("BEGIN { r = getline x !0; print r, x }")
+				.stdin("a b c\n")
+				.expectLines("11 a b c")
+				.runAndAssert();
+		AwkTestSupport.awkTest("getline at the end of the input is concatenated")
+				.script("BEGIN { getline; print \"A\" getline }")
+				.stdin("a b c\n")
+				.expectLines("A0")
+				.runAndAssert();
+	}
+
+	@Test
+	public void testConcatenationWithIndirectCallAsRightOperand() throws Exception {
+		AwkTestSupport.awkTest("An indirect call is concatenated as a right operand")
+				.script("function f(a) { return \"F\" a } BEGIN { g = \"f\"; print \"X\" @g(1) }")
+				.expectLines("XF1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("Indirect calls are concatenated")
+				.script("function f(a) { return \"F\" a } BEGIN { g = \"f\"; print @g(1) @g(2) }")
+				.expectLines("F1F2")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A negated indirect call is concatenated")
+				.script("function f(a) { return \"F\" a } BEGIN { g = \"f\"; print \"X\" !@g(1) }")
+				.expectLines("X0")
+				.runAndAssert();
+	}
+
+	@Test
+	public void testConcatenationWithNegatedRightOperandInEval() throws Exception {
+		assertEquals("eval() must concatenate a negated operand", "11", AWK.eval("1 !0"));
+		assertEquals("eval() must continue the concatenation", "a1c", AWK.eval("\"a\" !\"\" \"c\""));
+		assertEquals("eval() must concatenate negated fields", "a01", AWK.eval("$1 !$2 !$4", "a b c"));
+		assertEquals("eval() must compare the concatenation", 1, AWK.eval("$1 !$4 == \"a1\"", "a b c"));
+		assertEquals("eval() must keep !~ as one operator", 0, AWK.eval("$1 !~ $1", "a b c"));
+	}
+
+	@Test
 	public void testRegExpConstant() throws Exception {
 		AwkTestSupport.awkTest("/\\\\/ must be supported")
 				.script("/\\\\/ { printf \"success\" }")

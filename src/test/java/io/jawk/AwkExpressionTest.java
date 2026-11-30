@@ -65,6 +65,9 @@ public class AwkExpressionTest {
 			"(x = 1)",
 			"1 ? \"a\" : x",
 			"/a/",
+			"\"a\" in arr",
+			"(\"a\" in arr)",
+			"(1, 2) in arr",
 			"" };
 
 	private static final String RECORD = "alpha beta gamma delta";

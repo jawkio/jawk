@@ -35,11 +35,14 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.Test;
 import io.jawk.backend.AVM;
+import io.jawk.frontend.ast.ParserException;
 import io.jawk.intermediate.AwkTuples;
 import io.jawk.jrt.AwkSink;
 import io.jawk.jrt.AwkRuntimeException;
@@ -512,6 +515,144 @@ public class AwkEvalTest {
 						new SingleRecordInputSource((String) null),
 						Collections.<String, Object>singletonMap("x", "set")));
 		assertEquals(1, avm.eval(expression, new SingleRecordInputSource((String) null)));
+	}
+
+	/**
+	 * Evaluates an expression on one record, with the given variables, on a
+	 * fresh runtime.
+	 */
+	private static Object evalWith(String expression, String input, Map<String, Object> variables) throws IOException {
+		return evalWith(new Awk().compileExpression(expression), input, variables);
+	}
+
+	private static Object evalWith(AwkExpression expression, String input, Map<String, Object> variables)
+			throws IOException {
+		try (AVM avm = new Awk().createAvm()) {
+			return avm.eval(expression, new SingleRecordInputSource(input), variables);
+		}
+	}
+
+	private static Object evalOn(AVM avm, Awk awk, String expression, String input, Map<String, Object> variables)
+			throws IOException {
+		return avm.eval(awk.compileExpression(expression), new SingleRecordInputSource(input), variables);
+	}
+
+	private static Map<String, Object> arrayVariable(String name, String... keys) {
+		Map<Object, Object> array = new HashMap<Object, Object>();
+		for (String key : keys) {
+			array.put(key, "value of " + key);
+		}
+		return Collections.<String, Object>singletonMap(name, array);
+	}
+
+	@Test
+	public void testInOperatorOnArrayPassedInVariables() throws Exception {
+		Map<String, Object> variables = arrayVariable("arr", "a", "alpha");
+
+		assertEquals(1, evalWith("\"a\" in arr", null, variables));
+		assertEquals(0, evalWith("\"b\" in arr", null, variables));
+		assertEquals(1, evalWith("$1 in arr", "alpha beta", variables));
+		assertEquals(0, evalWith("$2 in arr", "alpha beta", variables));
+		assertEquals(1, evalWith("(\"a\" in arr)", null, variables));
+		assertEquals(0, evalWith("($2 in arr)", "alpha beta", variables));
+	}
+
+	@Test
+	public void testInOperatorInsideLargerExpression() throws Exception {
+		Map<String, Object> variables = arrayVariable("arr", "a", "alpha");
+
+		assertEquals("yes", evalWith("(\"a\" in arr) ? \"yes\" : \"no\"", null, variables));
+		assertEquals("no", evalWith("(\"b\" in arr) ? \"yes\" : \"no\"", null, variables));
+		assertEquals("yes", evalWith("\"a\" in arr ? \"yes\" : \"no\"", null, variables));
+		assertEquals("no", evalWith("$2 in arr ? \"yes\" : \"no\"", "alpha beta", variables));
+		assertEquals(2L, evalWith("1 + (\"a\" in arr)", null, variables));
+		assertEquals(1L, evalWith("1 + (\"b\" in arr)", null, variables));
+		assertEquals("1:0", evalWith("(\"a\" in arr) \":\" (\"b\" in arr)", null, variables));
+		assertEquals(0, evalWith("\"a\" in arr && \"b\" in arr", null, variables));
+		assertEquals(1, evalWith("\"a\" in arr || \"b\" in arr", null, variables));
+		assertEquals(1, evalWith("$1 in arr && !($2 in arr)", "alpha beta", variables));
+	}
+
+	@Test
+	public void testNegatedInOperator() throws Exception {
+		Map<String, Object> variables = arrayVariable("arr", "a", "alpha");
+
+		assertEquals(0, evalWith("!(\"a\" in arr)", null, variables));
+		assertEquals(1, evalWith("!(\"b\" in arr)", null, variables));
+		assertEquals(0, evalWith("!($1 in arr)", "alpha beta", variables));
+		assertEquals(1, evalWith("!($2 in arr)", "alpha beta", variables));
+	}
+
+	@Test
+	public void testMultiDimensionalInOperator() throws Exception {
+		// SUBSEP is "\034" by default
+		Map<String, Object> variables = arrayVariable("arr", "1\0342", "alpha\034beta");
+
+		assertEquals(1, evalWith("(1, 2) in arr", null, variables));
+		assertEquals(0, evalWith("(2, 1) in arr", null, variables));
+		assertEquals(1, evalWith("((1, 2) in arr)", null, variables));
+		assertEquals(1, evalWith("($1, $2) in arr", "alpha beta", variables));
+		assertEquals(0, evalWith("($2, $1) in arr", "alpha beta", variables));
+		assertEquals("yes", evalWith("((1, 2) in arr) ? \"yes\" : \"no\"", null, variables));
+		assertEquals(0, evalWith("!((1, 2) in arr)", null, variables));
+		assertEquals(1, evalWith("!((1, 3) in arr)", null, variables));
+	}
+
+	@Test
+	public void testInOperatorOnEnvironPassedInVariables() throws Exception {
+		Map<String, Object> variables = arrayVariable("ENVIRON", "JAWK_TEST_HOST_KEY");
+
+		// the sandbox sees exactly the map of the host, a regular Awk sees it on top of the environment
+		// a name with '=' cannot be the one of an environment variable of the process
+		for (Awk awk : new Awk[] { new Awk(), new SandboxedAwk() }) {
+			try (AVM avm = awk.createAvm()) {
+				assertEquals(1, evalOn(avm, awk, "\"JAWK_TEST_HOST_KEY\" in ENVIRON", null, variables));
+				assertEquals(0, evalOn(avm, awk, "\"JAWK=NO=SUCH=KEY\" in ENVIRON", null, variables));
+				assertEquals(1, evalOn(avm, awk, "$1 in ENVIRON", "JAWK_TEST_HOST_KEY JAWK=NO=SUCH=KEY", variables));
+				assertEquals(1, evalOn(avm, awk, "!($2 in ENVIRON)", "JAWK_TEST_HOST_KEY JAWK=NO=SUCH=KEY", variables));
+				assertEquals(
+						"set",
+						evalOn(avm, awk, "(\"JAWK_TEST_HOST_KEY\" in ENVIRON) ? \"set\" : \"unset\"", null, variables));
+			}
+		}
+	}
+
+	@Test
+	public void testInOperatorOnArrayNeverAssigned() throws Exception {
+		Awk awk = new Awk();
+
+		assertEquals(0, awk.eval("\"a\" in arr"));
+		assertEquals(0, awk.eval("$1 in arr", "a b"));
+		assertEquals(0, awk.eval("(1, 2) in arr"));
+		assertEquals(1, awk.eval("!(\"a\" in arr)"));
+	}
+
+	@Test
+	public void testInOperatorDoesNotCreateTheElement() throws Exception {
+		Map<String, Object> variables = arrayVariable("arr", "a");
+
+		assertEquals("0:1:0", evalWith("(\"b\" in arr) \":\" length(arr) \":\" (\"b\" in arr)", null, variables));
+		assertEquals(Collections.singleton("a"), ((Map<?, ?>) variables.get("arr")).keySet());
+	}
+
+	@Test
+	public void testInOperatorWithoutOptimization() throws Exception {
+		Map<String, Object> variables = arrayVariable("arr", "a", "1\0342");
+		Awk awk = new Awk();
+
+		assertEquals(1, evalWith(awk.compileExpression("\"a\" in arr", true), null, variables));
+		assertEquals(0, evalWith(awk.compileExpression("$1 in arr", true), "b", variables));
+		assertEquals(1, evalWith(awk.compileExpression("(1, 2) in arr", true), null, variables));
+		assertEquals(2L, evalWith(awk.compileExpression("1 + (\"a\" in arr)", true), null, variables));
+	}
+
+	@Test
+	public void testExpressionListWithoutInIsStillRefused() throws Exception {
+		Awk awk = new Awk();
+
+		for (String source : new String[] { "(1, 2)", "(1, 2) + 1", "(1, (2, 3)) in arr", "\"a\" in", "in arr" }) {
+			assertThrows(source, ParserException.class, () -> awk.compileExpression(source));
+		}
 	}
 
 	private static final class TableInputSource implements InputSource {

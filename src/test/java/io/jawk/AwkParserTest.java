@@ -144,6 +144,33 @@ public class AwkParserTest {
 	}
 
 	@Test
+	public void testBackslashAtTheEndOfALineContinuesAString() throws Exception {
+		AwkTestSupport.awkTest("A backslash at the end of a line continues a string without the newline")
+				.script("BEGIN { print \"a\\\nb\" }")
+				.expectLines("ab")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A string continued with a carriage return before the newline drops both")
+				.script("BEGIN { print \"a\\\r\nb\" }\r\n")
+				.expectLines("ab")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A string can be continued over several lines")
+				.script("BEGIN { s = \"a\\\n\\\nb\\\nc\"; print s, length(s) }")
+				.expectLines("abc 3")
+				.runAndAssert();
+		AwkTestSupport.awkTest("An escaped backslash before the end of a line does not continue the string")
+				.script("BEGIN { print \"a\\\\\nb\" }")
+				.expectThrow(LexerException.class)
+				.runAndAssert();
+		AwkTestSupport.TestResult result = AwkTestSupport.awkTest("A continued string still counts its lines")
+				.script("BEGIN {\n  x = \"a\\\nb\"\n  y = = 3\n}\n")
+				.expectThrow(ParserException.class)
+				.run();
+		result.assertExpected();
+		String message = result.thrownException().getMessage();
+		assertTrue(message, message.endsWith(":4)"));
+	}
+
+	@Test
 	public void testBackslashNotAtTheEndOfALineIsRefused() throws Exception {
 		String[] scripts = {
 				"BEGIN { x = 5; print \\x }",

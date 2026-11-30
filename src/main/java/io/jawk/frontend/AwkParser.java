@@ -599,6 +599,10 @@ public class AwkParser {
 				case 'v':
 					string.append('\013');
 					break; // VT 0x0B
+				case '\n':
+					// A backslash at the end of a line continues the string on
+					// the next line, without the newline, as in gawk and mawk
+					break;
 				// Octal notation: \N \NN \NNN
 				case '0':
 				case '1':

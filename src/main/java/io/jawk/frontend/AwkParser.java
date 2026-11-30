@@ -1759,15 +1759,23 @@ public class AwkParser {
 		return result;
 	}
 
-	// COMPARISON_EXPRESSION = CONCAT_EXPRESSION [ COMPARISON_TAIL | '|' GETLINE_EXPRESSION ]
+	// COMPARISON_EXPRESSION = CONCAT_EXPRESSION { | GETLINE_EXPRESSION ... } [ COMPARISON_TAIL ]
 	// allowComparison is set false when within a print/printf statement;
 	// all other times it is set true
 	private AST COMPARISON_EXPRESSION(AST left, boolean allowComparison, boolean allowMultidimIndices)
 			throws IOException {
 		AST result = CONCAT_EXPRESSION(left, allowComparison, allowMultidimIndices);
-		if (allowComparison && token == Token.PIPE) {
+		while (allowComparison && token == Token.PIPE) {
 			lexer();
-			return GETLINE_EXPRESSION(result, allowComparison);
+			// The command is the whole concatenation on the left. "command | getline [var]"
+			// is then an operand of its own, as in gawk: what follows applies to its
+			// result, be it ^, an arithmetic operator, a concatenation, another
+			// "| getline" or a comparison, as in: while (cmd | getline line > 0)
+			AST getline = GETLINE_EXPRESSION(result, allowComparison);
+			result = CONCAT_EXPRESSION(
+					POWER_FACTOR(getline, allowComparison, allowMultidimIndices),
+					allowComparison,
+					allowMultidimIndices);
 		}
 		return COMPARISON_TAIL(result, allowComparison, allowMultidimIndices);
 	}
@@ -1790,6 +1798,13 @@ public class AwkParser {
 	}
 
 	// CONCAT_EXPRESSION = EXPRESSION [ CONCAT_EXPRESSION ]
+	// There is no concatenation operator: an expression is concatenated with the
+	// one that follows when the next token starts an operand. The tokens that
+	// start an operand are listed below, except those that are another operator
+	// after an operand: '-' and '+' are binary (1 -1 is 0), and '/' is a division,
+	// not the start of a regular expression. '!' is not ambiguous, as "!~" and
+	// "!=" are single tokens: 1 !0 is the concatenation of 1 and !0. A strongly
+	// typed regular expression (@/re/) is left out too, as gawk refuses it there.
 	private AST CONCAT_EXPRESSION(AST left, boolean allowComparison, boolean allowMultidimIndices) throws IOException {
 		AST result = EXPRESSION(left, allowComparison, allowMultidimIndices);
 		if (token == Token.INTEGER
@@ -1802,7 +1817,10 @@ public class AwkParser {
 				|| token == Token.STRING
 				|| token == Token.DOLLAR
 				|| token == Token.BUILTIN_FUNC_NAME
-				|| token == Token.EXTENSION) {
+				|| token == Token.EXTENSION
+				|| token == Token.NOT
+				|| token == Token.KW_GETLINE
+				|| token == Token.INDIRECT) {
 			return new ConcatExpressionAst(result, CONCAT_EXPRESSION(null, allowComparison, allowMultidimIndices));
 		}
 		return result;
@@ -2539,19 +2557,26 @@ public class AwkParser {
 				parsedPrintStatement.getOutputExpr());
 	}
 
+	// GETLINE_EXPRESSION : getline [LVALUE] [ < EXPRESSION ]
+	// or, after "command |" (pipeExpr) : getline [LVALUE]
 	AST GETLINE_EXPRESSION(AST pipeExpr, boolean allowComparison) throws IOException {
 		expectKeyword("getline");
 		AST lvalue = LVALUE(allowComparison);
+		if (pipeExpr != null) {
+			// "command | getline [var]" takes no redirection: a '<' that follows is
+			// a comparison of its result
+			return new GetlineAst(pipeExpr, lvalue, null);
+		}
 		if (token == Token.LT) {
 			lexer();
-			// do Token.NOT allow multidim indices expressions
-			AST assignmentExpr = ASSIGNMENT_EXPRESSION(null, allowComparison, false);
-			return pipeExpr == null ?
-					new GetlineAst(null, lvalue, assignmentExpr) :
-					new GetlineAst(pipeExpr, lvalue, assignmentExpr);
-		} else {
-			return pipeExpr == null ? new GetlineAst(null, lvalue, null) : new GetlineAst(pipeExpr, lvalue, null);
+			// As in gawk, the file name ends before a concatenation or a comparison:
+			// getline < "file" "x" is (getline < "file") "x", and getline < dir "/" name
+			// reads dir. Only arithmetic belongs to the name: getline < "file" + 1
+			// reads the file "1". A name made of several parts needs parentheses.
+			AST fileExpr = EXPRESSION(null, allowComparison, false);
+			return new GetlineAst(null, lvalue, fileExpr);
 		}
+		return new GetlineAst(null, lvalue, null);
 	}
 
 	AST LVALUE(boolean allowComparison) throws IOException {

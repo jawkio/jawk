@@ -20,6 +20,12 @@ released version automatically via .github/scripts/stamp-behavior-changes.sh.
 
 ## Unreleased
 
+- `delete (arr)` deletes the whole array whether or not a space or a tab follows `delete`, as in
+  gawk. It used to work only with `(` right after the keyword: `delete (arr)` failed with a
+  `ParserException` (`Expecting an Token.ID. Got OPEN_PAREN`). The parentheses now take only an
+  array name: `delete(arr[1])`, which used to delete the element, is now refused with a
+  `ParserException`, as in gawk and mawk; write `delete arr[1]` instead
+  ([#700](https://github.com/jawkio/jawk/issues/700)).
 - `Awk.compileExpression()` and `Awk.eval()` now accept the `in` operator: `$1 in arr`,
   `("a" in arr) ? 1 : 0`, `!("PATH" in ENVIRON)` and `(i, j) in arr` are evaluated as in a
   program. They used to fail with a `ParserException` (`Expecting EOF. Found: KW_IN (in)`), also

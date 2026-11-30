@@ -523,6 +523,8 @@ public class AvmGlobalVariablesTest {
 				avm.execute(counting, duringRun(() -> {
 					avm.assignVariable(name, "v");
 					seen.add(avm.getVariable(name));
+					// a snapshot taken during the run has it too
+					assertEquals("v", String.valueOf(avm.snapshotPersistentMemory().get(name)));
 				}, "a"));
 				assertEquals("v", String.valueOf(avm.getVariable(name)));
 				assertEquals(run + 1L, JRT.toLong(avm.getVariable("count")));
@@ -560,6 +562,20 @@ public class AvmGlobalVariablesTest {
 			assertEquals("[]", avm.eval(awk.compileExpression("\"[\" x \"]\""), record("")));
 			avm.clearGlobals();
 			assertEquals("[base]", avm.eval(awk.compileExpression("\"[\" x \"]\""), record("")));
+		}
+	}
+
+	@Test
+	public void symtabAssignmentOfASettingsVariableThatNoScriptDeclaresIsKept() throws Exception {
+		AwkSettings settings = new AwkSettings();
+		settings.putVariable("x", "base");
+		Awk awk = new Awk(settings);
+
+		try (AVM avm = awk.createAvm()) {
+			assertEquals("base", avm.eval(awk.compileExpression("SYMTAB[$1]"), record("x")));
+			assertEquals("new", avm.eval(awk.compileExpression("(SYMTAB[$1] = $2)"), record("x new")));
+			assertEquals("new", String.valueOf(avm.getVariable("x")));
+			assertEquals("new", avm.eval(awk.compileExpression("x"), record("")));
 		}
 	}
 

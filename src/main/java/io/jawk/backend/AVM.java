@@ -687,6 +687,10 @@ public class AVM implements VariableManager, Closeable {
 				}
 			}
 		}
+		if (newGlobalsOfRun != null) {
+			// assigned by name during the run, added to the globals at its end
+			snapshot.putAll(newGlobalsOfRun);
+		}
 		return snapshot;
 	}
 
@@ -3697,6 +3701,9 @@ public class AVM implements VariableManager, Closeable {
 				runtimeStack.setVariable(offset.intValue(), value, true);
 			} else if (isRetainedGlobal(name)) {
 				runtimeStack.setGlobalVariable(name, value);
+			} else if (isPersistentEligibleGlobal(name)) {
+				// a settings-level variable that no script has declared
+				assignNewGlobal(name, value);
 			}
 			return previous;
 		}
@@ -4437,16 +4444,7 @@ public class AVM implements VariableManager, Closeable {
 		} else if (runtimeStack.hasGlobalVariable(name)) {
 			assignRetainedGlobal(name, normalized);
 		} else if (isPersistentEligibleGlobal(name)) {
-			// A global that no script has declared yet (a name=value operand, for
-			// example): the AVM keeps it, for the scripts that will use it
-			if (scriptRunning) {
-				if (newGlobalsOfRun == null) {
-					newGlobalsOfRun = new LinkedHashMap<>();
-				}
-				newGlobalsOfRun.put(name, normalized);
-			} else {
-				runtimeStack.retainGlobalVariable(name, normalized);
-			}
+			assignNewGlobal(name, normalized);
 		}
 		// names without a compiled slot are still symbols: keep SYMTAB current
 		updateSymtabEntry(name, normalized);
@@ -4464,6 +4462,27 @@ public class AVM implements VariableManager, Closeable {
 			throw new IllegalArgumentException("Cannot assign a scalar to a non-scalar variable (" + name + ").");
 		}
 		runtimeStack.setGlobalVariable(name, value);
+	}
+
+	/**
+	 * Assigns, by name, a user-defined global that no script has declared yet
+	 * (a name=value operand, a settings-level variable reached through
+	 * SYMTAB): the AVM keeps it, for the scripts that will use it. While a
+	 * script runs, it is added at the end of the run, because the globals of a
+	 * running script cannot grow.
+	 *
+	 * @param name name of the global
+	 * @param value its value, already normalized
+	 */
+	private void assignNewGlobal(String name, Object value) {
+		if (scriptRunning) {
+			if (newGlobalsOfRun == null) {
+				newGlobalsOfRun = new LinkedHashMap<>();
+			}
+			newGlobalsOfRun.put(name, value);
+		} else {
+			runtimeStack.retainGlobalVariable(name, value);
+		}
 	}
 
 	/**

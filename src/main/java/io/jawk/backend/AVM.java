@@ -57,7 +57,9 @@ import io.jawk.ext.ExtensionFunction;
 import io.jawk.ext.ForInKeyOrder;
 import io.jawk.ext.JawkExtension;
 import io.jawk.intermediate.Address;
+import io.jawk.intermediate.AwkTuples;
 import io.jawk.intermediate.BuiltinFunction;
+import io.jawk.intermediate.GlobalVariableLayout;
 import io.jawk.intermediate.Opcode;
 import io.jawk.intermediate.PositionTracker;
 import io.jawk.intermediate.Tuple;
@@ -706,6 +708,8 @@ public class AVM implements VariableManager, Closeable {
 	 * portion of the command-line arguments.
 	 */
 	private Map<String, Integer> globalVariableOffsets;
+	/** Compiled tuples whose metadata is installed, the source of the shared global layout. */
+	private AwkTuples installedTuples;
 	/**
 	 * Indicates whether the variable, by name, is a scalar
 	 * or not. If not, then it is an Associative Array.
@@ -784,6 +788,7 @@ public class AVM implements VariableManager, Closeable {
 		exitCode = 0;
 		throwExitException = false;
 		globalVariableOffsets = null;
+		installedTuples = null;
 		globalVariableArrays = null;
 		functionNames = Collections.emptySet();
 		initializedEvalGlobalVariableOffsets = null;
@@ -801,6 +806,7 @@ public class AVM implements VariableManager, Closeable {
 			return;
 		}
 		globalVariableOffsets = compiledExpression.getGlobalVariableOffsetMap();
+		installedTuples = compiledExpression;
 		globalVariableArrays = compiledExpression.getGlobalVariableAarrayMap();
 		functionNames = compiledExpression.getFunctionNameSet();
 		installedEvalExpression = compiledExpression;
@@ -808,6 +814,7 @@ public class AVM implements VariableManager, Closeable {
 
 	private void installProgramMetadata(AwkProgram compiledProgram) {
 		globalVariableOffsets = compiledProgram.getGlobalVariableOffsetMap();
+		installedTuples = compiledProgram;
 		globalVariableArrays = compiledProgram.getGlobalVariableAarrayMap();
 		functionNames = compiledProgram.getFunctionNameSet();
 		sourceDescription = compiledProgram.getSourceDescription();
@@ -2638,16 +2645,15 @@ public class AVM implements VariableManager, Closeable {
 	 * Ties a failure of the interpreter loop to its source line. A value
 	 * refused by strict numbers keeps its type, so that the caller of
 	 * {@code eval()} or {@code execute()} can catch it and read the value.
+	 * The located exception has no stack trace of its own, which would only
+	 * show the interpreter loop: its cause keeps the trace of the failure,
+	 * when that one has any (see #679).
 	 */
 	private static AwkRuntimeException atLine(int lineNumber, RuntimeException re) {
 		if (re instanceof AwkNumberFormatException) {
-			AwkNumberFormatException located = new AwkNumberFormatException(
-					lineNumber,
-					((AwkNumberFormatException) re).getValue());
-			located.initCause(re);
-			return located;
+			return new AwkNumberFormatException(lineNumber, ((AwkNumberFormatException) re).getValue(), re);
 		}
-		return new AwkRuntimeException(lineNumber, re.getMessage(), re);
+		return new AwkRuntimeException(lineNumber, re.getMessage(), re, false);
 	}
 
 	// The exec* helpers below are extracted from executeTuples on purpose:
@@ -3300,7 +3306,12 @@ public class AVM implements VariableManager, Closeable {
 			}
 			applyExecutionInitialVariablesToGlobalSlots(true);
 		} else if (globals == null) {
-			runtimeStack.setNumGlobals(numGlobals, globalVariableOffsets);
+			// The layout is built once per compiled program or expression, and the
+			// runtime stack reuses its globals array when the layout is unchanged.
+			runtimeStack.setNumGlobals(
+					installedTuples == null ?
+							GlobalVariableLayout.of((int) numGlobals, globalVariableOffsets) :
+							installedTuples.getGlobalVariableLayout((int) numGlobals));
 			initializedEvalGlobalVariableOffsets = globalVariableOffsets;
 			initializedEvalGlobalVariableArrays = globalVariableArrays;
 			applyExecutionInitialVariablesToGlobalSlots(false);

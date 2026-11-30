@@ -1262,8 +1262,10 @@ public class AwkParser {
 
 	// EXPRESSION_TO_EVALUATE: [TERNARY_EXPRESSION] Token.EOF
 	// Used to parse simple expressions to evaluate instead of full scripts
+	// The "in" operator is allowed: an expression to evaluate has no "for (key in arr)"
+	// to tell apart from it
 	AST EXPRESSION_TO_EVALUATE() throws IOException {
-		AST exprAst = token != Token.EOF ? TERNARY_EXPRESSION(null, true, false, true) : null;
+		AST exprAst = token != Token.EOF ? TERNARY_EXPRESSION(null, true, true, true) : null;
 		lexer(Token.EOF);
 		return new ExpressionToEvaluateAst(exprAst);
 	}
@@ -1776,7 +1778,7 @@ public class AwkParser {
 		return result;
 	}
 
-	// COMPARISON_EXPRESSION = CONCAT_EXPRESSION [ (==,>,>=,<,<=,!=,|) COMPARISON_EXPRESSION ]
+	// COMPARISON_EXPRESSION = CONCAT_EXPRESSION { | GETLINE_EXPRESSION ... } [ (==,>,>=,<,<=,!=) COMPARISON_EXPRESSION ]
 	// allowComparison is set false when within a print/printf statement;
 	// all other times it is set true
 	private AST COMPARISON_EXPRESSION(
@@ -1799,6 +1801,19 @@ public class AwkParser {
 			boolean chained)
 			throws IOException {
 		AST result = CONCAT_EXPRESSION(left, allowComparison, allowInKeyword, allowMultidimIndices);
+		while (allowComparison && token == Token.PIPE) {
+			lexer();
+			// The command is the whole concatenation on the left. "command | getline [var]"
+			// is then an operand of its own, as in gawk: what follows applies to its
+			// result, be it ^, an arithmetic operator, a concatenation, another
+			// "| getline" or a comparison, as in: while (cmd | getline line > 0)
+			AST getline = GETLINE_EXPRESSION(result, allowComparison, allowInKeyword);
+			result = CONCAT_EXPRESSION(
+					POWER_FACTOR(getline, allowComparison, allowInKeyword, allowMultidimIndices),
+					allowComparison,
+					allowInKeyword,
+					allowMultidimIndices);
+		}
 		if (token == Token.EQ
 				|| token == Token.GE
 				|| token == Token.LT
@@ -1814,15 +1829,19 @@ public class AwkParser {
 				rhs = rightOperandAssignment(startsWithGroup, rhs, allowComparison, allowInKeyword);
 			}
 			return new ComparisonExpressionAst(result, op, txt, rhs);
-		} else if (allowComparison && token == Token.PIPE) {
-			lexer();
-			return GETLINE_EXPRESSION(result, allowComparison, allowInKeyword);
 		}
 
 		return result;
 	}
 
 	// CONCAT_EXPRESSION = EXPRESSION [ CONCAT_EXPRESSION ]
+	// There is no concatenation operator: an expression is concatenated with the
+	// one that follows when the next token starts an operand. The tokens that
+	// start an operand are listed below, except those that are another operator
+	// after an operand: '-' and '+' are binary (1 -1 is 0), and '/' is a division,
+	// not the start of a regular expression. '!' is not ambiguous, as "!~" and
+	// "!=" are single tokens: 1 !0 is the concatenation of 1 and !0. A strongly
+	// typed regular expression (@/re/) is left out too, as gawk refuses it there.
 	private AST CONCAT_EXPRESSION(AST left, boolean allowComparison, boolean allowInKeyword, boolean allowMultidimIndices)
 			throws IOException {
 		AST result = EXPRESSION(left, allowComparison, allowInKeyword, allowMultidimIndices);
@@ -1836,7 +1855,10 @@ public class AwkParser {
 				|| token == Token.STRING
 				|| token == Token.DOLLAR
 				|| token == Token.BUILTIN_FUNC_NAME
-				|| token == Token.EXTENSION) {
+				|| token == Token.EXTENSION
+				|| token == Token.NOT
+				|| token == Token.KW_GETLINE
+				|| token == Token.INDIRECT) {
 			return new ConcatExpressionAst(
 					result,
 					CONCAT_EXPRESSION(null, allowComparison, allowInKeyword, allowMultidimIndices));
@@ -2562,20 +2584,26 @@ public class AwkParser {
 				parsedPrintStatement.getOutputExpr());
 	}
 
+	// GETLINE_EXPRESSION : getline [LVALUE] [ < EXPRESSION ]
+	// or, after "command |" (pipeExpr) : getline [LVALUE]
 	AST GETLINE_EXPRESSION(AST pipeExpr, boolean allowComparison, boolean allowInKeyword) throws IOException {
 		expectKeyword("getline");
 		AST lvalue = LVALUE(allowComparison, allowInKeyword);
+		if (pipeExpr != null) {
+			// "command | getline [var]" takes no redirection: a '<' that follows is
+			// a comparison of its result
+			return new GetlineAst(pipeExpr, lvalue, null);
+		}
 		if (token == Token.LT) {
 			lexer();
-			AST assignmentExpr = ASSIGNMENT_EXPRESSION(null, allowComparison, allowInKeyword, false); // do Token.NOT allow
-																																																// multidim
-			// indices expressions
-			return pipeExpr == null ?
-					new GetlineAst(null, lvalue, assignmentExpr) :
-					new GetlineAst(pipeExpr, lvalue, assignmentExpr);
-		} else {
-			return pipeExpr == null ? new GetlineAst(null, lvalue, null) : new GetlineAst(pipeExpr, lvalue, null);
+			// As in gawk, the file name ends before a concatenation or a comparison:
+			// getline < "file" "x" is (getline < "file") "x", and getline < dir "/" name
+			// reads dir. Only arithmetic belongs to the name: getline < "file" + 1
+			// reads the file "1". A name made of several parts needs parentheses.
+			AST fileExpr = EXPRESSION(null, allowComparison, allowInKeyword, false);
+			return new GetlineAst(null, lvalue, fileExpr);
 		}
+		return new GetlineAst(null, lvalue, null);
 	}
 
 	AST LVALUE(boolean allowComparison, boolean allowInKeyword) throws IOException {

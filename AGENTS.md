@@ -20,13 +20,26 @@ Whenever required, when you add code or when you modify code that is not covered
 
 Compatibility tests are run with `mvn verify` to assess the compatibility with other implementations of AWK. These tests are run with the Maven failsafe plugin and results are stored in the ./target/failsafe-reports directory.
 
-All new or updated unit tests that run AWK scripts must use the helper methods
-in `io.jawk.AwkTestSupport`. The builders in that class encapsulate the correct
-Jawk setup, assertion flow, and temporary file handling, so reusing them keeps
-the test suite consistent and reliable. `AwkTestSupport` is ONLY for running
-AWK scripts and assessing their results: unit tests for regular Java methods
-call those methods directly with plain JUnit assertions, and no non-script
-assertion helpers may be added to `AwkTestSupport`.
+Unit tests that assess what an AWK script does (its output, its exit code, the
+errors it raises: the AWK language, POSIX and gawk compatibility, and the CLI)
+must use the helper methods in `io.jawk.AwkTestSupport`. The builders in that
+class encapsulate the correct Jawk setup, assertion flow, and temporary file
+handling, so reusing them keeps the test suite consistent and reliable.
+
+Unit tests that assess the Java embedding API itself call that API directly,
+with plain JUnit assertions, even when they run AWK scripts or expressions to
+do so. This covers anything whose subject is how the API is called rather than
+what a script prints: sequences of `AVM` calls on one reused instance (`eval`,
+`execute`, `executePersistingGlobals`, `prepareForEval`...), runtime lifecycle
+and resource handling, input sources and sinks, variable access, thread-safety,
+serialization. `AwkEvalTest` is the model for such tests. Do not ask for these
+tests to be rewritten with `AwkTestSupport`.
+
+Do not extend `AwkTestSupport` to make an API test fit: it is ONLY for running
+AWK scripts and assessing their results. No builder steps for specific API call
+sequences and no non-script assertion helpers may be added to it. Unit tests
+for regular Java methods call those methods directly with plain JUnit
+assertions.
 
 ## Code quality reports
 

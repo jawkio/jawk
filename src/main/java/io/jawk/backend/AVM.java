@@ -4429,6 +4429,16 @@ public class AVM implements VariableManager, Closeable {
 		// AVM's baseline initial-variable snapshot.
 		if (globalVariableOffsets == null || globalVariableArrays == null) {
 			Object normalized = normalizeExternalVariableValue(obj);
+			if (isRetainedGlobal(name)) {
+				// No script is installed, but the runtime retains this global (after
+				// a persisting evaluation, or a restored snapshot): the assignment
+				// changes it, as it does while a script that declares it is installed.
+				if (runtimeStack.getGlobalVariable(name) instanceof Map && !(normalized instanceof Map)) {
+					throw new IllegalArgumentException("Cannot assign a scalar to a non-scalar variable (" + name + ").");
+				}
+				runtimeStack.setGlobalVariable(name, normalized);
+				return;
+			}
 			baseInitialVariables.put(name, normalized);
 			if (isManagedSpecialVariable(name)) {
 				baseSpecialVariables.put(name, normalized);

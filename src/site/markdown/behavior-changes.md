@@ -28,8 +28,9 @@ released version automatically via .github/scripts/stamp-behavior-changes.sh.
   that the running script does not name: a program run with `executePersistingGlobals()` used to
   see in `SYMTAB` only the globals that it named itself. `getVariable()` no longer fails after
   `clearPersistentGlobals()` (it threw a `NullPointerException`) or `restorePersistentMemory()`
-  (it read another variable, or threw an `ArrayIndexOutOfBoundsException`)
-  ([#680](https://github.com/jawkio/jawk/issues/680)).
+  (it read another variable, or threw an `ArrayIndexOutOfBoundsException`), and
+  `assignVariable()` then changes the restored global of that name: it used to set a
+  settings-level variable instead ([#680](https://github.com/jawkio/jawk/issues/680)).
 - An `AwkNumberFormatException` no longer has a stack trace, and neither has the
   `AwkRuntimeException` that reports the line of a failure of the script: `getStackTrace()` is
   empty for both, and a logger prints no frame for them. Their types, messages, line numbers and

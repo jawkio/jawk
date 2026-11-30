@@ -320,6 +320,41 @@ public class AwkEvalPersistingGlobalsTest {
 	}
 
 	@Test
+	public void assignVariableChangesRetainedGlobalAfterEvaluation() throws Exception {
+		try (AVM avm = AWK.createAvm()) {
+			retainNameAndTemp(avm);
+			assertEquals("srv 40", eval(avm, LABEL, "cpu"));
+
+			avm.assignVariable("name", "db");
+
+			assertEquals("db", String.valueOf(avm.getVariable("name")));
+			assertEquals("db", String.valueOf(avm.snapshotPersistentMemory().get("name")));
+			assertEquals("db 40", eval(avm, LABEL, "cpu"));
+			// assigned once, not before every evaluation like a settings-level variable
+			assertEquals("web", eval(avm, "(name = \"web\")", ""));
+			assertEquals("web 40", eval(avm, LABEL, "cpu"));
+			// a retained array keeps its type
+			IllegalArgumentException refused = assertThrows(
+					IllegalArgumentException.class,
+					() -> avm.assignVariable("temp", "scalar"));
+			assertTrue(refused.getMessage().contains("temp"));
+			assertEquals("web 40", eval(avm, LABEL, "cpu"));
+		}
+	}
+
+	@Test
+	public void assignVariableChangesRestoredGlobal() throws Exception {
+		try (AVM avm = AWK.createAvm()) {
+			retainNameAndTemp(avm);
+
+			avm.assignVariable("name", "db");
+
+			assertEquals("db", String.valueOf(avm.getVariable("name")));
+			assertEquals("db 31", eval(avm, LABEL, "disk"));
+		}
+	}
+
+	@Test
 	public void declaredGlobalNamesOutliveTheEvaluation() throws Exception {
 		AwkExpression label = AWK.compileExpression(LABEL);
 

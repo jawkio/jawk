@@ -219,6 +219,8 @@ public class AVM implements VariableManager, Closeable {
 	 * forgotten.
 	 */
 	private final Map<AwkTuples, GlobalBinding> globalBindings = new WeakHashMap<>();
+	/** Whether this AVM is executing a program or evaluating an expression. */
+	private boolean scriptRunning;
 	/** The binding of the frame that the running script uses, when it runs on one. */
 	private GlobalBinding boundFrameBinding;
 	/** The layout of the script whose globals are bound, {@code null} when none is. */
@@ -424,10 +426,10 @@ public class AVM implements VariableManager, Closeable {
 	public Object eval(AwkExpression expression) throws IOException {
 		AwkExpression compiledExpression = Objects.requireNonNull(expression, "expression");
 		ensureNoScriptIsRunning();
-		installExpressionMetadata(compiledExpression);
-		jrt.setPosix(compiledExpression.isPosix());
-
+		scriptRunning = true;
 		try {
+			installExpressionMetadata(compiledExpression);
+			jrt.setPosix(compiledExpression.isPosix());
 			bindGlobals(compiledExpression);
 			runTuples(compiledExpression.top());
 		} catch (ExitException e) {
@@ -437,6 +439,7 @@ public class AVM implements VariableManager, Closeable {
 			exitCode = 0;
 			throw new IllegalStateException("eval(AwkExpression) cannot execute EXIT opcodes.", e);
 		} finally {
+			scriptRunning = false;
 			releaseGlobals();
 		}
 		return operandStackSize == 0 ? null : JRT.toJavaScalar(pop());
@@ -546,19 +549,21 @@ public class AVM implements VariableManager, Closeable {
 		AwkProgram compiledProgram = Objects.requireNonNull(program, "program");
 		InputSource resolvedSource = Objects.requireNonNull(inputSource, "inputSource");
 		ensureNoScriptIsRunning();
-		resetTransientRuntimeState(runtimeArguments, variableOverrides);
-		installProgramMetadata(compiledProgram);
-
-		jrt.setPosix(compiledProgram.isPosix());
-		jrt.prepareForExecution(settings.getFieldSeparator(), settings.getDefaultRS());
-		if (!executionSpecialVariables.isEmpty()) {
-			jrt.applySpecialVariables(executionSpecialVariables);
-		}
-		rebindResolvedInputSource(resolvedSource);
+		scriptRunning = true;
 		try {
+			resetTransientRuntimeState(runtimeArguments, variableOverrides);
+			installProgramMetadata(compiledProgram);
+
+			jrt.setPosix(compiledProgram.isPosix());
+			jrt.prepareForExecution(settings.getFieldSeparator(), settings.getDefaultRS());
+			if (!executionSpecialVariables.isEmpty()) {
+				jrt.applySpecialVariables(executionSpecialVariables);
+			}
+			rebindResolvedInputSource(resolvedSource);
 			bindGlobals(compiledProgram);
 			runTuples(compiledProgram.top());
 		} finally {
+			scriptRunning = false;
 			releaseGlobals();
 		}
 	}
@@ -982,11 +987,12 @@ public class AVM implements VariableManager, Closeable {
 	}
 
 	/**
-	 * Refuses to run a script from the script that this AVM is running on a
-	 * frame of globals: the frame would be lost.
+	 * Refuses to run a script from the script that this AVM is running (from
+	 * an extension function or an input source): the second run would reset
+	 * the state of the first one. Another AVM can run it.
 	 */
 	private void ensureNoScriptIsRunning() {
-		if (runtimeStack.isGlobalFrameBound()) {
+		if (scriptRunning) {
 			throw new IllegalStateException("This AVM is already running a script.");
 		}
 	}

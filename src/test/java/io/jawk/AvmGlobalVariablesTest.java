@@ -454,6 +454,41 @@ public class AvmGlobalVariablesTest {
 	}
 
 	@Test
+	public void runningScriptCannotStartAnotherRunOnItsOwnAvm() throws Exception {
+		AwkProgram counting = AWK.compile("{ count++ }");
+		AwkExpression field = AWK.compileExpression("$1");
+		final List<Throwable> refusals = new ArrayList<Throwable>();
+
+		try (AVM avm = AWK.createAvm()) {
+			avm.setAwkSink(new AppendableAwkSink(new StringBuilder(), Locale.US));
+			// first on globals of its own layout, then on a frame
+			for (int run = 0; run < 2; run++) {
+				avm.execute(counting, duringRun(() -> {
+					try {
+						avm.eval(field, record("nested"));
+					} catch (IllegalStateException | IOException e) {
+						refusals.add(e);
+					}
+					try {
+						avm.execute(counting, records());
+					} catch (IllegalStateException | IOException | ExitException e) {
+						refusals.add(e);
+					}
+				}, "a", "b"));
+				assertEquals(2L * (run + 1), JRT.toLong(avm.getVariable("count")));
+				// the next run lays the globals out differently
+				avm.eval(AWK.compileExpression("(other = 1)"), record(""));
+			}
+			assertEquals(12, refusals.size());
+			for (Throwable refusal : refusals) {
+				assertTrue(refusal instanceof IllegalStateException);
+			}
+			// and the AVM is usable afterwards
+			assertEquals("x", avm.eval(field, record("x")));
+		}
+	}
+
+	@Test
 	public void declaredGlobalNamesOutliveTheEvaluation() throws Exception {
 		AwkExpression label = AWK.compileExpression(LABEL);
 

@@ -20,6 +20,16 @@ released version automatically via .github/scripts/stamp-behavior-changes.sh.
 
 ## Unreleased
 
+- A parenthesized expression is no longer an lvalue, as in gawk: `(i)++`, `(i)--`, `++(i)`,
+  `--(i)` and an assignment to `(i)` with `=`, `+=`, `-=`, `*=`, `/=`, `%=`, `^=` or `**=` now
+  fail with a `ParserException`, whether the parentheses hold a variable, an array element
+  (`(a[1])++`) or a field (`($1) = 2`), and also after `print` and `printf` (`print (x) = 2`).
+  Jawk used to accept them and to change the variable. **Scripts that use these forms no longer
+  run: remove the parentheses** (`i++`, `x = 2`). `++` and `--` that follow a parenthesized
+  operand now apply to the operand after them: `x = (i)++j` is `(i)` concatenated with `++j`, so
+  with `i = 1` and `j = 5` it sets `x` to `16` and `j` to `6`, where it used to set `x` to `15`
+  and `i` to `2`. `(x = 2)`, `(i++)`, `a[(i)]++`, `$(i)++` and `$(i) = 2` are unchanged
+  ([#694](https://github.com/jawkio/jawk/issues/694)).
 - `Awk.compileExpression()` and `Awk.eval()` now accept the `in` operator: `$1 in arr`,
   `("a" in arr) ? 1 : 0`, `!("PATH" in ENVIRON)` and `(i, j) in arr` are evaluated as in a
   program. They used to fail with a `ParserException` (`Expecting EOF. Found: KW_IN (in)`), also

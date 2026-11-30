@@ -1588,6 +1588,9 @@ public class AwkParser {
 		// component of a multi-dimensional subscript group, the group's line is
 		// where the group starts.
 		int startLineNo = currentSourceLineNumber();
+		// An operand that is already parsed (left) is a parenthesized group, like
+		// an expression that starts with '('
+		boolean startsWithGroup = left != null || token == Token.OPEN_PAREN;
 		AST ternaryExpression = TERNARY_EXPRESSION(left, allowComparison, allowInKeyword, allowMultidimIndices);
 		AST result = ternaryExpression;
 		if (token == Token.EQUALS
@@ -1597,6 +1600,12 @@ public class AwkParser {
 				|| token == Token.DIV_EQ
 				|| token == Token.MOD_EQ
 				|| token == Token.POW_EQ) {
+			if (startsWithGroup && isLvalue(ternaryExpression)) {
+				// A variable, an array element or a field never starts with '(': the
+				// whole left-hand side is a parenthesized group, as in (x) = 2, and
+				// ( expr ) is an expression, not an lvalue
+				throw parserException("Cannot assign to a parenthesized expression");
+			}
 			Token op = token;
 			String txt = text.toString();
 			lexer();
@@ -1841,16 +1850,21 @@ public class AwkParser {
 			lexer();
 		}
 
+		// ( expr ) is an expression, not an lvalue, even when expr is a variable,
+		// an array element or a field: (i)++ and ++(i) are refused, and (i)++j is
+		// (i) concatenated with ++j
+		boolean parenthesized = token == Token.OPEN_PAREN;
 		AST factorAst = FACTOR(allowComparison, allowInKeyword, allowMultidimIndices);
+		boolean lvalue = !parenthesized && isLvalue(factorAst);
 
-		if ((preInc || preDec) && !isLvalue(factorAst)) {
+		if ((preInc || preDec) && !lvalue) {
 			throw parserException("Cannot pre inc/dec a non-lvalue");
 		}
 
 		// only do post ops if:
 		// - factorAst is an lvalue
 		// - pre ops were not encountered
-		if (isLvalue(factorAst) && !preInc && !preDec) {
+		if (lvalue && !preInc && !preDec) {
 			if (token == Token.INC) {
 				postInc = true;
 				lexer();

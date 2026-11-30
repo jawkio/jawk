@@ -2495,9 +2495,7 @@ public class AwkParser {
 			AST assignmentExpr = ASSIGNMENT_EXPRESSION(null, allowComparison, allowInKeyword, false); // do Token.NOT allow
 																																																// multidim
 			// indices expressions
-			return pipeExpr == null ?
-					new GetlineAst(null, lvalue, assignmentExpr) :
-					new GetlineAst(pipeExpr, lvalue, assignmentExpr);
+			return new GetlineAst(null, lvalue, assignmentExpr);
 		} else {
 			return pipeExpr == null ? new GetlineAst(null, lvalue, null) : new GetlineAst(pipeExpr, lvalue, null);
 		}

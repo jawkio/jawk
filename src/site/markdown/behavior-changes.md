@@ -33,6 +33,13 @@ released version automatically via .github/scripts/stamp-behavior-changes.sh.
   continues the line there). A backslash immediately followed by the end of the line, also with
   a carriage return before the newline, still continues the line, and line numbers are unchanged
   ([#703](https://github.com/jawkio/jawk/issues/703)).
+- An assignment as the file of `getline < file` needs parentheses, as in gawk and mawk:
+  `getline line < f = "file"` is now a `ParserException`, where it used to assign `f` and read
+  from it. Write `getline line < (f = "file")`. This follows from the file name no longer taking
+  the rest of the expression, described in the next bullet: a file written as a concatenation
+  without parentheses, `getline line < dir "/" name`, now reads from `dir`, and
+  `while (getline line < file > 0)` now ends
+  ([#702](https://github.com/jawkio/jawk/issues/702)).
 - `delete (arr)` deletes the whole array whether or not a space or a tab follows `delete`, as in
   gawk. It used to work only with `(` right after the keyword: `delete (arr)` failed with a
   `ParserException` (`Expecting an Token.ID. Got OPEN_PAREN`). The parentheses now take only an
@@ -70,7 +77,8 @@ released version automatically via .github/scripts/stamp-behavior-changes.sh.
   concatenates `.txt` to the result, where it read `file.txt`. A script that builds a file name
   from several parts must put it in parentheses, as in every AWK: `getline line < (dir "/" name)`.
   Arithmetic still belongs to the file name, as in gawk: `getline < "file" + 1` reads the file
-  `1` ([#705](https://github.com/jawkio/jawk/issues/705)).
+  `1` ([#705](https://github.com/jawkio/jawk/issues/705),
+  [#701](https://github.com/jawkio/jawk/issues/701)).
 - A concatenation now continues when its right operand starts with `!`, `getline` or an indirect
   call (`@name(...)`), as in gawk: `print 1 !0` prints `11`, `x = "A"; print x !x` prints `A0`,
   `print "A" getline "B"` prints `A1B` and `print "X" @f(1)` concatenates the result of the call.

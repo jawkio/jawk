@@ -2633,6 +2633,11 @@ public class AwkParser {
 			// reads dir. Only arithmetic belongs to the name: getline < "file" + 1
 			// reads the file "1". A name made of several parts needs parentheses.
 			AST fileExpr = EXPRESSION(null, allowComparison, allowInKeyword, false);
+			if (isAssignmentOperator(token)) {
+				// getline < f = "file" would otherwise assign to the getline
+				throw parserException(
+						"The file of a redirected getline cannot be an assignment: use parentheses, as in getline < (file = ...).");
+			}
 			return new GetlineAst(null, lvalue, fileExpr);
 		}
 		return new GetlineAst(null, lvalue, null);

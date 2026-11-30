@@ -29,6 +29,7 @@ import java.io.InputStream;
 import org.junit.Test;
 import io.jawk.frontend.ast.LexerException;
 import io.jawk.frontend.ast.ParserException;
+import io.jawk.jrt.AwkRuntimeException;
 import io.jawk.util.AwkSettings;
 
 public class AwkParserTest {
@@ -113,6 +114,143 @@ public class AwkParserTest {
 				.script("BEGIN { if (0) { printf \"failure\" } else \n printf \"success\" }")
 				.expect("success")
 				.runAndAssert();
+	}
+
+	@Test
+	public void testBackslashAtTheEndOfALineContinuesIt() throws Exception {
+		AwkTestSupport.awkTest("A backslash followed by a newline continues the line")
+				.script("BEGIN { x = 1 \\\n + 2; print x }")
+				.expectLines("3")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A backslash followed by a carriage return and a newline continues the line")
+				.script("BEGIN { x = 1 \\\r\n + 2; print x }\r\n")
+				.expectLines("3")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A backslash continues the line only once: the next empty line ends the statement")
+				.script("BEGIN { x = 1 \\\n\n + 2; print x }")
+				.expectLines("1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A backslash at the end of the source ends its last line")
+				.script("BEGIN { print 1 } \\")
+				.expectLines("1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A backslash in a comment is part of the comment")
+				.script("BEGIN { print 1 } # a \\ b\n")
+				.expectLines("1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A backslash at the end of a comment does not continue the line")
+				.script("BEGIN { x = 1 # a \\\n + 2; print x }")
+				.expectLines("1")
+				.runAndAssert();
+	}
+
+	@Test
+	public void testBackslashAtTheEndOfALineContinuesAString() throws Exception {
+		AwkTestSupport.awkTest("A backslash at the end of a line continues a string without the newline")
+				.script("BEGIN { print \"a\\\nb\" }")
+				.expectLines("ab")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A string continued with a carriage return before the newline drops both")
+				.script("BEGIN { print \"a\\\r\nb\" }\r\n")
+				.expectLines("ab")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A string can be continued over several lines")
+				.script("BEGIN { s = \"a\\\n\\\nb\\\nc\"; print s, length(s) }")
+				.expectLines("abc 3")
+				.runAndAssert();
+		AwkTestSupport.awkTest("An escaped backslash before the end of a line does not continue the string")
+				.script("BEGIN { print \"a\\\\\nb\" }")
+				.expectThrow(LexerException.class)
+				.runAndAssert();
+		AwkTestSupport.TestResult result = AwkTestSupport.awkTest("A continued string still counts its lines")
+				.script("BEGIN {\n  x = \"a\\\nb\"\n  y = = 3\n}\n")
+				.expectThrow(ParserException.class)
+				.run();
+		result.assertExpected();
+		String message = result.thrownException().getMessage();
+		assertTrue(message, message.endsWith(":4)"));
+
+		result = AwkTestSupport.awkTest("A syntax error on a continued string reports the line where it ends")
+				.script("BEGIN {\n  delete \"a\\\nb\"\n}\n")
+				.expectThrow(ParserException.class)
+				.run();
+		result.assertExpected();
+		message = result.thrownException().getMessage();
+		assertTrue(message, message.endsWith(":3)"));
+
+		AwkSettings strictNumbers = new AwkSettings();
+		strictNumbers.setStrictNumbers(true);
+		result = AwkTestSupport.awkTest("A runtime error after a continued string reports the line where it ends")
+				.withAwk(new Awk(strictNumbers))
+				.script("BEGIN {\n  print +\"x\\\ny\"\n}\n")
+				.expectThrow(AwkRuntimeException.class)
+				.run();
+		result.assertExpected();
+		assertEquals(3, ((AwkRuntimeException) result.thrownException()).getLineNumber());
+	}
+
+	@Test
+	public void testBackslashNotAtTheEndOfALineIsRefused() throws Exception {
+		String[] scripts = {
+				"BEGIN { x = 5; print \\x }",
+				"BEGIN { x = 1 \\ + 2; print x }",
+				"BEGIN { x = 1 \\+ 2; print x }",
+				"BEGIN { print 1 \\ 2 }",
+				"BEGIN { x = 1 \\\\ 2; print x }",
+				"BEGIN { print \"a\" \\n \"b\" }",
+				"BEGIN { i = 1; x = (i)\\n++i; print x, i }",
+				"BEGIN { print \\ }",
+				"BEGIN { print 1; \\ print 2 }",
+				"BEGIN { print length\\(\"abc\") }",
+				"\\ BEGIN { print \"hi\" }",
+				"BEGIN { a\\b = 3 }",
+				// gawk refuses spaces between the backslash and the end of the
+				// line, where mawk continues the line
+				"BEGIN { x = 1 \\ \n + 2; print x }",
+				"BEGIN { x = 1 \\\t\n + 2; print x }",
+				"BEGIN { x = 1 \\ \r\n + 2; print x }" };
+		for (String script : scripts) {
+			AwkTestSupport.awkTest("A backslash that does not end the line is refused: " + script)
+					.script(script)
+					.expectThrow(LexerException.class)
+					.runAndAssert();
+		}
+	}
+
+	@Test
+	public void testBackslashAfterAnInclude() throws Exception {
+		AwkTestSupport.cliTest("A backslash at the end of an @include line continues it")
+				.file("main.awk", "@include \"lib.awk\" \\\n# comment\nBEGIN { print 2 }\n")
+				.file("lib.awk", "BEGIN { print 1 }\n")
+				.argument("-f", "{{main.awk}}")
+				.expectLines("1", "2")
+				.runAndAssert();
+		AwkTestSupport.cliTest("A backslash that does not end an @include line is refused")
+				.file("main.awk", "@include \"lib.awk\" \\x\nBEGIN { print 2 }\n")
+				.file("lib.awk", "BEGIN { print 1 }\n")
+				.argument("-f", "{{main.awk}}")
+				.expectThrow(LexerException.class)
+				.runAndAssert();
+	}
+
+	@Test
+	public void testLineNumbersAroundABackslash() throws Exception {
+		AwkTestSupport.TestResult result = AwkTestSupport.awkTest("A misplaced backslash reports its own line")
+				.script("BEGIN {\n  x = 1 \\ + 2\n}\n")
+				.expectThrow(LexerException.class)
+				.run();
+		result.assertExpected();
+		String message = result.thrownException().getMessage();
+		assertTrue(message, message.contains("backslash not last character on line"));
+		assertTrue(message, message.endsWith(":2)"));
+
+		result = AwkTestSupport.awkTest("A continued line still counts as a line of the source")
+				.script("BEGIN {\n  x = 1 \\\n    + 2\n  y = = 3\n}\n")
+				.expectThrow(ParserException.class)
+				.run();
+		result.assertExpected();
+		message = result.thrownException().getMessage();
+		assertTrue(message, message.endsWith(":4)"));
 	}
 
 	@Test
@@ -1052,5 +1190,525 @@ public class AwkParserTest {
 				.expectThrow(LexerException.class)
 				.runAndAssert();
 		assertThrows("Unfinished regexp by EOL must throw", LexerException.class, () -> AWK.eval("/unfinished\n/"));
+	}
+
+	/**
+	 * Asserts that a script is refused when it is compiled, not when it runs,
+	 * with an error whose message contains the given text.
+	 */
+	private static void assertRefusedAtCompileTime(String description, String script, String message) throws Exception {
+		AwkTestSupport.TestResult result = AwkTestSupport.awkTest(description)
+				.script(script)
+				.stdin("3 4")
+				.expectThrow(RuntimeException.class)
+				.run();
+		result.assertExpected();
+		Throwable thrown = result.thrownException();
+		assertFalse(description + " must be refused at compile time", thrown instanceof AwkRuntimeException);
+		assertTrue(description + ": " + thrown.getMessage(), thrown.getMessage().contains(message));
+	}
+
+	@Test
+	public void testParenthesizedSubTargetIsRefused() throws Exception {
+		// Issue #698: (x) is a value, which sub() and gsub() cannot change, as in gawk
+		String message = "sub's 3rd argument must be either an id, an array reference, or an input field reference";
+		assertRefusedAtCompileTime("sub on (x)", "BEGIN { x = \"abc\"; n = sub(/b/, \"X\", (x)); print n, x }", message);
+		assertRefusedAtCompileTime("gsub on (x)", "BEGIN { x = \"abc\"; n = gsub(/b/, \"X\", (x)); print n, x }", message);
+		assertRefusedAtCompileTime(
+				"sub on ((x))",
+				"BEGIN { x = \"abc\"; n = sub(/b/, \"X\", ((x))); print n, x }",
+				message);
+		assertRefusedAtCompileTime(
+				"sub on (a[1])",
+				"BEGIN { a[1] = \"abc\"; n = sub(/b/, \"X\", (a[1])); print n, a[1] }",
+				message);
+		assertRefusedAtCompileTime(
+				"gsub on ((a[1]))",
+				"BEGIN { a[1] = \"abc\"; n = gsub(/b/, \"X\", ((a[1]))); print n, a[1] }",
+				message);
+		assertRefusedAtCompileTime("sub on ($1)", "{ n = sub(/3/, \"X\", ($1)); print n, $0 }", message);
+		assertRefusedAtCompileTime("gsub on ($0)", "{ n = gsub(/3/, \"X\", ($0)); print n, $0 }", message);
+		assertRefusedAtCompileTime(
+				"sub on (a) in a function",
+				"function g(a) { return sub(/b/, \"X\", (a)) } BEGIN { print g(\"abc\") }",
+				message);
+	}
+
+	@Test
+	public void testUnparenthesizedSubTargetIsChanged() throws Exception {
+		AwkTestSupport.awkTest("sub on a variable")
+				.script("BEGIN { x = \"abc\"; n = sub(/b/, \"X\", x); print n, x }")
+				.expectLines("1 aXc")
+				.runAndAssert();
+		AwkTestSupport.awkTest("gsub on an array element")
+				.script("BEGIN { a[1] = \"abc\"; n = gsub(/b/, \"X\", a[1]); print n, a[1] }")
+				.expectLines("1 aXc")
+				.runAndAssert();
+		AwkTestSupport.awkTest("sub on $(1)")
+				.script("{ n = sub(/3/, \"X\", $(1)); print n, $0 }")
+				.stdin("3 4")
+				.expectLines("1 X 4")
+				.runAndAssert();
+		AwkTestSupport.awkTest("parenthesized regexp and replacement of sub")
+				.script("BEGIN { x = \"abc\"; n = sub(\"b\", (\"X\"), x); print n, x }")
+				.expectLines("1 aXc")
+				.runAndAssert();
+		AwkTestSupport.awkTest("gensub on (x), whose target is a value")
+				.script("BEGIN { x = \"abc\"; print gensub(/b/, \"X\", 1, (x)), x }")
+				.expectLines("aXc abc")
+				.runAndAssert();
+	}
+
+	@Test
+	public void testParenthesizedSplitArrayIsRefused() throws Exception {
+		// Issue #698: (arr) is a value, not an array
+		String message = "split needs an array or subarray reference as its 2nd argument";
+		assertRefusedAtCompileTime("split into (arr)", "BEGIN { n = split(\"a b\", (arr)); print n, arr[1] }", message);
+		assertRefusedAtCompileTime(
+				"split into (arr) with a separator",
+				"BEGIN { n = split(\"a b\", (arr), \" \"); print n, arr[1] }",
+				message);
+		assertRefusedAtCompileTime("split into ((arr))", "BEGIN { n = split(\"a b\", ((arr))); print n, arr[1] }", message);
+		assertRefusedAtCompileTime("split into ($1)", "{ n = split(\"a b\", ($1)); print n }", message);
+		AwkTestSupport.awkTest("patsplit into (arr)")
+				.script("BEGIN { n = patsplit(\"a b\", (arr), /[a-z]/); print n, arr[1] }")
+				.expectThrow(AwkRuntimeException.class)
+				.runAndAssert();
+	}
+
+	@Test
+	public void testParenthesizedSubarrayIsSplit() throws Exception {
+		// Like in gawk, (arr[1]) evaluates to the subarray arr[1]
+		AwkTestSupport.awkTest("split into (arr[1])")
+				.script("BEGIN { n = split(\"a b\", (arr[1])); print n, arr[1][2] }")
+				.expectLines("2 b")
+				.runAndAssert();
+		AwkTestSupport.awkTest("patsplit into (arr[1])")
+				.script("BEGIN { n = patsplit(\"a b\", (arr[1]), /[a-z]/); print n, arr[1][2] }")
+				.expectLines("2 b")
+				.runAndAssert();
+		AwkTestSupport.awkTest("split into a parenthesized expression list element")
+				.script("BEGIN { n = split((\"a b\"), arr, (\" \")); print n, arr[2] }")
+				.expectLines("2 b")
+				.runAndAssert();
+	}
+
+	@Test
+	public void testParenthesizedArrayArgumentFailsAtRunTime() throws Exception {
+		// Issue #698: like in gawk, (arr) is a scalar value, so an array fails when
+		// the script runs
+		AwkTestSupport.awkTest("length((arr))")
+				.script("BEGIN { arr[1]; print length((arr)) }")
+				.expectThrow(AwkRuntimeException.class)
+				.runAndAssert();
+		AwkTestSupport.awkTest("length((ENVIRON))")
+				.script("BEGIN { print length((ENVIRON)) }")
+				.expectThrow(AwkRuntimeException.class)
+				.runAndAssert();
+		AwkTestSupport.awkTest("asort((arr))")
+				.script("BEGIN { arr[2] = \"b\"; arr[1] = \"a\"; n = asort((arr)); print n, arr[1] }")
+				.expectThrow(AwkRuntimeException.class)
+				.runAndAssert();
+		AwkTestSupport.awkTest("asort into (dest)")
+				.script("BEGIN { a[\"x\"] = 1; n = asort(a, (dest)); print n, dest[1] }")
+				.expectThrow(AwkRuntimeException.class)
+				.runAndAssert();
+		AwkTestSupport.awkTest("f((arr)) with an array")
+				.script("function f(a) { return length(a) } BEGIN { arr[1]; arr[2]; print f((arr)) }")
+				.expectThrow(AwkRuntimeException.class)
+				.runAndAssert();
+		AwkTestSupport.awkTest("f((arr)) filling the array")
+				.script("function f(a) { a[1] = 5 } BEGIN { f((arr)); print arr[1] }")
+				.expectThrow(AwkRuntimeException.class)
+				.runAndAssert();
+		AwkTestSupport.awkTest("@fn((arr)) filling the array")
+				.script("function f(a) { a[1] = 5 } BEGIN { fn = \"f\"; @fn((arr)); print arr[1] }")
+				.expectThrow(AwkRuntimeException.class)
+				.runAndAssert();
+		AwkTestSupport.awkTest("f((arr)) as an extra argument")
+				.script("function f() { return 1 } BEGIN { arr[1]; f((arr)); print \"after\" }")
+				.expectThrow(AwkRuntimeException.class)
+				.runAndAssert();
+		AwkTestSupport.awkTest("typeof((arr))")
+				.script("BEGIN { arr[1]; print typeof((arr)) }")
+				.expectThrow(AwkRuntimeException.class)
+				.runAndAssert();
+		AwkTestSupport.awkTest("isarray((arr))")
+				.script("BEGIN { arr[1]; print isarray((arr)) }")
+				.expectThrow(AwkRuntimeException.class)
+				.runAndAssert();
+		AwkTestSupport.awkTest("f((a)) with an array parameter")
+				.script(
+						"function g(a) { return f((a)) } function f(b) { return length(b) } " + "BEGIN { arr[1]; print g(arr) }")
+				.expectThrow(AwkRuntimeException.class)
+				.runAndAssert();
+	}
+
+	@Test
+	public void testParenthesizedScalarArgumentIsPassed() throws Exception {
+		AwkTestSupport.awkTest("f((x)) with a scalar")
+				.script("function f(a) { return a + 1 } BEGIN { x = 4; print f((x)), f(((x))) }")
+				.expectLines("5 5")
+				.runAndAssert();
+		AwkTestSupport.awkTest("@fn((x)) with a scalar")
+				.script("function f(a) { return a + 1 } BEGIN { x = 4; fn = \"f\"; print @fn((x)) }")
+				.expectLines("5")
+				.runAndAssert();
+		AwkTestSupport.awkTest("f((x)) changes no variable")
+				.script("function f(a) { a = 1 } BEGIN { x = 4; f((x)); print x }")
+				.expectLines("4")
+				.runAndAssert();
+		AwkTestSupport.awkTest("f((y)) with an untyped variable")
+				.script("function f(a) { return typeof(a) } " + "BEGIN { print f(x), f((y)); print typeof(x), typeof(y) }")
+				.expectLines("untyped unassigned", "untyped unassigned")
+				.runAndAssert();
+		AwkTestSupport.awkTest("length of parenthesized scalars")
+				.script("BEGIN { x = \"abc\"; $0 = \"a bc\"; print length((x)), length(((x))), length(($2)) }")
+				.expectLines("3 3 2")
+				.runAndAssert();
+		AwkTestSupport.awkTest("typeof() and isarray() of parenthesized variables")
+				.script(
+						"BEGIN { n = 1; arr[1][1]; print typeof((x)), typeof(x), typeof((n)), isarray((n)), "
+								+ "typeof((arr[1])), isarray((arr[1])) }")
+				.expectLines("unassigned unassigned number 0 array 1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("f((x)) as an extra argument with a scalar")
+				.script("function f() { return 1 } BEGIN { x = 1; f((x)); print \"after\" }")
+				.expectLines("after")
+				.runAndAssert();
+		AwkTestSupport.awkTest("length((arr)) with an untyped variable")
+				.script("BEGIN { print length((arr)) }")
+				.expectLines("0")
+				.runAndAssert();
+		AwkTestSupport.awkTest("length((arr)) that does not run")
+				.script("BEGIN { if (0) { arr[1]; print length((arr)) }; print \"ok\" }")
+				.expectLines("ok")
+				.runAndAssert();
+		AwkTestSupport.awkTest("f((arr[1])) with a subarray")
+				.script(
+						"function f(a) { return length(a) } "
+								+ "BEGIN { arr[1][1]; arr[1][2]; print f((arr[1])), length((arr[1])) }")
+				.expectLines("2 2")
+				.runAndAssert();
+	}
+
+	@Test
+	public void testAssignmentAsRightOperandOfComparisonAndMatch() throws Exception {
+		AwkTestSupport.awkTest("An assignment can be the right operand of <")
+				.script("BEGIN { x = 3; z = 1 < x = 2; print z, x }")
+				.expectLines("1 2")
+				.runAndAssert();
+		AwkTestSupport.awkTest("An assignment can be the right operand of <=")
+				.script("BEGIN { x = 3; z = 1 <= x = 2; print z, x }")
+				.expectLines("1 2")
+				.runAndAssert();
+		AwkTestSupport.awkTest("An assignment can be the right operand of >")
+				.script("BEGIN { x = 3; z = 1 > x = 2; print z, x }")
+				.expectLines("0 2")
+				.runAndAssert();
+		AwkTestSupport.awkTest("An assignment can be the right operand of >=")
+				.script("BEGIN { x = 3; z = 1 >= x = 2; print z, x }")
+				.expectLines("0 2")
+				.runAndAssert();
+		AwkTestSupport.awkTest("An assignment can be the right operand of ==")
+				.script("BEGIN { x = 3; z = 1 == x = 2; print z, x }")
+				.expectLines("0 2")
+				.runAndAssert();
+		AwkTestSupport.awkTest("An assignment can be the right operand of !=")
+				.script("BEGIN { x = 3; z = 1 != x = 2; print z, x }")
+				.expectLines("1 2")
+				.runAndAssert();
+		AwkTestSupport.awkTest("An assignment can be the right operand of ~")
+				.script("BEGIN { x = 3; z = \"a\" ~ x = \"a\"; print z, x }")
+				.expectLines("1 a")
+				.runAndAssert();
+		AwkTestSupport.awkTest("An assignment can be the right operand of !~")
+				.script("BEGIN { x = 3; z = \"a\" !~ x = \"a\"; print z, x }")
+				.expectLines("0 a")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A compound assignment can be the right operand of a comparison")
+				.script("BEGIN { x = 3; z = 1 < x += 2; print z, x }")
+				.expectLines("1 5")
+				.runAndAssert();
+		AwkTestSupport.awkTest("The right-hand side of the assignment is the rest of the expression")
+				.script("BEGIN { x = 3; z = 1 < x = 2 < 5; print z, x }")
+				.expectLines("0 1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A comparison can be the left operand of a match whose right operand is an assignment")
+				.script("BEGIN { z = 1 < 2 ~ x = 1; print z, x }")
+				.expectLines("1 1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A comparison whose right operand is an assignment can be the right operand of a match")
+				.script("BEGIN { z = \"a\" ~ 1 < x = 2; print z, x }")
+				.expectLines("0 2")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A parenthesized comparison can be the left operand of a comparison with an assignment")
+				.script("BEGIN { z = (1 < 2) < x = 2; print z, x }")
+				.expectLines("1 2")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A comparison with an assignment inside parentheses can follow print")
+				.script("BEGIN { x = 3; print (1 > x = 2); print x }")
+				.expectLines("0", "2")
+				.runAndAssert();
+	}
+
+	@Test
+	public void testAssignmentAsRightOperandOfLogicalOperators() throws Exception {
+		AwkTestSupport.awkTest("An assignment can be the right operand of &&")
+				.script("BEGIN { x = 3; z = 1 && x = 2; print z, x }")
+				.expectLines("1 2")
+				.runAndAssert();
+		AwkTestSupport.awkTest("The assignment on the right of && is skipped when the left operand is false")
+				.script("BEGIN { x = 3; z = 0 && x = 2; print z, x }")
+				.expectLines("0 3")
+				.runAndAssert();
+		AwkTestSupport.awkTest("An assignment can be the right operand of ||")
+				.script("BEGIN { x = 3; z = 0 || x = 2; print z, x }")
+				.expectLines("1 2")
+				.runAndAssert();
+		AwkTestSupport.awkTest("The assignment on the right of || is skipped when the left operand is true")
+				.script("BEGIN { x = 3; z = 1 || x = 2; print z, x }")
+				.expectLines("1 3")
+				.runAndAssert();
+		AwkTestSupport.awkTest("An assignment can follow an in expression and &&")
+				.script("BEGIN { a[2]; z = 2 in a && x = 7; print z, x }")
+				.expectLines("1 7")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A compound assignment can be the right operand of &&")
+				.script("BEGIN { x = 3; z = 1 && x ^= 2; print z, x }")
+				.expectLines("1 9")
+				.runAndAssert();
+		AwkTestSupport.awkTest("An array element can be assigned on the right of &&")
+				.script("BEGIN { z = 1 && a[1] = 2; print z, a[1] }")
+				.expectLines("1 2")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A field can be assigned on the right of &&")
+				.script("{ z = 1 && $1 = 9; print z, $0 }")
+				.stdin("3 4\n")
+				.expectLines("1 9 4")
+				.runAndAssert();
+		AwkTestSupport.awkTest("An assignment on the right of && can be an if condition")
+				.script("BEGIN { x = 3; if (1 && x = 2) print x }")
+				.expectLines("2")
+				.runAndAssert();
+		AwkTestSupport.awkTest("An assignment on the right of && can be printed")
+				.script("BEGIN { x = 3; print 1 && x = 2; print x }")
+				.expectLines("1", "2")
+				.runAndAssert();
+		AwkTestSupport.awkTest("> after an assignment on the right of && is a redirection in print")
+				.script("BEGIN { print 1 && x = 2 > \"/dev/stdout\"; print x }")
+				.expectLines("1", "2")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A comma after an assignment on the right of && separates print arguments")
+				.script("BEGIN { print 1 && x = 2, 5; print x }")
+				.expectLines("1 5", "2")
+				.runAndAssert();
+		AwkTestSupport.awkTest("An assignment on the right of && can be parenthesized")
+				.script("BEGIN { x = 3; z = (1 && x = 2); print z, x }")
+				.expectLines("1 2")
+				.runAndAssert();
+		AwkTestSupport.awkTest("An assignment on the right of && can be assigned")
+				.script("BEGIN { x = 3; z = y = 1 && x = 2; print z, y, x }")
+				.expectLines("1 1 2")
+				.runAndAssert();
+		AwkTestSupport.awkTest("The right-hand side of the assignment on the right of && is the rest of the expression")
+				.script("BEGIN { x = 3; z = 1 && x = 0 || 5; print z, x }")
+				.expectLines("1 1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("|| still has a lower precedence than && before an assignment")
+				.script("BEGIN { z = 0 && 1 || x = 3; print z, x }")
+				.expectLines("1 3")
+				.runAndAssert();
+		AwkTestSupport.awkTest("An assignment can be the right operand of the second &&")
+				.script("BEGIN { z = 1 && x = 2 && y = 3; print z, x, y }")
+				.expectLines("1 1 3")
+				.runAndAssert();
+		AwkTestSupport.awkTest("An assignment on the right of && can be a subscript")
+				.script("BEGIN { a[1 && x = 2] = 5; for (k in a) print k, x }")
+				.expectLines("1 2")
+				.runAndAssert();
+		AwkTestSupport.awkTest("An assignment on the right of && can be part of a subscript group")
+				.script("BEGIN { a[1, 0] = 1; if ((1 && x = 1, 0) in a) print \"in\", x }")
+				.expectLines("in 1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("An assignment on the right of && can be a function argument")
+				.script("function f(v) { return v } BEGIN { print f(1 && x = 2), x }")
+				.expectLines("1 2")
+				.runAndAssert();
+		AwkTestSupport.awkTest("An assignment on the right of && can start a for loop")
+				.script("BEGIN { for (k = 1 && x = 2; k < 2; k++) print k, x }")
+				.expectLines("1 2")
+				.runAndAssert();
+	}
+
+	@Test
+	public void testAssignmentInTernaryBranches() throws Exception {
+		AwkTestSupport.awkTest("Each branch of ?: can be an assignment")
+				.script("BEGIN { c = 1; c ? a = 1 : b = 2; print a \"-\" b; c = 0; c ? d = 1 : e = 2; print d \"-\" e }")
+				.expectLines("1-", "-2")
+				.runAndAssert();
+		AwkTestSupport.awkTest("The false branch of ?: is an assignment, not the whole ?: expression")
+				.script("BEGIN { x = 3; z = 1 ? x : y = 2; print z, x, \"[\" y \"]\"; z = 0 ? x : y = 2; print z, x, y }")
+				.expectLines("3 3 []", "2 3 2")
+				.runAndAssert();
+		AwkTestSupport.awkTest("The true branch of ?: can be an assignment")
+				.script("BEGIN { x = 3; z = 1 ? y = 2 : x; print z, x, y }")
+				.expectLines("2 3 2")
+				.runAndAssert();
+		AwkTestSupport.awkTest("Both branches of ?: can be assignments")
+				.script("BEGIN { x = 3; z = 1 ? x = 5 : y = 2; print z, x, \"[\" y \"]\" }")
+				.expectLines("5 5 []")
+				.runAndAssert();
+		AwkTestSupport.awkTest("The assignment in the true branch takes a nested ?:")
+				.script("BEGIN { z = 1 ? b = 0 ? 5 : 6 : 7; print z, b }")
+				.expectLines("6 6")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A nested ?: in the false branch can hold assignments")
+				.script("BEGIN { z = 0 ? a : 1 ? b = 1 : c = 2; print z, b, \"[\" c \"]\" }")
+				.expectLines("1 1 []")
+				.runAndAssert();
+		AwkTestSupport.awkTest("An assignment on the right of && can be the condition of ?:")
+				.script("BEGIN { z = 1 && x = 2 ? 3 : 4; print z, x }")
+				.expectLines("1 3")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A ?: whose false branch is an assignment can be a subscript group member")
+				.script("BEGIN { a[3]; if ((0 ? 1 : x = 3) in a) print \"in\", x }")
+				.expectLines("in 3")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A branch of ?: after a parenthesized print argument can be an assignment")
+				.script("BEGIN { x = 3; print (1) ? x = 5 : 2; print x }")
+				.expectLines("5", "5")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A branch of ?: after a parenthesized printf argument can be an assignment")
+				.script("BEGIN { printf (0) ? \"a\\n\" : y = \"b\\n\"; printf y }")
+				.expectLines("b", "b")
+				.runAndAssert();
+	}
+
+	@Test
+	public void testAssignmentAsOperandInExpressionToEvaluate() throws Exception {
+		assertEquals("An expression to evaluate can hold an assignment on the right of &&", 1, AWK.eval("1 && x = 2"));
+		assertEquals("An expression to evaluate can hold an assignment in a branch of ?:", 2L, AWK.eval("0 ? 1 : x = 2"));
+	}
+
+	@Test
+	public void testAssignmentRefusedAfterOtherOperators() throws Exception {
+		String[] refused = {
+				"1 + x = 2",
+				"1 - x = 2",
+				"1 * x = 2",
+				"2 ^ x = 2",
+				"\"a\" x = 2",
+				"!x = 2",
+				"-x = 2",
+				"1 in x = 2",
+				"1 && 2 + x = 2",
+				"1 && !x = 2",
+				"1 && 2 x = 2",
+				"1 && x++ = 2",
+				"1 && 1 in x = 2",
+				"1 < x y = 2",
+				"1 < 2 < x = 2",
+				"1 == 2 != x = 1",
+				"1 && (x) = 2",
+				"1 < (x) = 2",
+				"1 ? (x) = 2 : 3",
+				"0 ? 3 : (x) = 2",
+				"1 ? x + 1 = 2 : 3",
+				"1 ? 3 : x + 1 = 2" };
+		for (String expression : refused) {
+			AwkTestSupport.awkTest("An assignment is refused in z = " + expression)
+					.script("BEGIN { z = " + expression + "; print z, x }")
+					.expectThrow(RuntimeException.class)
+					.runAndAssert();
+		}
+	}
+
+	@Test
+	public void testDeleteParenthesizedArrayName() throws Exception {
+		AwkTestSupport.awkTest("delete(a) deletes the whole array")
+				.script("BEGIN { a[1] = 5; delete(a); print length(a) }")
+				.expectLines("0")
+				.runAndAssert();
+		AwkTestSupport.awkTest("delete (a) with a space deletes the whole array")
+				.script("BEGIN { a[1] = 5; delete (a); print length(a) }")
+				.expectLines("0")
+				.runAndAssert();
+		AwkTestSupport.awkTest("delete<TAB>(a) deletes the whole array")
+				.script("BEGIN { a[1] = 5; delete\t(a); print length(a) }")
+				.expectLines("0")
+				.runAndAssert();
+		AwkTestSupport.awkTest("delete (a) as the body of an if")
+				.script("BEGIN { a[1] = 5; if (1) delete (a); print length(a) }")
+				.expectLines("0")
+				.runAndAssert();
+		AwkTestSupport.awkTest("delete (arr) on an array parameter")
+				.script("function f(arr) { delete (arr) } BEGIN { a[1] = 5; f(a); print length(a) }")
+				.expectLines("0")
+				.runAndAssert();
+		AwkTestSupport.awkTest("delete (a) as the increment of a for loop")
+				.script("BEGIN { a[1] = 5; for (i = 0; i < 1; delete (a)) i++; print length(a) }")
+				.expectLines("0")
+				.runAndAssert();
+	}
+
+	@Test
+	public void testDeleteParenthesesTakeOnlyAnArrayName() throws Exception {
+		AwkTestSupport.awkTest("delete(a[1]) is refused")
+				.script("BEGIN { a[1] = 5; a[2] = 6; delete(a[1]); print length(a) }")
+				.expectThrow(ParserException.class)
+				.runAndAssert();
+		AwkTestSupport.awkTest("delete (a[1]) is refused")
+				.script("BEGIN { a[1] = 5; a[2] = 6; delete (a[1]); print length(a) }")
+				.expectThrow(ParserException.class)
+				.runAndAssert();
+		AwkTestSupport.awkTest("delete(a[1]) is refused as the increment of a for loop")
+				.script("BEGIN { a[1] = 5; for (i = 0; i < 1; delete(a[1])) i++; print length(a) }")
+				.expectThrow(ParserException.class)
+				.runAndAssert();
+		AwkTestSupport.awkTest("delete ((a)) is refused")
+				.script("BEGIN { a[1] = 5; delete ((a)); print length(a) }")
+				.expectThrow(ParserException.class)
+				.runAndAssert();
+		AwkTestSupport.awkTest("delete (a)[1] is refused")
+				.script("BEGIN { a[1] = 5; delete (a)[1]; print length(a) }")
+				.expectThrow(ParserException.class)
+				.runAndAssert();
+		AwkTestSupport.awkTest("delete (f(a)) is refused")
+				.script("function f(x) { return x } BEGIN { a[1] = 5; delete (f(a)); print length(a) }")
+				.expectThrow(ParserException.class)
+				.runAndAssert();
+		AwkTestSupport.awkTest("delete () is refused")
+				.script("BEGIN { a[1] = 5; delete (); print length(a) }")
+				.expectThrow(ParserException.class)
+				.runAndAssert();
+	}
+
+	@Test
+	public void testDeleteWithoutParentheses() throws Exception {
+		AwkTestSupport.awkTest("delete a deletes the whole array")
+				.script("BEGIN { a[1] = 5; delete a; print length(a) }")
+				.expectLines("0")
+				.runAndAssert();
+		AwkTestSupport.awkTest("delete a[1] deletes one element")
+				.script("BEGIN { a[1] = 5; a[2] = 6; delete a[1]; print length(a) }")
+				.expectLines("1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("delete a[(1)] deletes one element")
+				.script("BEGIN { a[1] = 5; a[2] = 6; delete a[(1)]; print length(a) }")
+				.expectLines("1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("delete a[1,2] deletes one element")
+				.script("BEGIN { a[1,2] = 5; a[2] = 6; delete a[1,2]; print length(a) }")
+				.expectLines("1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("delete a as the increment of a for loop")
+				.script("BEGIN { a[1] = 5; for (i = 0; i < 1; delete a) i++; print length(a) }")
+				.expectLines("0")
+				.runAndAssert();
+		AwkTestSupport.awkTest("delete a[1] as the increment of a for loop")
+				.script("BEGIN { a[1] = 5; a[2] = 6; for (i = 0; i < 1; delete a[1]) i++; print length(a) }")
+				.expectLines("1")
+				.runAndAssert();
 	}
 }

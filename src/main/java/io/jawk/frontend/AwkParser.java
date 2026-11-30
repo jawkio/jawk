@@ -1262,8 +1262,10 @@ public class AwkParser {
 
 	// EXPRESSION_TO_EVALUATE: [TERNARY_EXPRESSION] Token.EOF
 	// Used to parse simple expressions to evaluate instead of full scripts
+	// The "in" operator is allowed: an expression to evaluate has no "for (key in arr)"
+	// to tell apart from it
 	AST EXPRESSION_TO_EVALUATE() throws IOException {
-		AST exprAst = token != Token.EOF ? TERNARY_EXPRESSION(null, true, false, true) : null;
+		AST exprAst = token != Token.EOF ? TERNARY_EXPRESSION(null, true, true, true) : null;
 		lexer(Token.EOF);
 		return new ExpressionToEvaluateAst(exprAst);
 	}

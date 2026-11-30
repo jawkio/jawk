@@ -1758,6 +1758,23 @@ public class AwkTest {
 	}
 
 	@Test
+	public void evalInOperatorOnEnviron() throws Exception {
+		String name = someEnvironmentVariable().getKey();
+		String isSet = "\"" + name + "\" in ENVIRON";
+
+		Awk awk = new Awk();
+		assertEquals(1, awk.eval(isSet));
+		assertEquals(1, awk.eval("$1 in ENVIRON", name));
+		assertEquals("set", awk.eval("(" + isSet + ") ? \"set\" : \"unset\""));
+		assertEquals(0, awk.eval("!(" + isSet + ")"));
+		assertEquals(0, awk.eval("\"JAWK=NO=SUCH=KEY\" in ENVIRON"));
+
+		Awk sandboxed = new SandboxedAwk();
+		assertEquals(0, sandboxed.eval(isSet));
+		assertEquals(1, sandboxed.eval("!(" + isSet + ")"));
+	}
+
+	@Test
 	public void sandboxEnvironIsEmptyForProgramsCompiledOutsideSandbox() throws Exception {
 		// A program or an expression compiled by a plain Awk (or loaded with -L)
 		// references ENVIRON without the sandbox: the sandboxed runtime must

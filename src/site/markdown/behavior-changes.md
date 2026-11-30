@@ -52,6 +52,10 @@ released version automatically via .github/scripts/stamp-behavior-changes.sh.
     an `ArrayIndexOutOfBoundsException`), and `assignVariable()` then changes the restored
     global of that name: it used to set a settings-level variable instead
     ([#680](https://github.com/jawkio/jawk/issues/680)).
+- `Awk.compileExpression()` and `Awk.eval()` now accept the `in` operator: `$1 in arr`,
+  `("a" in arr) ? 1 : 0`, `!("PATH" in ENVIRON)` and `(i, j) in arr` are evaluated as in a
+  program. They used to fail with a `ParserException` (`Expecting EOF. Found: KW_IN (in)`), also
+  inside parentheses ([#685](https://github.com/jawkio/jawk/issues/685)).
 - An `AwkNumberFormatException` no longer has a stack trace, and neither has the
   `AwkRuntimeException` that reports the line of a failure of the script: `getStackTrace()` is
   empty for both, and a logger prints no frame for them. Their types, messages, line numbers and

@@ -20,6 +20,15 @@ released version automatically via .github/scripts/stamp-behavior-changes.sh.
 
 ## Unreleased
 
+- The `in` operator is now accepted in the first clause of `for (init; condition; increment)`, as
+  in gawk and mawk: `for (x = 1 in arr; ...)`, `for ((1, 2) in arr; ...)`,
+  `for (n = length(k in arr); ...)`. It used to be refused in the whole clause with a
+  `ParserException`, even inside parentheses, function arguments and subscripts. The first clause
+  is the key of a `for (key in array)` loop only when it is a name directly followed by `in`, so
+  `for (k in arr; k < 3; k++)` is still refused. Two forms that gawk and mawk refuse, and that
+  Jawk used to run as a `for (k in arr)` loop, are now refused with a `ParserException` too: a
+  key in parentheses, `for ((k) in arr)`, and `for (delete k in arr)`
+  ([#691](https://github.com/jawkio/jawk/issues/691)).
 - The `in` operator now has the precedence it has in POSIX and in gawk, in programs as in
   `Awk.compileExpression()` and `Awk.eval()`. Its right operand is only the array, so its result
   can be compared, matched or tested with another `in` without parentheses: `"a" in arr == 1` is

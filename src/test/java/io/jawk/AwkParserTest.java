@@ -438,6 +438,128 @@ public class AwkParserTest {
 	}
 
 	@Test
+	public void testInIsAnOperatorInTheFirstClauseOfFor() throws Exception {
+		AwkTestSupport.awkTest("The first clause of for can be a membership test")
+				.script("BEGIN { arr[1]; for (1 in arr; k < 3; k++) print k }")
+				.expectLines("", "1", "2")
+				.runAndAssert();
+		AwkTestSupport.awkTest("The first clause of for can assign a membership test")
+				.script("BEGIN { arr[1]; for (x = 1 in arr; k < 3; k++) print k, x }")
+				.expectLines(" 1", "1 1", "2 1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("The first clause of for can be a membership test in parentheses")
+				.script("BEGIN { arr[1]; for ((1 in arr); k < 3; k++) print k }")
+				.expectLines("", "1", "2")
+				.runAndAssert();
+		AwkTestSupport.awkTest("The first clause of for can be (i, j) in array")
+				.script("BEGIN { arr[1,2]; for ((1,2) in arr; k < 3; k++) print k }")
+				.expectLines("", "1", "2")
+				.runAndAssert();
+		AwkTestSupport.awkTest("The first clause of for can assign (i, j) in array")
+				.script("BEGIN { arr[1,2]; for (x = (1,2) in arr; k < 2; k++) print k, x }")
+				.expectLines(" 1", "1 1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A name in parentheses followed by 'in' is a membership test")
+				.script("BEGIN { arr[1]; for ((k) in arr; i < 2; i++) print i }")
+				.expectLines("", "1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A name followed by an operator starts an expression, whose value is the key of 'in'")
+				.script(
+						"BEGIN { arr[1]; for (k + 1 in arr; i < 2; i++) print i; for (k++ in arr; j < 2; j++) print j, k;"
+								+ " for (s[1] in arr; n < 1; n++) print length(s) }")
+				.expectLines("", "1", " 1", "1 1", "1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("The name that starts the first clause can be assigned a membership test")
+				.script(
+						"BEGIN { arr[1]; for (k = 1 in arr; i < 2; i++) print i, k; for (x = k in arr; j < 1; j++) print x;"
+								+ " for (y = z = 2 in arr; n < 1; n++) print y, z }")
+				.expectLines(" 1", "1 1", "1", "0 0")
+				.runAndAssert();
+		AwkTestSupport.awkTest("'in' keeps its precedence in the first clause of for")
+				.script(
+						"BEGIN { arr[1]; for (x = 1 in arr == 1; i < 1; i++) print x; for (y = 1 in arr in arr; j < 1; j++) print y;"
+								+ " for (z = 2 in arr ? \"yes\" : \"no\"; n < 1; n++) print z }")
+				.expectLines("1", "1", "no")
+				.runAndAssert();
+		AwkTestSupport.awkTest("'in' is an operator in a function argument, a subscript and a ternary of the first clause")
+				.script(
+						"BEGIN { arr[1]; k = 1; for (n = length(1 in arr); i < 1; i++) print n;"
+								+ " for (s[1 in arr] = 5; j < 1; j++) print s[1]; for (y = k ? 1 in arr : 2; m < 1; m++) print y }")
+				.expectLines("1", "5", "1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("The first clause of for in a function can assign a membership test to a local")
+				.script("function f(a,    k, i) { for (k = 1 in a; i < 1; i++) print k } BEGIN { arr[1]; f(arr) }")
+				.expectLines("1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("The other clauses of for still take 'in'")
+				.script("BEGIN { arr[1]; for (i = 0; i in arr == 0 && i < 2; i += 1 in arr) print i }")
+				.expectLines("0")
+				.runAndAssert();
+	}
+
+	@Test
+	public void testForInStartsWithANameFollowedByIn() throws Exception {
+		AwkTestSupport.awkTest("for (key in array) iterates over the keys")
+				.script("BEGIN { arr[\"a\"]; for (k in arr) print k }")
+				.expectLines("a")
+				.runAndAssert();
+		AwkTestSupport.awkTest("for (key in array[sub]) iterates over the keys of a subarray")
+				.script("BEGIN { arr[1][\"a\"]; for (k in arr[1]) print k }")
+				.expectLines("a")
+				.runAndAssert();
+		AwkTestSupport.awkTest("The key of for-in can be a local, and the array a parameter")
+				.script("function f(a,    k) { for (k in a) print k; return k } BEGIN { arr[\"a\"]; print f(arr) }")
+				.expectLines("a", "a")
+				.runAndAssert();
+		AwkTestSupport.awkTest("for-in can be continued on the next line with a backslash")
+				.script("BEGIN { arr[\"a\"]; for (k \\\n in \\\n arr) print k }")
+				.expectLines("a")
+				.runAndAssert();
+		AwkTestSupport.awkTest("for-in can be nested in the two forms of for")
+				.script(
+						"BEGIN { arr[1]; for (k in arr) for (j = k in arr; j < 3; j++) print k, j;"
+								+ " for (i = 0; i < 2; i++) for (k in arr) print i, k }")
+				.expectLines("1 1", "1 2", "0 1", "1 1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("for-in takes a statement on the next line")
+				.script("BEGIN {\n\tarr[\"a\"]\n\tfor (k in arr)\n\t\tprint k\n\tfor (k in arr) ;\n\tprint \"done\"\n}")
+				.expectLines("a", "done")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A name followed by 'in' cannot start for (init; condition; increment)")
+				.script("BEGIN { arr[1]; for (k in arr; k < 3; k++) print k }")
+				.expectThrow(ParserException.class)
+				.runAndAssert();
+		AwkTestSupport.awkTest("for (key in array) cannot be continued with another 'in'")
+				.script("BEGIN { arr[1]; for (k in arr in arr) print k }")
+				.expectThrow(ParserException.class)
+				.runAndAssert();
+		AwkTestSupport.awkTest("The array of for-in cannot be in parentheses")
+				.script("BEGIN { arr[1]; for (k in (arr)) print k }")
+				.expectThrow(ParserException.class)
+				.runAndAssert();
+		AwkTestSupport.awkTest("The key of for-in cannot be in parentheses")
+				.script("BEGIN { arr[1]; for ((k) in arr) print k }")
+				.expectThrow(ParserException.class)
+				.runAndAssert();
+		AwkTestSupport.awkTest("The key of for-in cannot be a number")
+				.script("BEGIN { arr[1]; for (1 in arr) print \"body\" }")
+				.expectThrow(ParserException.class)
+				.runAndAssert();
+		AwkTestSupport.awkTest("The key of for-in cannot be an array element")
+				.script("BEGIN { arr[1]; for (k[1] in arr) print \"body\" }")
+				.expectThrow(ParserException.class)
+				.runAndAssert();
+		AwkTestSupport.awkTest("The key of for-in cannot be the operand of delete")
+				.script("BEGIN { arr[1]; for (delete k in arr) print \"body\" }")
+				.expectThrow(ParserException.class)
+				.runAndAssert();
+		AwkTestSupport.awkTest("The key of for-in cannot be separated from 'in' by a newline")
+				.script("BEGIN { arr[1]; for (k\n in arr) print k }")
+				.expectThrow(ParserException.class)
+				.runAndAssert();
+	}
+
+	@Test
 	public void testGron() throws Exception {
 		AwkTestSupport.awkTest("gron.awk must not trigger any parser exception")
 				.script(scriptResource("/xonixx/gron.awk"))

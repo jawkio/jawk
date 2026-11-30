@@ -29,6 +29,7 @@ import java.io.InputStream;
 import org.junit.Test;
 import io.jawk.frontend.ast.LexerException;
 import io.jawk.frontend.ast.ParserException;
+import io.jawk.jrt.AwkRuntimeException;
 import io.jawk.util.AwkSettings;
 
 public class AwkParserTest {
@@ -1009,6 +1010,206 @@ public class AwkParserTest {
 				.expectThrow(LexerException.class)
 				.runAndAssert();
 		assertThrows("Unfinished regexp by EOL must throw", LexerException.class, () -> AWK.eval("/unfinished\n/"));
+	}
+
+	/**
+	 * Asserts that a script is refused when it is compiled, not when it runs,
+	 * with an error whose message contains the given text.
+	 */
+	private static void assertRefusedAtCompileTime(String description, String script, String message) throws Exception {
+		AwkTestSupport.TestResult result = AwkTestSupport.awkTest(description)
+				.script(script)
+				.stdin("3 4")
+				.expectThrow(RuntimeException.class)
+				.run();
+		result.assertExpected();
+		Throwable thrown = result.thrownException();
+		assertFalse(description + " must be refused at compile time", thrown instanceof AwkRuntimeException);
+		assertTrue(description + ": " + thrown.getMessage(), thrown.getMessage().contains(message));
+	}
+
+	@Test
+	public void testParenthesizedSubTargetIsRefused() throws Exception {
+		// Issue #698: (x) is a value, which sub() and gsub() cannot change, as in gawk
+		String message = "sub's 3rd argument must be either an id, an array reference, or an input field reference";
+		assertRefusedAtCompileTime("sub on (x)", "BEGIN { x = \"abc\"; n = sub(/b/, \"X\", (x)); print n, x }", message);
+		assertRefusedAtCompileTime("gsub on (x)", "BEGIN { x = \"abc\"; n = gsub(/b/, \"X\", (x)); print n, x }", message);
+		assertRefusedAtCompileTime(
+				"sub on ((x))",
+				"BEGIN { x = \"abc\"; n = sub(/b/, \"X\", ((x))); print n, x }",
+				message);
+		assertRefusedAtCompileTime(
+				"sub on (a[1])",
+				"BEGIN { a[1] = \"abc\"; n = sub(/b/, \"X\", (a[1])); print n, a[1] }",
+				message);
+		assertRefusedAtCompileTime(
+				"gsub on ((a[1]))",
+				"BEGIN { a[1] = \"abc\"; n = gsub(/b/, \"X\", ((a[1]))); print n, a[1] }",
+				message);
+		assertRefusedAtCompileTime("sub on ($1)", "{ n = sub(/3/, \"X\", ($1)); print n, $0 }", message);
+		assertRefusedAtCompileTime("gsub on ($0)", "{ n = gsub(/3/, \"X\", ($0)); print n, $0 }", message);
+		assertRefusedAtCompileTime(
+				"sub on (a) in a function",
+				"function g(a) { return sub(/b/, \"X\", (a)) } BEGIN { print g(\"abc\") }",
+				message);
+	}
+
+	@Test
+	public void testUnparenthesizedSubTargetIsChanged() throws Exception {
+		AwkTestSupport.awkTest("sub on a variable")
+				.script("BEGIN { x = \"abc\"; n = sub(/b/, \"X\", x); print n, x }")
+				.expectLines("1 aXc")
+				.runAndAssert();
+		AwkTestSupport.awkTest("gsub on an array element")
+				.script("BEGIN { a[1] = \"abc\"; n = gsub(/b/, \"X\", a[1]); print n, a[1] }")
+				.expectLines("1 aXc")
+				.runAndAssert();
+		AwkTestSupport.awkTest("sub on $(1)")
+				.script("{ n = sub(/3/, \"X\", $(1)); print n, $0 }")
+				.stdin("3 4")
+				.expectLines("1 X 4")
+				.runAndAssert();
+		AwkTestSupport.awkTest("parenthesized regexp and replacement of sub")
+				.script("BEGIN { x = \"abc\"; n = sub(\"b\", (\"X\"), x); print n, x }")
+				.expectLines("1 aXc")
+				.runAndAssert();
+		AwkTestSupport.awkTest("gensub on (x), whose target is a value")
+				.script("BEGIN { x = \"abc\"; print gensub(/b/, \"X\", 1, (x)), x }")
+				.expectLines("aXc abc")
+				.runAndAssert();
+	}
+
+	@Test
+	public void testParenthesizedSplitArrayIsRefused() throws Exception {
+		// Issue #698: (arr) is a value, not an array
+		String message = "split needs an array or subarray reference as its 2nd argument";
+		assertRefusedAtCompileTime("split into (arr)", "BEGIN { n = split(\"a b\", (arr)); print n, arr[1] }", message);
+		assertRefusedAtCompileTime(
+				"split into (arr) with a separator",
+				"BEGIN { n = split(\"a b\", (arr), \" \"); print n, arr[1] }",
+				message);
+		assertRefusedAtCompileTime("split into ((arr))", "BEGIN { n = split(\"a b\", ((arr))); print n, arr[1] }", message);
+		assertRefusedAtCompileTime("split into ($1)", "{ n = split(\"a b\", ($1)); print n }", message);
+		AwkTestSupport.awkTest("patsplit into (arr)")
+				.script("BEGIN { n = patsplit(\"a b\", (arr), /[a-z]/); print n, arr[1] }")
+				.expectThrow(AwkRuntimeException.class)
+				.runAndAssert();
+	}
+
+	@Test
+	public void testParenthesizedSubarrayIsSplit() throws Exception {
+		// Like in gawk, (arr[1]) evaluates to the subarray arr[1]
+		AwkTestSupport.awkTest("split into (arr[1])")
+				.script("BEGIN { n = split(\"a b\", (arr[1])); print n, arr[1][2] }")
+				.expectLines("2 b")
+				.runAndAssert();
+		AwkTestSupport.awkTest("patsplit into (arr[1])")
+				.script("BEGIN { n = patsplit(\"a b\", (arr[1]), /[a-z]/); print n, arr[1][2] }")
+				.expectLines("2 b")
+				.runAndAssert();
+		AwkTestSupport.awkTest("split into a parenthesized expression list element")
+				.script("BEGIN { n = split((\"a b\"), arr, (\" \")); print n, arr[2] }")
+				.expectLines("2 b")
+				.runAndAssert();
+	}
+
+	@Test
+	public void testParenthesizedArrayArgumentFailsAtRunTime() throws Exception {
+		// Issue #698: like in gawk, (arr) is a scalar value, so an array fails when
+		// the script runs
+		AwkTestSupport.awkTest("length((arr))")
+				.script("BEGIN { arr[1]; print length((arr)) }")
+				.expectThrow(AwkRuntimeException.class)
+				.runAndAssert();
+		AwkTestSupport.awkTest("length((ENVIRON))")
+				.script("BEGIN { print length((ENVIRON)) }")
+				.expectThrow(AwkRuntimeException.class)
+				.runAndAssert();
+		AwkTestSupport.awkTest("asort((arr))")
+				.script("BEGIN { arr[2] = \"b\"; arr[1] = \"a\"; n = asort((arr)); print n, arr[1] }")
+				.expectThrow(AwkRuntimeException.class)
+				.runAndAssert();
+		AwkTestSupport.awkTest("asort into (dest)")
+				.script("BEGIN { a[\"x\"] = 1; n = asort(a, (dest)); print n, dest[1] }")
+				.expectThrow(AwkRuntimeException.class)
+				.runAndAssert();
+		AwkTestSupport.awkTest("f((arr)) with an array")
+				.script("function f(a) { return length(a) } BEGIN { arr[1]; arr[2]; print f((arr)) }")
+				.expectThrow(AwkRuntimeException.class)
+				.runAndAssert();
+		AwkTestSupport.awkTest("f((arr)) filling the array")
+				.script("function f(a) { a[1] = 5 } BEGIN { f((arr)); print arr[1] }")
+				.expectThrow(AwkRuntimeException.class)
+				.runAndAssert();
+		AwkTestSupport.awkTest("@fn((arr)) filling the array")
+				.script("function f(a) { a[1] = 5 } BEGIN { fn = \"f\"; @fn((arr)); print arr[1] }")
+				.expectThrow(AwkRuntimeException.class)
+				.runAndAssert();
+		AwkTestSupport.awkTest("f((arr)) as an extra argument")
+				.script("function f() { return 1 } BEGIN { arr[1]; f((arr)); print \"after\" }")
+				.expectThrow(AwkRuntimeException.class)
+				.runAndAssert();
+		AwkTestSupport.awkTest("typeof((arr))")
+				.script("BEGIN { arr[1]; print typeof((arr)) }")
+				.expectThrow(AwkRuntimeException.class)
+				.runAndAssert();
+		AwkTestSupport.awkTest("isarray((arr))")
+				.script("BEGIN { arr[1]; print isarray((arr)) }")
+				.expectThrow(AwkRuntimeException.class)
+				.runAndAssert();
+		AwkTestSupport.awkTest("f((a)) with an array parameter")
+				.script(
+						"function g(a) { return f((a)) } function f(b) { return length(b) } " + "BEGIN { arr[1]; print g(arr) }")
+				.expectThrow(AwkRuntimeException.class)
+				.runAndAssert();
+	}
+
+	@Test
+	public void testParenthesizedScalarArgumentIsPassed() throws Exception {
+		AwkTestSupport.awkTest("f((x)) with a scalar")
+				.script("function f(a) { return a + 1 } BEGIN { x = 4; print f((x)), f(((x))) }")
+				.expectLines("5 5")
+				.runAndAssert();
+		AwkTestSupport.awkTest("@fn((x)) with a scalar")
+				.script("function f(a) { return a + 1 } BEGIN { x = 4; fn = \"f\"; print @fn((x)) }")
+				.expectLines("5")
+				.runAndAssert();
+		AwkTestSupport.awkTest("f((x)) changes no variable")
+				.script("function f(a) { a = 1 } BEGIN { x = 4; f((x)); print x }")
+				.expectLines("4")
+				.runAndAssert();
+		AwkTestSupport.awkTest("f((y)) with an untyped variable")
+				.script("function f(a) { return typeof(a) } " + "BEGIN { print f(x), f((y)); print typeof(x), typeof(y) }")
+				.expectLines("untyped unassigned", "untyped unassigned")
+				.runAndAssert();
+		AwkTestSupport.awkTest("length of parenthesized scalars")
+				.script("BEGIN { x = \"abc\"; $0 = \"a bc\"; print length((x)), length(((x))), length(($2)) }")
+				.expectLines("3 3 2")
+				.runAndAssert();
+		AwkTestSupport.awkTest("typeof() and isarray() of parenthesized variables")
+				.script(
+						"BEGIN { n = 1; arr[1][1]; print typeof((x)), typeof(x), typeof((n)), isarray((n)), "
+								+ "typeof((arr[1])), isarray((arr[1])) }")
+				.expectLines("unassigned unassigned number 0 array 1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("f((x)) as an extra argument with a scalar")
+				.script("function f() { return 1 } BEGIN { x = 1; f((x)); print \"after\" }")
+				.expectLines("after")
+				.runAndAssert();
+		AwkTestSupport.awkTest("length((arr)) with an untyped variable")
+				.script("BEGIN { print length((arr)) }")
+				.expectLines("0")
+				.runAndAssert();
+		AwkTestSupport.awkTest("length((arr)) that does not run")
+				.script("BEGIN { if (0) { arr[1]; print length((arr)) }; print \"ok\" }")
+				.expectLines("ok")
+				.runAndAssert();
+		AwkTestSupport.awkTest("f((arr[1])) with a subarray")
+				.script(
+						"function f(a) { return length(a) } "
+								+ "BEGIN { arr[1][1]; arr[1][2]; print f((arr[1])), length((arr[1])) }")
+				.expectLines("2 2")
+				.runAndAssert();
 	}
 
 	@Test

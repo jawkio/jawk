@@ -1560,9 +1560,17 @@ public class AwkParser {
 		// multi-dimensional subscript reports errors where it starts.
 		int lineNo = currentSourceLineNumber();
 
+		// FACTOR returns the expression inside '( expr )' as is, so the group leaves
+		// no trace in the AST. A variable, an array element or a field that comes
+		// out of an argument starting with '(' can only be such a group: remember
+		// it, so that the arguments that must be a variable or an array refuse it.
+		boolean startsWithParen = token == Token.OPEN_PAREN;
+
 		// 1) Parse exactly one assignment expression.
 		// Passing `allowComparisons` will decide if ‘>’/’<’ become comparisons or redirectors.
 		AST expr = ASSIGNMENT_EXPRESSION(null, allowComparisons, allowInKeyword, /* allowMultidim= */ false);
+		boolean groupedLvalue = startsWithParen
+				&& (expr instanceof IDAst || expr instanceof ArrayReferenceAst || expr instanceof DollarExpressionAst);
 
 		// 2) If the next token is a comma, consume it and build the rest of the list.
 		// This supports both regular function calls and print/printf argument lists.
@@ -1571,11 +1579,11 @@ public class AwkParser {
 			optNewline(); // allow newline after comma (AWK style)
 
 			AST rest = EXPRESSION_LIST(allowComparisons, allowInKeyword);
-			return new FunctionCallParamListAst(lineNo, expr, rest);
+			return new FunctionCallParamListAst(lineNo, expr, rest, groupedLvalue);
 		}
 
 		// 3) No comma ⇒ this single expression is a one‐element list.
-		return new FunctionCallParamListAst(lineNo, expr, null);
+		return new FunctionCallParamListAst(lineNo, expr, null, groupedLvalue);
 	}
 
 	private AST ASSIGNMENT_EXPRESSION(
@@ -2685,6 +2693,43 @@ public class AwkParser {
 		}
 	}
 
+	/**
+	 * Tells whether the first argument of a parameter list is a parenthesized
+	 * variable, array element or field, like {@code (x)} in {@code sub(/b/, "X", (x))}.
+	 *
+	 * @param params a node of an argument list, whose first AST is the argument
+	 * @return <code>true</code> if this argument is a parenthesized lvalue
+	 */
+	private static boolean isGroupedLvalue(AST params) {
+		return params instanceof FunctionCallParamListAst && ((FunctionCallParamListAst) params).isGroupedLvalue();
+	}
+
+	/**
+	 * Tells whether the first argument of a parameter list is a parenthesized
+	 * variable name, like {@code (arr)} in {@code split(s, (arr))}: it is the
+	 * value of the variable, never an array that the callee could fill.
+	 *
+	 * @param params a node of an argument list, whose first AST is the argument
+	 * @return <code>true</code> if this argument is a parenthesized variable name
+	 */
+	private static boolean isGroupedVariable(AST params) {
+		return isGroupedLvalue(params) && params.getAst1() instanceof IDAst;
+	}
+
+	/**
+	 * Pushes the value of a parenthesized variable, like {@code (arr)} in
+	 * {@code length((arr))}. Like in gawk, the group is a scalar value: the
+	 * value is checked when the script runs, so that an array fails there.
+	 *
+	 * @param argument the variable inside the parentheses
+	 * @param tuples the tuples to populate
+	 */
+	private static void populateGroupedValueTuples(AST argument, AwkTuples tuples) {
+		argument.populateTuples(tuples);
+		tuples.dup();
+		tuples.popScalar();
+	}
+
 	private void populateArrayOperandTuples(
 			AST arrayAst,
 			AwkTuples tuples,
@@ -2726,6 +2771,9 @@ public class AwkParser {
 					tuples,
 					true,
 					"Parameter position " + (parameterIndex + 1) + " must be an array or subarray.");
+		} else if (isGroupedVariable(params)) {
+			// (x) is a scalar value, even for typeof() and isarray(), as in gawk
+			populateGroupedValueTuples(params.getAst1(), tuples);
 		} else if (literalRegexpIndexes.contains(Integer.valueOf(parameterIndex))) {
 			populateRawRegexpParameterTuples(params.getAst1(), tuples);
 		} else if (introspectParameterIndexes.contains(Integer.valueOf(parameterIndex))) {
@@ -2779,8 +2827,13 @@ public class AwkParser {
 		if (parameterIndex >= maxParameterCount) {
 			// Raw-value evaluation runs the expression's side effects but merely
 			// peeks at bare variables, so an untyped variable passed as an extra
-			// argument is not autovivified into an assigned scalar.
-			populateRawValueTuples(params.getAst1(), tuples);
+			// argument is not autovivified into an assigned scalar. A
+			// parenthesized variable is a scalar value, which an array is not.
+			if (isGroupedVariable(params)) {
+				populateGroupedValueTuples(params.getAst1(), tuples);
+			} else {
+				populateRawValueTuples(params.getAst1(), tuples);
+			}
 			tuples.pop();
 			populateActualParametersUpTo(
 					tuples,
@@ -2790,12 +2843,15 @@ public class AwkParser {
 			return 0;
 		}
 		AST argument = params.getAst1();
-		if (argument instanceof IDAst && !isJrtManagedSpecialName(((IDAst) argument).id)) {
+		if (argument instanceof IDAst && !isJrtManagedSpecialName(((IDAst) argument).id) && !isGroupedVariable(params)) {
 			IDAst idAst = (IDAst) argument;
 			tuples.pushIndirectArgument(idAst.offset, idAst.isGlobal);
 		} else if (argument instanceof ArrayReferenceAst) {
 			((ArrayReferenceAst) argument).populateTargetReferenceTuples(tuples);
 			tuples.pushIndirectArrayArgument();
+		} else if (isGroupedVariable(params)) {
+			// (x) passes the value of x, as gawk does: an array fails at run time
+			populateGroupedValueTuples(argument, tuples);
 		} else {
 			argument.populateTuples(tuples);
 		}
@@ -2845,12 +2901,15 @@ public class AwkParser {
 			return 0;
 		}
 		AST argument = params.getAst1();
-		if (argument instanceof IDAst && !isJrtManagedSpecialName(((IDAst) argument).id)) {
+		if (argument instanceof IDAst && !isJrtManagedSpecialName(((IDAst) argument).id) && !isGroupedVariable(params)) {
 			IDAst idAst = (IDAst) argument;
 			tuples.pushIndirectArgument(idAst.offset, idAst.isGlobal);
 		} else if (argument instanceof ArrayReferenceAst) {
 			((ArrayReferenceAst) argument).populateTargetReferenceTuples(tuples);
 			tuples.pushIndirectArrayArgument();
+		} else if (isGroupedVariable(params)) {
+			// (x) passes the value of x, as gawk does: an array fails at run time
+			populateGroupedValueTuples(argument, tuples);
 		} else {
 			argument.populateTuples(tuples);
 		}
@@ -4970,9 +5029,15 @@ public class AwkParser {
 						params.getAst1() :
 						params;
 				int ast1Result;
-				if (argument instanceof IDAst && !isJrtManagedSpecialName(((IDAst) argument).id)) {
+				if (argument instanceof IDAst
+						&& !isJrtManagedSpecialName(((IDAst) argument).id)
+						&& !isGroupedVariable(params)) {
 					IDAst idAst = (IDAst) argument;
 					tuples.pushIndirectArgument(idAst.offset, idAst.isGlobal);
+					ast1Result = 1;
+				} else if (isGroupedVariable(params)) {
+					// length((arr)) is the length of a value, which an array is not
+					populateGroupedValueTuples(argument, tuples);
 					ast1Result = 1;
 				} else {
 					ast1Result = argument.populateTuples(tuples);
@@ -5022,6 +5087,12 @@ public class AwkParser {
 			}
 			if (numargs != 2 && numargs != 3) {
 				throw new SemanticException("sub requires 2 or 3 arguments, not " + numargs);
+			}
+
+			if (numargs == 3 && isGroupedLvalue(getAst1().getAst2().getAst2())) {
+				// (x), (a[1]) and ($1) are values, which sub cannot change
+				throw new SemanticException(
+						"sub's 3rd argument must be either an id, an array reference, or an input field reference");
 			}
 
 			populateRawRegexpParameterTuples(getAst1().getAst1(), tuples);
@@ -5080,7 +5151,9 @@ public class AwkParser {
 				throw new SemanticException("split needs at least 2 arguments");
 			}
 			AST ptr = getAst1().getAst2().getAst1();
-			if (!(ptr instanceof IDAst) && !(ptr instanceof ArrayReferenceAst)) {
+			// (arr) is the value of arr, not an array. Like gawk, (arr[1]) is still
+			// accepted: it evaluates to the subarray arr[1].
+			if ((!(ptr instanceof IDAst) && !(ptr instanceof ArrayReferenceAst)) || isGroupedVariable(getAst1().getAst2())) {
 				throw new SemanticException("split needs an array or subarray reference as its 2nd argument");
 			}
 			if (ptr instanceof IDAst) {
@@ -5127,12 +5200,32 @@ public class AwkParser {
 
 	private final class FunctionCallParamListAst extends AST {
 
+		private final boolean groupedLvalue;
+
 		private FunctionCallParamListAst(AST expr, AST rest) {
 			super(expr, rest);
+			this.groupedLvalue = false;
 		}
 
 		private FunctionCallParamListAst(int lineNo, AST expr, AST rest) {
+			this(lineNo, expr, rest, false);
+		}
+
+		private FunctionCallParamListAst(int lineNo, AST expr, AST rest, boolean groupedLvalue) {
 			super(lineNo, expr, rest);
+			this.groupedLvalue = groupedLvalue;
+		}
+
+		/**
+		 * Whether the first argument of this list is a parenthesized variable,
+		 * array element or field, as in {@code (x)}, {@code ((a[1]))} or
+		 * {@code ($1)}: its AST is the one of the variable, but it is a value,
+		 * neither a variable that can be changed nor an array.
+		 *
+		 * @return <code>true</code> if the argument is a parenthesized lvalue
+		 */
+		private boolean isGroupedLvalue() {
+			return groupedLvalue;
 		}
 
 		@Override
@@ -5898,7 +5991,12 @@ public class AwkParser {
 					introspectIndexes.add(Integer.valueOf(idx));
 				}
 				for (int idx : reqArrayIdxs) {
-					AST paramAst = getParamAst((FunctionCallParamListAst) getAst1(), idx).getAst1();
+					AST paramNode = getParamAst((FunctionCallParamListAst) getAst1(), idx);
+					AST paramAst = paramNode.getAst1();
+					if (isGroupedVariable(paramNode)) {
+						// (arr) is passed as a value, which the extension refuses at run time
+						continue;
+					}
 					if (paramAst instanceof IDAst) {
 						IDAst idAst = (IDAst) paramAst;
 						if (idAst.isScalar()) {

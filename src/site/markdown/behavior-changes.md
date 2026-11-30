@@ -20,6 +20,15 @@ released version automatically via .github/scripts/stamp-behavior-changes.sh.
 
 ## Unreleased
 
+- An assignment can now be the right operand of a comparison, of `~` and `!~`, of `&&` and of
+  `||`, and either branch of `?:`, as in gawk and mawk: `1 && x = 2` is `1 && (x = 2)`,
+  `1 < x = 2 < 5` is `1 < (x = (2 < 5))`, and `c ? a = 1 : b = 2` assigns `a` or `b`. Only a
+  variable, an array element or a field can be assigned there, and the value assigned is the
+  whole rest of the expression. These forms used to fail with a `SemanticException` (`Cannot
+  perform an assignment on: LogicalExpressionAst`) or a `ParserException` (`Expecting COLON`).
+  An assignment after an arithmetic operator, a concatenation, a unary operator or `in`
+  (`1 + x = 2`, `"a" x = 2`, `!x = 2`, `1 in x = 2`), or after a chain of comparisons
+  (`1 < 2 < x = 2`), is still refused ([#699](https://github.com/jawkio/jawk/issues/699)).
 - A parenthesized variable is now a value, as in gawk, where a variable or an array is required,
   so Jawk refuses scripts it used to accept. `sub()` and `gsub()` refuse a parenthesized target
   when the script is compiled, as they refuse `x "c"`: `sub(/b/, "X", (x))`, `((x))`, `(a[1])`

@@ -31,14 +31,24 @@ import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import org.junit.Test;
+import io.jawk.intermediate.GlobalVariableLayout;
 
 /**
  * Tests of the frame of globals that {@link RuntimeStack} binds for an
  * expression evaluated against the retained globals.
  */
 public class RuntimeStackGlobalFrameTest {
+
+	private static GlobalVariableLayout layout(String... names) {
+		Map<String, Integer> offsets = new LinkedHashMap<String, Integer>();
+		for (int i = 0; i < names.length; i++) {
+			offsets.put(names[i], Integer.valueOf(i));
+		}
+		return GlobalVariableLayout.of(names.length, offsets);
+	}
 
 	private static RuntimeStack stackWith(String... names) {
 		RuntimeStack stack = new RuntimeStack();
@@ -104,6 +114,38 @@ public class RuntimeStackGlobalFrameTest {
 		assertNull(stack.unbindGlobalFrame());
 		assertNull(stack.getNumGlobals());
 		assertFalse(stack.hasGlobalVariable("a"));
+	}
+
+	@Test
+	public void clearGlobalsWithBoundFrameKeepsArrayOfCompiledLayoutForReuse() {
+		GlobalVariableLayout layout = layout("a", "b");
+		RuntimeStack stack = new RuntimeStack();
+		stack.setNumGlobals(layout);
+		Object[] laidOut = stack.getNumGlobals();
+		stack.setGlobalVariable("a", "A");
+		stack.bindGlobalFrame(new Object[] { "frame0" });
+
+		stack.clearGlobals();
+		stack.setNumGlobals(layout);
+
+		// the array of the layout is reused, cleared: never the frame
+		assertSame(laidOut, stack.getNumGlobals());
+		assertArrayEquals(new Object[] { null, null }, stack.getNumGlobals());
+	}
+
+	@Test
+	public void globalsGrownByRetainedNameAreNotReusedForCompiledLayout() {
+		GlobalVariableLayout layout = layout("a");
+		RuntimeStack stack = new RuntimeStack();
+		stack.setNumGlobals(layout);
+		stack.retainGlobalVariable("extra", "E");
+		assertEquals(2, stack.getNumGlobals().length);
+
+		stack.clearGlobals();
+		stack.setNumGlobals(layout);
+
+		assertEquals(1, stack.getNumGlobals().length);
+		assertFalse(stack.hasGlobalVariable("extra"));
 	}
 
 	@Test

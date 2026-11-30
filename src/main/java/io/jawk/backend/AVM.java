@@ -58,7 +58,9 @@ import io.jawk.ext.ExtensionFunction;
 import io.jawk.ext.ForInKeyOrder;
 import io.jawk.ext.JawkExtension;
 import io.jawk.intermediate.Address;
+import io.jawk.intermediate.AwkTuples;
 import io.jawk.intermediate.BuiltinFunction;
+import io.jawk.intermediate.GlobalVariableLayout;
 import io.jawk.intermediate.Opcode;
 import io.jawk.intermediate.PositionTracker;
 import io.jawk.intermediate.Tuple;
@@ -802,6 +804,8 @@ public class AVM implements VariableManager, Closeable {
 	 * portion of the command-line arguments.
 	 */
 	private Map<String, Integer> globalVariableOffsets;
+	/** Compiled tuples whose metadata is installed, the source of the shared global layout. */
+	private AwkTuples installedTuples;
 	/**
 	 * Indicates whether the variable, by name, is a scalar
 	 * or not. If not, then it is an Associative Array.
@@ -880,6 +884,7 @@ public class AVM implements VariableManager, Closeable {
 		exitCode = 0;
 		throwExitException = false;
 		globalVariableOffsets = null;
+		installedTuples = null;
 		globalVariableArrays = null;
 		functionNames = Collections.emptySet();
 		initializedEvalGlobalVariableOffsets = null;
@@ -898,6 +903,7 @@ public class AVM implements VariableManager, Closeable {
 			return;
 		}
 		globalVariableOffsets = compiledExpression.getGlobalVariableOffsetMap();
+		installedTuples = compiledExpression;
 		globalVariableArrays = compiledExpression.getGlobalVariableAarrayMap();
 		functionNames = compiledExpression.getFunctionNameSet();
 		installedEvalExpression = compiledExpression;
@@ -905,6 +911,7 @@ public class AVM implements VariableManager, Closeable {
 
 	private void installProgramMetadata(AwkProgram compiledProgram) {
 		globalVariableOffsets = compiledProgram.getGlobalVariableOffsetMap();
+		installedTuples = compiledProgram;
 		globalVariableArrays = compiledProgram.getGlobalVariableAarrayMap();
 		functionNames = compiledProgram.getFunctionNameSet();
 		sourceDescription = compiledProgram.getSourceDescription();
@@ -1077,6 +1084,7 @@ public class AVM implements VariableManager, Closeable {
 		argvOffset = NULL_OFFSET;
 		symtabOffset = NULL_OFFSET;
 		globalVariableOffsets = null;
+		installedTuples = null;
 		globalVariableArrays = null;
 		initializedEvalGlobalVariableOffsets = null;
 		initializedEvalGlobalVariableArrays = null;
@@ -3534,7 +3542,12 @@ public class AVM implements VariableManager, Closeable {
 			}
 			applyExecutionInitialVariablesToGlobalSlots(true);
 		} else if (globals == null) {
-			runtimeStack.setNumGlobals(numGlobals, globalVariableOffsets);
+			// The layout is built once per compiled program or expression, and the
+			// runtime stack reuses its globals array when the layout is unchanged.
+			runtimeStack.setNumGlobals(
+					installedTuples == null ?
+							GlobalVariableLayout.of((int) numGlobals, globalVariableOffsets) :
+							installedTuples.getGlobalVariableLayout((int) numGlobals));
 			initializedEvalGlobalVariableOffsets = globalVariableOffsets;
 			initializedEvalGlobalVariableArrays = globalVariableArrays;
 			applyExecutionInitialVariablesToGlobalSlots(false);

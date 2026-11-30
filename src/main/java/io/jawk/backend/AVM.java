@@ -223,6 +223,13 @@ public class AVM implements VariableManager, Closeable {
 	private boolean scriptRunning;
 	/** The binding of the frame that the running script uses, when it runs on one. */
 	private GlobalBinding boundFrameBinding;
+	/**
+	 * The globals that were assigned by name during the run, and that neither
+	 * the running script nor the AVM had: they are added at the end of the
+	 * run, because the globals of a running script cannot grow. {@code null}
+	 * when there are none.
+	 */
+	private Map<String, Object> newGlobalsOfRun;
 	/** The layout of the script whose globals are bound, {@code null} when none is. */
 	private GlobalVariableLayout installedGlobalLayout;
 	/**
@@ -642,6 +649,7 @@ public class AVM implements VariableManager, Closeable {
 		runtimeStack.clearGlobals();
 		boundFrameBinding = null;
 		uninstallGlobalLayout();
+		newGlobalsOfRun = null;
 		// the per-call variables of the last run went with its globals
 		pendingVariableOverrides = null;
 		executionInitialVariables = baseInitialVariables;
@@ -1075,7 +1083,12 @@ public class AVM implements VariableManager, Closeable {
 				throw new IllegalArgumentException("Cannot assign a scalar to a function name (" + name + ").");
 			}
 			if (isPersistentEligibleGlobal(name)) {
-				validateSeededGlobalValue(name, executionInitialVariables.get(name));
+				Object value = executionInitialVariables.get(name);
+				validateSeededGlobalValue(name, value);
+				// also for an array that the script does not declare
+				if (runtimeStack.getGlobalVariable(name) instanceof Map && !(value instanceof Map)) {
+					throw new IllegalArgumentException("Cannot assign a scalar to a non-scalar variable (" + name + ").");
+				}
 			}
 		}
 	}
@@ -1100,7 +1113,7 @@ public class AVM implements VariableManager, Closeable {
 	}
 
 	/**
-	 * Gives the globals of the script that have no value yet the
+	 * Gives the globals of the script that no script has used yet the
 	 * settings-level variable of the same name: such a variable is an initial
 	 * value, which does not replace what a previous script left.
 	 *
@@ -1118,8 +1131,9 @@ public class AVM implements VariableManager, Closeable {
 			if (offset == null || !isPersistentEligibleGlobal(name)) {
 				continue;
 			}
-			Object current = slots[offset.intValue()];
-			if (current == null || current instanceof UninitializedObject) {
+			// null: never read nor assigned. An uninitialized value is one: it may
+			// have been assigned (x = unset), and stays
+			if (slots[offset.intValue()] == null) {
 				Object value = normalizeExternalVariableValue(entry.getValue());
 				validateSeededGlobalValue(name, value);
 				slots[offset.intValue()] = value;
@@ -1140,9 +1154,17 @@ public class AVM implements VariableManager, Closeable {
 			for (int i = 0; i < binding.names.length; i++) {
 				runtimeStack.retainGlobalVariable(binding.names[i], frame[binding.offsets[i]]);
 			}
-			uninstallGlobalLayout();
-		} else if (installedGlobalLayout == null || !runtimeStack.isLaidOutBy(installedGlobalLayout)) {
-			// the script did not get to run on globals of its own layout
+		}
+		Map<String, Object> newGlobals = newGlobalsOfRun;
+		newGlobalsOfRun = null;
+		if (newGlobals != null) {
+			for (Map.Entry<String, Object> entry : newGlobals.entrySet()) {
+				runtimeStack.retainGlobalVariable(entry.getKey(), entry.getValue());
+			}
+		}
+		if (frame != null || installedGlobalLayout == null || !runtimeStack.isLaidOutBy(installedGlobalLayout)) {
+			// the globals do not have the layout of the script: it ran on a frame,
+			// did not get to run, or they grew
 			uninstallGlobalLayout();
 		}
 	}
@@ -4338,6 +4360,9 @@ public class AVM implements VariableManager, Closeable {
 		if (isRetainedGlobal(name)) {
 			return runtimeStack.getGlobalVariable(name);
 		}
+		if (newGlobalsOfRun != null && newGlobalsOfRun.containsKey(name)) {
+			return newGlobalsOfRun.get(name);
+		}
 		// Variables supplied through -v or the Java API but never referenced in
 		// the script have no compiled offset; they are still observable (e.g.
 		// IGNORECASE read by the gawk extension).
@@ -4411,6 +4436,17 @@ public class AVM implements VariableManager, Closeable {
 			runtimeStack.setFilelistVariable(offsetObj.intValue(), normalized);
 		} else if (runtimeStack.hasGlobalVariable(name)) {
 			assignRetainedGlobal(name, normalized);
+		} else if (isPersistentEligibleGlobal(name)) {
+			// A global that no script has declared yet (a name=value operand, for
+			// example): the AVM keeps it, for the scripts that will use it
+			if (scriptRunning) {
+				if (newGlobalsOfRun == null) {
+					newGlobalsOfRun = new LinkedHashMap<>();
+				}
+				newGlobalsOfRun.put(name, normalized);
+			} else {
+				runtimeStack.retainGlobalVariable(name, normalized);
+			}
 		}
 		// names without a compiled slot are still symbols: keep SYMTAB current
 		updateSymtabEntry(name, normalized);

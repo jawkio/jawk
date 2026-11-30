@@ -29,7 +29,9 @@ import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -44,6 +46,7 @@ import io.jawk.jrt.AssocArray;
 import io.jawk.jrt.AwkRuntimeException;
 import io.jawk.jrt.InputSource;
 import io.jawk.jrt.JRT;
+import io.jawk.jrt.StreamInputSource;
 import io.jawk.util.AwkSettings;
 
 /**
@@ -485,6 +488,78 @@ public class AvmGlobalVariablesTest {
 			}
 			// and the AVM is usable afterwards
 			assertEquals("x", avm.eval(field, record("x")));
+		}
+	}
+
+	@Test
+	public void operandAssignmentOfAVariableThatNoScriptDeclaresIsKept() throws Exception {
+		AwkProgram program = AWK.compile("{ y = $1 }");
+
+		try (AVM avm = AWK.createAvm()) {
+			avm.setAwkSink(new AppendableAwkSink(new StringBuilder(), Locale.US));
+			InputSource input = new StreamInputSource(
+					new ByteArrayInputStream("line\n".getBytes(StandardCharsets.UTF_8)),
+					avm,
+					avm.getJrt());
+			// x=42 is a name=value operand, processed while the program runs
+			avm.execute(program, input, Arrays.asList("x=42", "-"));
+			assertEquals("line", String.valueOf(avm.getVariable("y")));
+			assertEquals("42", String.valueOf(avm.getVariable("x")));
+			assertEquals("42:line", eval(avm, "x \":\" y", ""));
+			assertEquals("42", String.valueOf(avm.snapshotPersistentMemory().get("x")));
+		}
+	}
+
+	@Test
+	public void newGlobalAssignedByNameDuringARunIsKept() throws Exception {
+		AwkProgram counting = AWK.compile("{ count++ }");
+		final List<Object> seen = new ArrayList<Object>();
+
+		try (AVM avm = AWK.createAvm()) {
+			avm.setAwkSink(new AppendableAwkSink(new StringBuilder(), Locale.US));
+			// on globals of its own layout, then on a frame
+			for (int run = 0; run < 2; run++) {
+				final String name = "fresh" + run;
+				avm.execute(counting, duringRun(() -> {
+					avm.assignVariable(name, "v");
+					seen.add(avm.getVariable(name));
+				}, "a"));
+				assertEquals("v", String.valueOf(avm.getVariable(name)));
+				assertEquals(run + 1L, JRT.toLong(avm.getVariable("count")));
+				avm.eval(AWK.compileExpression("(other = 1)"), record(""));
+			}
+			assertEquals(4, seen.size());
+			assertEquals("v:v", eval(avm, "fresh0 \":\" fresh1", ""));
+		}
+	}
+
+	@Test
+	public void overrideKeepsTheTypeOfAnArrayThatTheExpressionDoesNotDeclare() throws Exception {
+		AwkExpression field = AWK.compileExpression("$1");
+
+		try (AVM avm = AWK.createAvm()) {
+			AssocArray temp = retainNameAndTemp(avm);
+			AwkRuntimeException refused = assertThrows(
+					AwkRuntimeException.class,
+					() -> avm.eval(field, record("cpu"), variable("temp", "scalar")));
+			assertTrue(refused.getCause() instanceof IllegalArgumentException);
+			assertSame(temp, avm.getVariable("temp"));
+			assertEquals("srv 40", eval(avm, LABEL, "cpu"));
+		}
+	}
+
+	@Test
+	public void blankThatAScriptAssignedIsNotReplacedBySettingsVariable() throws Exception {
+		AwkSettings settings = new AwkSettings();
+		settings.putVariable("x", "base");
+		Awk awk = new Awk(settings);
+
+		try (AVM avm = awk.createAvm()) {
+			assertEquals("base", avm.eval(awk.compileExpression("x"), record("")));
+			assertEquals("", String.valueOf(avm.eval(awk.compileExpression("(x = missing) \"\""), record(""))));
+			assertEquals("[]", avm.eval(awk.compileExpression("\"[\" x \"]\""), record("")));
+			avm.clearGlobals();
+			assertEquals("[base]", avm.eval(awk.compileExpression("\"[\" x \"]\""), record("")));
 		}
 	}
 

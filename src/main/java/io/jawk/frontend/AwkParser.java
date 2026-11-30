@@ -751,9 +751,20 @@ public class AwkParser {
 				break;
 			}
 			if (c == '\\') {
+				// A backslash outside of a string or a regular expression only
+				// continues the line: it must end it, as in gawk. A carriage
+				// return before the newline is already skipped by read(), and
+				// the end of the source ends its last line.
 				read();
 				if (c == '\n') {
 					read();
+				} else if (c >= 0) {
+					// c is still on the line of the backslash, which
+					// getLineNumber() counts from 0 until its newline is read
+					throw new LexerException(
+							"backslash not last character on line",
+							currentScriptSource.getDescription(),
+							reader.getLineNumber() + 1);
 				}
 				continue;
 			}

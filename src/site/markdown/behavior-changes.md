@@ -20,6 +20,15 @@ released version automatically via .github/scripts/stamp-behavior-changes.sh.
 
 ## Unreleased
 
+- Jawk now refuses scripts it used to accept: outside of a string and of a regular expression, a
+  backslash that is not the last character of its line is a `LexerException`
+  (`backslash not last character on line`), as in gawk (mawk also refuses it). It used to be
+  dropped as if it were a space, so `print \x` printed `x`, `"a" \n "b"` was `"a" n "b"`, and a
+  backslash followed by a space at the end of a line ended the statement instead of continuing
+  it. Spaces between the backslash and the end of the line are refused too, as in gawk (mawk
+  continues the line there). A backslash immediately followed by the end of the line, also with
+  a carriage return before the newline, still continues the line, and line numbers are unchanged
+  ([#703](https://github.com/jawkio/jawk/issues/703)).
 - `Awk.compileExpression()` and `Awk.eval()` now accept the `in` operator: `$1 in arr`,
   `("a" in arr) ? 1 : 0`, `!("PATH" in ENVIRON)` and `(i, j) in arr` are evaluated as in a
   program. They used to fail with a `ParserException` (`Expecting EOF. Found: KW_IN (in)`), also

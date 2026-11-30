@@ -603,12 +603,13 @@ public class AwkEvalTest {
 		Map<String, Object> variables = arrayVariable("ENVIRON", "JAWK_TEST_HOST_KEY");
 
 		// the sandbox sees exactly the map of the host, a regular Awk sees it on top of the environment
+		// a name with '=' cannot be the one of an environment variable of the process
 		for (Awk awk : new Awk[] { new Awk(), new SandboxedAwk() }) {
 			try (AVM avm = awk.createAvm()) {
 				assertEquals(1, evalOn(avm, awk, "\"JAWK_TEST_HOST_KEY\" in ENVIRON", null, variables));
-				assertEquals(0, evalOn(avm, awk, "\"JAWK_TEST_NO_SUCH_KEY\" in ENVIRON", null, variables));
-				assertEquals(1, evalOn(avm, awk, "$1 in ENVIRON", "JAWK_TEST_HOST_KEY JAWK_TEST_NO_SUCH_KEY", variables));
-				assertEquals(1, evalOn(avm, awk, "!($2 in ENVIRON)", "JAWK_TEST_HOST_KEY JAWK_TEST_NO_SUCH_KEY", variables));
+				assertEquals(0, evalOn(avm, awk, "\"JAWK=NO=SUCH=KEY\" in ENVIRON", null, variables));
+				assertEquals(1, evalOn(avm, awk, "$1 in ENVIRON", "JAWK_TEST_HOST_KEY JAWK=NO=SUCH=KEY", variables));
+				assertEquals(1, evalOn(avm, awk, "!($2 in ENVIRON)", "JAWK_TEST_HOST_KEY JAWK=NO=SUCH=KEY", variables));
 				assertEquals(
 						"set",
 						evalOn(avm, awk, "(\"JAWK_TEST_HOST_KEY\" in ENVIRON) ? \"set\" : \"unset\"", null, variables));

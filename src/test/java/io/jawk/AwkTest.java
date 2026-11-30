@@ -1767,7 +1767,7 @@ public class AwkTest {
 		assertEquals(1, awk.eval("$1 in ENVIRON", name));
 		assertEquals("set", awk.eval("(" + isSet + ") ? \"set\" : \"unset\""));
 		assertEquals(0, awk.eval("!(" + isSet + ")"));
-		assertEquals(0, awk.eval("\"no such variable\" in ENVIRON"));
+		assertEquals(0, awk.eval("\"JAWK=NO=SUCH=KEY\" in ENVIRON"));
 
 		Awk sandboxed = new SandboxedAwk();
 		assertEquals(0, sandboxed.eval(isSet));

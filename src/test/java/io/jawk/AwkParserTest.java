@@ -169,6 +169,24 @@ public class AwkParserTest {
 		result.assertExpected();
 		String message = result.thrownException().getMessage();
 		assertTrue(message, message.endsWith(":4)"));
+
+		result = AwkTestSupport.awkTest("A syntax error on a continued string reports the line where it ends")
+				.script("BEGIN {\n  delete \"a\\\nb\"\n}\n")
+				.expectThrow(ParserException.class)
+				.run();
+		result.assertExpected();
+		message = result.thrownException().getMessage();
+		assertTrue(message, message.endsWith(":3)"));
+
+		AwkSettings strictNumbers = new AwkSettings();
+		strictNumbers.setStrictNumbers(true);
+		result = AwkTestSupport.awkTest("A runtime error after a continued string reports the line where it ends")
+				.withAwk(new Awk(strictNumbers))
+				.script("BEGIN {\n  print +\"x\\\ny\"\n}\n")
+				.expectThrow(AwkRuntimeException.class)
+				.run();
+		result.assertExpected();
+		assertEquals(3, ((AwkRuntimeException) result.thrownException()).getLineNumber());
 	}
 
 	@Test
@@ -197,6 +215,22 @@ public class AwkParserTest {
 					.expectThrow(LexerException.class)
 					.runAndAssert();
 		}
+	}
+
+	@Test
+	public void testBackslashAfterAnInclude() throws Exception {
+		AwkTestSupport.cliTest("A backslash at the end of an @include line continues it")
+				.file("main.awk", "@include \"lib.awk\" \\\n# comment\nBEGIN { print 2 }\n")
+				.file("lib.awk", "BEGIN { print 1 }\n")
+				.argument("-f", "{{main.awk}}")
+				.expectLines("1", "2")
+				.runAndAssert();
+		AwkTestSupport.cliTest("A backslash that does not end an @include line is refused")
+				.file("main.awk", "@include \"lib.awk\" \\x\nBEGIN { print 2 }\n")
+				.file("lib.awk", "BEGIN { print 1 }\n")
+				.argument("-f", "{{main.awk}}")
+				.expectThrow(LexerException.class)
+				.runAndAssert();
 	}
 
 	@Test

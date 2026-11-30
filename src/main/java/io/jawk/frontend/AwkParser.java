@@ -555,6 +555,22 @@ public class AwkParser {
 	}
 
 	/**
+	 * Builds the error for a backslash that is followed by something else than
+	 * the end of its line, outside of a string and of a regular expression, as
+	 * gawk reports it. The character after the backslash, in {@code c}, is still
+	 * on the line of the backslash, which {@code getLineNumber()} counts from 0
+	 * until its newline is read.
+	 *
+	 * @return the exception to throw, with the 1-based line of the backslash
+	 */
+	private LexerException backslashNotLastOnLine() {
+		return new LexerException(
+				"backslash not last character on line",
+				currentScriptSource.getDescription(),
+				reader.getLineNumber() + 1);
+	}
+
+	/**
 	 * Returns the 1-based line of the last consumed token, to stamp onto AST
 	 * nodes that will later emit tuple line markers for runtime error reporting.
 	 * A node built once its last token is consumed takes the line where it ends,
@@ -601,7 +617,10 @@ public class AwkParser {
 					break; // VT 0x0B
 				case '\n':
 					// A backslash at the end of a line continues the string on
-					// the next line, without the newline, as in gawk and mawk
+					// the next line, without the newline, as in gawk and mawk.
+					// The string token then belongs to the line where it ends,
+					// as a token after a continued line does.
+					tokenLine = reader.getLineNumber() + 1;
 					break;
 				// Octal notation: \N \NN \NNN
 				case '0':
@@ -763,12 +782,7 @@ public class AwkParser {
 				if (c == '\n') {
 					read();
 				} else if (c >= 0) {
-					// c is still on the line of the backslash, which
-					// getLineNumber() counts from 0 until its newline is read
-					throw new LexerException(
-							"backslash not last character on line",
-							currentScriptSource.getDescription(),
-							reader.getLineNumber() + 1);
+					throw backslashNotLastOnLine();
 				}
 				continue;
 			}
@@ -1356,8 +1370,21 @@ public class AwkParser {
 	}
 
 	private boolean validateIncludeTerminator() throws IOException {
-		while (c == ' ' || c == '\t') {
+		while (true) {
+			while (c == ' ' || c == '\t') {
+				read();
+			}
+			if (c != '\\') {
+				break;
+			}
+			// as in lexer(), a backslash only continues the line, and the end
+			// of the source ends its last line
 			read();
+			if (c == '\n') {
+				read();
+			} else if (c >= 0) {
+				throw backslashNotLastOnLine();
+			}
 		}
 		if (c == '#') {
 			while (c >= 0 && c != '\n') {

@@ -23,7 +23,8 @@ released version automatically via .github/scripts/stamp-behavior-changes.sh.
 - Inside a string, a backslash at the end of a line now continues the string on the next line
   without the newline, as in gawk and mawk: `"a\` followed by a newline and `b"` is `ab`. Jawk used
   to keep the newline and produce `a`, a newline, then `b`. A carriage return before the newline
-  is dropped as well ([#703](https://github.com/jawkio/jawk/issues/703)).
+  is dropped as well. As in gawk, an error on such a string reports the line where the string
+  ends ([#703](https://github.com/jawkio/jawk/issues/703)).
 - Jawk now refuses scripts it used to accept: outside of a string and of a regular expression, a
   backslash that is not the last character of its line is a `LexerException`
   (`backslash not last character on line`), as in gawk (mawk also refuses it). It used to be
@@ -31,8 +32,10 @@ released version automatically via .github/scripts/stamp-behavior-changes.sh.
   backslash followed by a space at the end of a line ended the statement instead of continuing
   it. Spaces between the backslash and the end of the line are refused too, as in gawk (mawk
   continues the line there). A backslash immediately followed by the end of the line, also with
-  a carriage return before the newline, still continues the line, and line numbers are unchanged
-  ([#703](https://github.com/jawkio/jawk/issues/703)).
+  a carriage return before the newline, still continues the line, and line numbers are unchanged.
+  The same holds after `@include "file"`: a backslash there used to be a `ParserException`
+  (`@include must be followed by a newline, semicolon, or end of file`), even at the end of the
+  line, which now continues the line, as in gawk ([#703](https://github.com/jawkio/jawk/issues/703)).
 - An assignment as the file of `getline < file` needs parentheses, as in gawk and mawk:
   `getline line < f = "file"` is now a `ParserException`, where it used to assign `f` and read
   from it. Write `getline line < (f = "file")`. This follows from the file name no longer taking

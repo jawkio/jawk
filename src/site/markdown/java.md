@@ -120,7 +120,7 @@ try (AVM avm = awk.createAvm()) {
 }
 ```
 
-`AVM` is sequential-only and intentionally stateful. Use it when performance matters and you want one reusable runtime for repeated program runs or repeated expression evaluation.
+`AVM` is sequential-only and intentionally stateful. Use it when performance matters and you want one reusable runtime for repeated program runs or repeated expression evaluation. It keeps its global variables from one call to the next, until `clearGlobals()`: see [Advanced Runtime](java-advanced.html#an-avm-keeps-its-global-variables).
 
 ## Which API Should I Use?
 

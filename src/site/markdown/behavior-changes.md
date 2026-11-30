@@ -20,17 +20,36 @@ released version automatically via .github/scripts/stamp-behavior-changes.sh.
 
 ## Unreleased
 
-- `AVM.evalPersistingGlobals(expression, input)` evaluates a compiled expression against the
-  globals that the `AVM` retains, typically those that a program run with
-  `executePersistingGlobals()` left: scalars and arrays, read by name and without copying them.
-  What the expression assigns stays. An `eval()` used to start from no globals, and its
-  overrides refused an array. `AVM.getVariable()` and `SYMTAB` now also give a retained global
-  that the running script does not name: a program run with `executePersistingGlobals()` used to
-  see in `SYMTAB` only the globals that it named itself. `getVariable()` no longer fails after
-  `clearPersistentGlobals()` (it threw a `NullPointerException`) or `restorePersistentMemory()`
-  (it read another variable, or threw an `ArrayIndexOutOfBoundsException`), and
-  `assignVariable()` then changes the restored global of that name: it used to set a
-  settings-level variable instead ([#680](https://github.com/jawkio/jawk/issues/680)).
+- A reused `AVM` now keeps its user-defined global variables from one `execute()` or `eval()`
+  to the next, until `clearGlobals()`. A program or an expression reads by name, scalars and
+  arrays, what the previous ones left, without copying them, and what it assigns stays: a host
+  can run a program once, then evaluate expressions against its globals. `execute()`,
+  `eval(expression, input)` and `prepareForEval()` used to start from no globals: **a host that
+  reuses one `AVM` for unrelated evaluations must now call `clearGlobals()` between them.**
+  `Awk.eval()`, `Awk.script().execute()` and the command line are not concerned: they create an
+  `AVM` for each call. On such an `AVM`:
+  - `executePersistingGlobals()` and `clearPersistentGlobals()` are deprecated: they do the same
+    as `execute()` and `clearGlobals()`.
+  - A settings-level variable (`AwkSettings.putVariable()`) is the initial value of a global: it
+    is assigned when a script uses that global while it has no value.
+    `executePersistingGlobals()` used to assign it again before each execution, in place of what
+    the previous one had left. A restored snapshot (`restorePersistentMemory()`) still does not
+    replace it, as `-v` wins over `--persist`.
+  - A per-call override is assigned before the run and stays like any other assignment.
+  - `prepareForEval()` followed by several `eval(expression)` now accepts expressions that use
+    different variables. The second one used to fail with `AVM globals are already initialized
+    for a different eval layout`.
+  - `executePersistingGlobals()` now reports a variable that the program refuses (the name of a
+    function, a scalar for an array) as an `AwkRuntimeException` whose cause is the
+    `IllegalArgumentException`, as `execute()` does. It used to throw the
+    `IllegalArgumentException` itself.
+  - `getVariable()` and `SYMTAB` also give a global that the running script does not name: a
+    program run with `executePersistingGlobals()` used to see in `SYMTAB` only the globals that
+    it named itself. `getVariable()` no longer fails after `clearPersistentGlobals()` (it threw
+    a `NullPointerException`) or `restorePersistentMemory()` (it read another variable, or threw
+    an `ArrayIndexOutOfBoundsException`), and `assignVariable()` then changes the restored
+    global of that name: it used to set a settings-level variable instead
+    ([#680](https://github.com/jawkio/jawk/issues/680)).
 - An `AwkNumberFormatException` no longer has a stack trace, and neither has the
   `AwkRuntimeException` that reports the line of a failure of the script: `getStackTrace()` is
   empty for both, and a logger prints no frame for them. Their types, messages, line numbers and

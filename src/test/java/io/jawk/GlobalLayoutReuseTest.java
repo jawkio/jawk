@@ -27,69 +27,106 @@ import static org.junit.Assert.assertEquals;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import org.junit.Test;
 import io.jawk.backend.AVM;
 import io.jawk.jrt.AppendableAwkSink;
 import io.jawk.jrt.InputSource;
 
 /**
- * Tests that a reused {@link AVM} starts every plain run with uninitialized
- * globals, although it reuses the global layout (and the globals array) of
- * the compiled program or expression it ran last.
+ * Tests that a reused {@link AVM} whose globals are cleared starts the next
+ * run with uninitialized globals, although it reuses the global layout (and
+ * the globals array) of the compiled program or expression it ran last, and
+ * that a run on globals that are not cleared goes on with them.
  */
 public class GlobalLayoutReuseTest {
 
 	private static final Awk AWK = new Awk();
 
 	@Test
-	public void repeatedEvalOfSameExpressionStartsWithUninitializedGlobals() throws Exception {
+	public void repeatedEvalOfSameExpressionStartsWithUninitializedGlobalsOnceCleared() throws Exception {
 		AwkExpression expression = AWK.compileExpression("(seen = seen $1) \":\" length(seen)");
 
 		try (AVM avm = AWK.createAvm()) {
 			assertEquals("a:1", avm.eval(expression, record("a")));
+			avm.clearGlobals();
 			assertEquals("b:1", avm.eval(expression, record("b")));
+			avm.clearGlobals();
 			assertEquals("c:1", avm.eval(expression, record("c")));
 		}
 	}
 
 	@Test
-	public void repeatedEvalDoesNotKeepArrayGlobals() throws Exception {
+	public void repeatedEvalOfSameExpressionGoesOnWithItsGlobals() throws Exception {
+		AwkExpression expression = AWK.compileExpression("(seen = seen $1) \":\" length(seen)");
+
+		try (AVM avm = AWK.createAvm()) {
+			assertEquals("a:1", avm.eval(expression, record("a")));
+			assertEquals("ab:2", avm.eval(expression, record("b")));
+			assertEquals("abc:3", avm.eval(expression, record("c")));
+		}
+	}
+
+	@Test
+	public void clearedGlobalsDoNotKeepArrays() throws Exception {
 		AwkExpression expression = AWK
 				.compileExpression("(seen[$1] = seen[$1] $1) \":\" (total += split($0, parts)) \":\" length(seen)");
 
 		try (AVM avm = AWK.createAvm()) {
 			assertEquals("a:2:1", avm.eval(expression, record("a b")));
+			avm.clearGlobals();
 			assertEquals("a:3:1", avm.eval(expression, record("a b c")));
+			avm.clearGlobals();
 			assertEquals("b:1:1", avm.eval(expression, record("b")));
 		}
 	}
 
 	@Test
-	public void repeatedEvalAfterPrepareForEvalStartsWithUninitializedGlobals() throws Exception {
+	public void repeatedEvalAfterPrepareForEvalGoesOnWithTheSameGlobals() throws Exception {
 		AwkExpression expression = AWK.compileExpression("(count = count + 1)");
 
 		try (AVM avm = AWK.createAvm()) {
 			for (int i = 0; i < 3; i++) {
+				avm.clearGlobals();
 				avm.prepareForEval("record");
 				assertEquals(1, ((Number) avm.eval(expression)).intValue());
-				// Without a new prepareForEval(), the same eval state goes on.
+				// The same eval state goes on, also over a new prepareForEval().
 				assertEquals(2, ((Number) avm.eval(expression)).intValue());
+				avm.prepareForEval("record");
+				assertEquals(3, ((Number) avm.eval(expression)).intValue());
 			}
 		}
 	}
 
 	@Test
-	public void alternatingExpressionsOnOneAvmDoNotShareGlobals() throws Exception {
+	public void alternatingExpressionsOnOneAvmDoNotShareClearedGlobals() throws Exception {
 		AwkExpression first = AWK.compileExpression("(a = a $1) \"|\" b");
 		AwkExpression second = AWK.compileExpression("(b = b $1) \"|\" a \"|\" c");
 
 		try (AVM avm = AWK.createAvm()) {
 			for (int i = 0; i < 3; i++) {
+				avm.clearGlobals();
 				assertEquals("x|", avm.eval(first, record("x")));
+				avm.clearGlobals();
 				assertEquals("y||", avm.eval(second, record("y")));
 			}
+			avm.clearGlobals();
 			assertEquals("z||", avm.eval(second, record("z")));
+			avm.clearGlobals();
 			assertEquals("w|", avm.eval(first, record("w")));
+		}
+	}
+
+	@Test
+	public void alternatingExpressionsOnOneAvmShareTheirGlobalsByName() throws Exception {
+		AwkExpression first = AWK.compileExpression("(a = a $1) \"|\" b");
+		AwkExpression second = AWK.compileExpression("(b = b $1) \"|\" a \"|\" c");
+
+		try (AVM avm = AWK.createAvm()) {
+			assertEquals("x|", avm.eval(first, record("x")));
+			assertEquals("y|x|", avm.eval(second, record("y")));
+			assertEquals("xx|y", avm.eval(first, record("x")));
+			assertEquals("yz|xx|", avm.eval(second, record("z")));
 		}
 	}
 
@@ -108,99 +145,108 @@ public class GlobalLayoutReuseTest {
 	}
 
 	@Test
-	public void executeAfterEvalStartsWithUninitializedGlobals() throws Exception {
+	public void executeAfterEvalStartsWithUninitializedGlobalsOnceCleared() throws Exception {
 		AwkExpression expression = AWK.compileExpression("(seen = seen $1)");
 		AwkProgram program = AWK.compile("BEGIN { printf \"[%s]\", seen; seen = \"program\" }");
 
 		try (AVM avm = AWK.createAvm()) {
 			assertEquals("a", avm.eval(expression, record("a")));
+			avm.clearGlobals();
 			assertEquals("[]", execute(avm, program));
+			avm.clearGlobals();
 			assertEquals("[]", execute(avm, program));
+			// not cleared: the program reads what it left
+			assertEquals("[program]", execute(avm, program));
 		}
 	}
 
 	@Test
-	public void evalAfterExecuteStartsWithUninitializedGlobals() throws Exception {
+	public void evalAfterExecuteReadsGlobalsOfProgramUnlessCleared() throws Exception {
 		AwkProgram program = AWK.compile("BEGIN { seen = \"program\"; printf \"[%s]\", seen }");
 		AwkExpression expression = AWK.compileExpression("(seen = seen $1)");
 
 		try (AVM avm = AWK.createAvm()) {
 			assertEquals("[program]", execute(avm, program));
-			assertEquals("a", avm.eval(expression, record("a")));
+			assertEquals("programa", avm.eval(expression, record("a")));
 			assertEquals("[program]", execute(avm, program));
+			avm.clearGlobals();
 			assertEquals("b", avm.eval(expression, record("b")));
+			avm.clearGlobals();
 			assertEquals("c", avm.eval(expression, record("c")));
 		}
 	}
 
 	@Test
-	public void repeatedExecuteStartsWithUninitializedGlobals() throws Exception {
-		AwkTestSupport.awkTest("each execution on a shared runtime starts with uninitialized globals")
-				.script("{ count++; seen[$1] } END { print count, length(seen) }")
-				.executionsOnSharedRuntime("a\nb\n", "c\n", "d\ne\nf\n")
-				.expectLines("2 2", "1 1", "3 3")
-				.runAndAssert();
-	}
-
-	@Test
-	public void preassignedGlobalsAreAppliedOnEachExecution() throws Exception {
-		AwkTestSupport.awkTest("pre-assigned globals are applied again on each execution")
-				.script("{ total += step } END { print total }")
-				.preassign("step", 10)
-				.executionsOnSharedRuntime("a\n", "a\nb\n")
-				.expectLines("10", "20")
-				.runAndAssert();
-	}
-
-	@Test
-	public void persistentExecutionStillCarriesGlobals() throws Exception {
-		AwkProgram program = AWK.compile("BEGIN { count++; printf \"[%s]\", count }");
+	public void repeatedExecuteStartsWithUninitializedGlobalsOnceCleared() throws Exception {
+		AwkProgram program = AWK.compile("{ count++; seen[$1] } END { printf \"%d %d\", count, length(seen) }");
 
 		try (AVM avm = AWK.createAvm()) {
-			assertEquals("[1]", execute(avm, program));
-			assertEquals("[1]", execute(avm, program));
-			assertEquals("[2]", executePersistent(avm, program));
-			assertEquals("[3]", executePersistent(avm, program));
-			// A plain execution drops the carried globals, as it always did.
-			assertEquals("[1]", execute(avm, program));
-			assertEquals("[2]", executePersistent(avm, program));
+			assertEquals("2 2", execute(avm, program, "a", "b"));
+			avm.clearGlobals();
+			assertEquals("1 1", execute(avm, program, "c"));
+			avm.clearGlobals();
+			assertEquals("3 3", execute(avm, program, "d", "e", "f"));
+			// not cleared: the counts go on
+			assertEquals("4 4", execute(avm, program, "g"));
 		}
 	}
 
 	@Test
-	public void evalReplacesThePersistentGlobalsWithItsOwn() throws Exception {
+	public void perCallVariablesAreAssignedOnEachExecution() throws Exception {
+		AwkProgram program = AWK.compile("{ total += step } END { printf \"%d\", total }");
+		Map<String, Object> step = Collections.<String, Object>singletonMap("step", Integer.valueOf(10));
+
+		try (AVM avm = AWK.createAvm()) {
+			StringBuilder out = new StringBuilder();
+			avm.setAwkSink(new AppendableAwkSink(out, Locale.US));
+			avm.execute(program, records("a"), Collections.<String>emptyList(), step);
+			assertEquals("10", out.toString());
+			avm.clearGlobals();
+			out.setLength(0);
+			avm.execute(program, records("a", "b"), Collections.<String>emptyList(), step);
+			assertEquals("20", out.toString());
+		}
+	}
+
+	@Test
+	public void executionCarriesGlobalsUntilTheyAreCleared() throws Exception {
 		AwkProgram program = AWK.compile("BEGIN { count++; printf \"[%s]\", count }");
 		AwkExpression expression = AWK.compileExpression("(count = count + 5)");
 
 		try (AVM avm = AWK.createAvm()) {
-			assertEquals("[1]", executePersistent(avm, program));
-			assertEquals("[2]", executePersistent(avm, program));
-			// Each eval starts from uninitialized globals, whatever was carried.
-			assertEquals(5, ((Number) avm.eval(expression, record("a"))).intValue());
-			assertEquals(5, ((Number) avm.eval(expression, record("a"))).intValue());
-			// The next persistent execution imports the globals of the last run.
-			assertEquals("[6]", executePersistent(avm, program));
-			avm.clearPersistentGlobals();
-			assertEquals("[1]", executePersistent(avm, program));
+			assertEquals("[1]", execute(avm, program));
+			assertEquals("[2]", execute(avm, program));
+			// The deprecated name does the same.
+			assertEquals("[3]", executePersistent(avm, program));
+			// An evaluation reads the globals of the program, by name.
+			assertEquals(8, ((Number) avm.eval(expression, record("a"))).intValue());
+			assertEquals(13, ((Number) avm.eval(expression, record("a"))).intValue());
+			assertEquals("[14]", execute(avm, program));
+			avm.clearGlobals();
+			assertEquals("[1]", execute(avm, program));
 		}
 	}
 
 	private static InputSource record(String text) {
+		return text == null ? records() : records(text);
+	}
+
+	private static InputSource records(final String... texts) {
 		return new InputSource() {
-			private boolean consumed;
+			private int index = -1;
 
 			@Override
 			public boolean nextRecord() {
-				if (consumed || text == null) {
+				if (index + 1 >= texts.length) {
 					return false;
 				}
-				consumed = true;
+				index++;
 				return true;
 			}
 
 			@Override
 			public String getRecordText() {
-				return consumed ? text : null;
+				return index >= 0 && index < texts.length ? texts[index] : null;
 			}
 
 			@Override
@@ -215,13 +261,14 @@ public class GlobalLayoutReuseTest {
 		};
 	}
 
-	private static String execute(AVM avm, AwkProgram program) throws Exception {
+	private static String execute(AVM avm, AwkProgram program, String... input) throws Exception {
 		StringBuilder out = new StringBuilder();
 		avm.setAwkSink(new AppendableAwkSink(out, Locale.US));
-		avm.execute(program, record(null), Collections.<String>emptyList(), null);
+		avm.execute(program, records(input), Collections.<String>emptyList(), null);
 		return out.toString();
 	}
 
+	@SuppressWarnings("deprecation")
 	private static String executePersistent(AVM avm, AwkProgram program) throws Exception {
 		StringBuilder out = new StringBuilder();
 		avm.setAwkSink(new AppendableAwkSink(out, Locale.US));

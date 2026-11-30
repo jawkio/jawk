@@ -44,7 +44,7 @@ class RuntimeStack {
 
 	private Object[] globals = null;
 	/**
-	 * The globals kept aside while an expression frame is bound (see
+	 * The globals kept aside while a frame is bound (see
 	 * {@link #bindGlobalFrame(Object[])}). The names of the globals are theirs,
 	 * not the frame's.
 	 */
@@ -80,7 +80,7 @@ class RuntimeStack {
 	}
 
 	void clearGlobals() {
-		// While an expression frame is bound, the compiled layout is the layout of
+		// While a frame is bound, the compiled layout is the layout of
 		// the globals kept aside, not of the frame.
 		Object[] laidOut = namedGlobals();
 		if (laidOut != null && globalLayout != null) {
@@ -149,8 +149,8 @@ class RuntimeStack {
 	 * Makes the given frame the globals that the tuples address by offset, and
 	 * keeps the current globals aside until {@link #unbindGlobalFrame()}.
 	 * <p>
-	 * The frame has the layout of one compiled expression, so that the
-	 * expression runs on a few slots instead of on a copy of all the globals.
+	 * The frame has the layout of one compiled script, so that the script runs
+	 * on its own slots instead of on a copy of all the globals.
 	 * While it is bound, the methods that take a name ({@link #hasGlobalVariable},
 	 * {@link #getGlobalVariable}, {@link #setGlobalVariable},
 	 * {@link #snapshotGlobalVariables}) still address the globals kept aside.
@@ -186,6 +186,18 @@ class RuntimeStack {
 
 	boolean isGlobalFrameBound() {
 		return globalFrameBound;
+	}
+
+	/**
+	 * Returns whether the globals that the tuples address are those of the
+	 * given compiled layout, so that the script of that layout can run on them
+	 * as they are.
+	 *
+	 * @param layout layout of a compiled script
+	 * @return {@code true} when the current globals were laid out by it
+	 */
+	boolean isLaidOutBy(GlobalVariableLayout layout) {
+		return !globalFrameBound && globals != null && globalLayout == layout;
 	}
 
 	/**
@@ -269,7 +281,7 @@ class RuntimeStack {
 
 	/**
 	 * Returns the globals that the names stand for: the ones kept aside while
-	 * an expression frame is bound, the current ones otherwise.
+	 * a frame is bound, the current ones otherwise.
 	 *
 	 * @return the globals addressed by name, {@code null} when there are none
 	 */

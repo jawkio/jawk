@@ -1824,12 +1824,14 @@ public class AwkTest {
 	}
 
 	@Test
-	public void existingExecuteDoesNotPersistGlobals() throws Exception {
+	public void executeKeepsGlobalsUntilTheyAreCleared() throws Exception {
 		AwkProgram assign = AWK.compile("BEGIN { A = 1 }");
 		AwkProgram read = AWK.compile("BEGIN { print A }");
 
 		try (AVM avm = AWK.createAvm()) {
 			assertEquals("", executeNormally(avm, assign));
+			assertEquals("1\n", executeNormally(avm, read));
+			avm.clearGlobals();
 			assertEquals("\n", executeNormally(avm, read));
 		}
 	}
@@ -1885,7 +1887,7 @@ public class AwkTest {
 	}
 
 	@Test
-	public void executePersistingGlobalsReappliesBaselineVariablesBeforeBegin() throws Exception {
+	public void settingsVariableIsTheInitialValueOfAGlobal() throws Exception {
 		AwkSettings settings = new AwkSettings();
 		settings.putVariable("x", Long.valueOf(5L));
 		Awk configuredAwk = new Awk(settings);
@@ -1894,7 +1896,10 @@ public class AwkTest {
 
 		try (AVM avm = configuredAwk.createAvm()) {
 			assertEquals("5\n", executePersistent(avm, mutate));
-			assertEquals("5\n", executePersistent(avm, read));
+			// what the program assigned is not replaced by the settings again
+			assertEquals("6\n", executePersistent(avm, read));
+			assertEquals("6\n", executePersistent(avm, mutate));
+			avm.clearGlobals();
 			assertEquals("5\n", executePersistent(avm, mutate));
 		}
 	}
@@ -1908,8 +1913,10 @@ public class AwkTest {
 		Awk configuredAwk = new Awk(settings);
 		AwkProgram program = configuredAwk.compile("function payload(){ return 1 } BEGIN { print \"unused\" }");
 
+		// refused like by any execution: a failure of the script, caused by the refusal
 		try (AVM avm = configuredAwk.createAvm()) {
-			assertThrows(IllegalArgumentException.class, () -> executePersistent(avm, program));
+			AwkRuntimeException refused = assertThrows(AwkRuntimeException.class, () -> executePersistent(avm, program));
+			assertTrue(refused.getCause() instanceof IllegalArgumentException);
 		}
 
 		assertTrue(data.get("items") instanceof List);
@@ -1924,9 +1931,10 @@ public class AwkTest {
 		AwkProgram program = AWK.compile("function payload(){ return 1 } BEGIN { print \"unused\" }");
 
 		try (AVM avm = AWK.createAvm()) {
-			assertThrows(
-					IllegalArgumentException.class,
+			AwkRuntimeException refused = assertThrows(
+					AwkRuntimeException.class,
 					() -> executePersistent(avm, program, Collections.<String>emptyList(), overrides, emptyInputSource()));
+			assertTrue(refused.getCause() instanceof IllegalArgumentException);
 		}
 
 		assertTrue(data.get("items") instanceof List);

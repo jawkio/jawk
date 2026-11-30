@@ -46,14 +46,16 @@ import io.jawk.jrt.JRT;
 import io.jawk.util.AwkSettings;
 
 /**
- * Tests of {@link AVM#evalPersistingGlobals(AwkExpression, InputSource)}:
- * expressions evaluated against the globals that a program left.
+ * Tests of the global variables that an {@link AVM} keeps from one execution
+ * or evaluation to the next, until {@link AVM#clearGlobals()}: expressions
+ * evaluated against the globals that a program left, and what the AVM
+ * answers by name around them.
  * <p>
  * These tests assess the Java API of the {@link AVM}, as sequences of calls
  * on one reused instance, so they call it directly, like {@link AwkEvalTest}.
  * </p>
  */
-public class AwkEvalPersistingGlobalsTest {
+public class AvmGlobalVariablesTest {
 
 	private static final Awk AWK = new Awk();
 
@@ -89,7 +91,7 @@ public class AwkEvalPersistingGlobalsTest {
 
 		try (AVM avm = AWK.createAvm()) {
 			avm.setAwkSink(new AppendableAwkSink(new StringBuilder(), Locale.US));
-			ExitException exit = assertThrows(ExitException.class, () -> avm.executePersistingGlobals(exits, records()));
+			ExitException exit = assertThrows(ExitException.class, () -> avm.execute(exits, records()));
 			assertEquals(7, exit.getCode());
 			assertEquals("4", eval(avm, "code + 1", ""));
 		}
@@ -164,16 +166,34 @@ public class AwkEvalPersistingGlobalsTest {
 	}
 
 	@Test
-	public void settingsVariableReplacesRetainedValueBeforeEachEvaluation() throws Exception {
+	public void settingsVariableIsTheInitialValueOfAGlobal() throws Exception {
 		AwkSettings settings = new AwkSettings();
 		settings.putVariable("unit", "C");
 		Awk awk = new Awk(settings);
 
 		try (AVM avm = awk.createAvm()) {
-			run(avm, awk, "BEGIN { unit = \"F\"; name = \"srv\" }");
+			// a global that has no value yet starts from the settings
+			assertEquals("C\n", run(avm, awk, "BEGIN { print unit; name = \"srv\" }"));
 			assertEquals("srv:C", eval(avm, "name \":\" unit", ""));
+			// what a script assigns is not replaced by the settings again
 			assertEquals("K", eval(avm, "(unit = \"K\")", ""));
-			// the settings-level variable is assigned again before each evaluation
+			assertEquals("srv:K", eval(avm, "name \":\" unit", ""));
+			assertEquals("K\n", run(avm, awk, "BEGIN { print unit }"));
+			// until the globals are cleared
+			avm.clearGlobals();
+			assertEquals(":C", eval(avm, "name \":\" unit", ""));
+		}
+	}
+
+	@Test
+	public void settingsVariableReachesTheFirstScriptThatUsesIt() throws Exception {
+		AwkSettings settings = new AwkSettings();
+		settings.putVariable("unit", "C");
+		Awk awk = new Awk(settings);
+
+		try (AVM avm = awk.createAvm()) {
+			// the program does not use unit: the expression is the first to
+			assertEquals("", run(avm, awk, "BEGIN { name = \"srv\" }"));
 			assertEquals("srv:C", eval(avm, "name \":\" unit", ""));
 		}
 	}
@@ -230,7 +250,7 @@ public class AwkEvalPersistingGlobalsTest {
 
 		try (AVM avm = AWK.createAvm()) {
 			AssocArray temp = retainNameAndTemp(avm);
-			avm.evalPersistingGlobals(store, record("fan 3"));
+			avm.eval(store, record("fan 3"));
 			assertSame(temp, avm.getVariable("temp"));
 			assertEquals(3, temp.size());
 		}
@@ -242,7 +262,7 @@ public class AwkEvalPersistingGlobalsTest {
 
 		try (AVM avm = AWK.createAvm()) {
 			AssocArray temp = retainNameAndTemp(avm);
-			assertEquals(42L, avm.evalPersistingGlobals(assign, record("21")));
+			assertEquals(42L, avm.eval(assign, record("21")));
 			// retained globals that the expression does not use
 			assertEquals("srv", avm.getVariable("name"));
 			assertSame(temp, avm.getVariable("temp"));
@@ -262,7 +282,7 @@ public class AwkEvalPersistingGlobalsTest {
 
 		try (AVM avm = AWK.createAvm()) {
 			retainNameAndTemp(avm);
-			avm.evalPersistingGlobals(assign, record(""));
+			avm.eval(assign, record(""));
 			Map<String, Object> snapshot = avm.snapshotPersistentMemory();
 			assertEquals(7L, JRT.toLong(snapshot.get("fresh")));
 			assertEquals("srv", snapshot.get("name"));
@@ -276,26 +296,26 @@ public class AwkEvalPersistingGlobalsTest {
 	}
 
 	@Test
-	public void clearPersistentGlobalsEndsIt() throws Exception {
+	public void clearGlobalsEndsIt() throws Exception {
 		AwkExpression label = AWK.compileExpression(LABEL);
 
 		try (AVM avm = AWK.createAvm()) {
 			retainNameAndTemp(avm);
-			assertEquals("srv 40", avm.evalPersistingGlobals(label, record("cpu")));
-			avm.clearPersistentGlobals();
+			assertEquals("srv 40", avm.eval(label, record("cpu")));
+			avm.clearGlobals();
 			assertNull(avm.getVariable("name"));
-			assertEquals(" ", avm.evalPersistingGlobals(label, record("cpu")));
+			assertEquals(" ", avm.eval(label, record("cpu")));
 		}
 	}
 
 	@Test
-	public void getVariableAnswersNullAfterClearPersistentGlobals() throws Exception {
+	public void getVariableAnswersNullAfterClearGlobals() throws Exception {
 		AwkExpression assign = AWK.compileExpression("(x = 5)");
 
 		try (AVM avm = AWK.createAvm()) {
 			assertEquals(5L, avm.eval(assign, record("")));
 			assertEquals(5L, JRT.toLong(avm.getVariable("x")));
-			avm.clearPersistentGlobals();
+			avm.clearGlobals();
 			// the offsets of the expression no longer address anything
 			assertNull(avm.getVariable("x"));
 			assertEquals(1L, JRT.toLong(avm.getVariable("ARGC")));
@@ -360,10 +380,10 @@ public class AwkEvalPersistingGlobalsTest {
 
 		try (AVM avm = AWK.createAvm()) {
 			retainNameAndTemp(avm);
-			avm.evalPersistingGlobals(label, record("cpu"));
+			avm.eval(label, record("cpu"));
 			assertTrue(avm.getGlobalVariableNames().contains("name"));
 			assertTrue(avm.getGlobalVariableNames().contains("temp"));
-			avm.clearPersistentGlobals();
+			avm.clearGlobals();
 			assertTrue(avm.getGlobalVariableNames().contains("name"));
 			avm.restorePersistentMemory(Collections.<String, Object>singletonMap("other", Long.valueOf(1L)));
 			assertTrue(avm.getGlobalVariableNames().contains("temp"));
@@ -374,15 +394,50 @@ public class AwkEvalPersistingGlobalsTest {
 	}
 
 	@Test
-	public void plainEvalStillStartsFromNoGlobals() throws Exception {
+	public void clearGlobalsStartsFromNoGlobals() throws Exception {
 		AwkExpression label = AWK.compileExpression(LABEL);
 
 		try (AVM avm = AWK.createAvm()) {
 			retainNameAndTemp(avm);
-			assertEquals("srv 40", avm.evalPersistingGlobals(label, record("cpu")));
+			assertEquals("srv 40", avm.eval(label, record("cpu")));
+			assertEquals("srv 40", avm.eval(label, record("cpu")));
+			avm.clearGlobals();
 			assertEquals(" ", avm.eval(label, record("cpu")));
-			// eval() resets the runtime, the retained globals included
-			assertEquals(" ", avm.evalPersistingGlobals(label, record("cpu")));
+		}
+	}
+
+	@Test
+	@SuppressWarnings("deprecation")
+	public void deprecatedPersistingMethodsDoTheSame() throws Exception {
+		AwkProgram count = AWK.compile("BEGIN { count++; printf \"%d\", count }");
+
+		try (AVM avm = AWK.createAvm()) {
+			StringBuilder out = new StringBuilder();
+			avm.setAwkSink(new AppendableAwkSink(out, Locale.US));
+			avm.executePersistingGlobals(count, records());
+			avm.execute(count, records());
+			avm.executePersistingGlobals(count, records(), Collections.<String>emptyList());
+			avm.executePersistingGlobals(count, records(), Collections.<String>emptyList(), null);
+			assertEquals("1234", out.toString());
+			avm.clearPersistentGlobals();
+			avm.execute(count, records());
+			assertEquals("12341", out.toString());
+		}
+	}
+
+	@Test
+	public void restoredSnapshotDoesNotReplaceSettingsVariable() throws Exception {
+		AwkSettings settings = new AwkSettings();
+		settings.putVariable("x", Long.valueOf(1L));
+		Awk awk = new Awk(settings);
+		Map<String, Object> snapshot = new LinkedHashMap<String, Object>();
+		snapshot.put("x", Long.valueOf(2L));
+		snapshot.put("y", Long.valueOf(3L));
+
+		// as -v wins over the persistent memory on the command line
+		try (AVM avm = awk.createAvm()) {
+			avm.restorePersistentMemory(snapshot);
+			assertEquals("1:3", avm.eval(awk.compileExpression("x \":\" y"), record("")));
 		}
 	}
 
@@ -391,8 +446,8 @@ public class AwkEvalPersistingGlobalsTest {
 		AwkExpression total = AWK.compileExpression("(total += $1)");
 
 		try (AVM avm = AWK.createAvm()) {
-			assertEquals(5L, JRT.toLong(avm.evalPersistingGlobals(total, record("5"))));
-			assertEquals(12L, JRT.toLong(avm.evalPersistingGlobals(total, record("7"))));
+			assertEquals(5L, JRT.toLong(avm.eval(total, record("5"))));
+			assertEquals(12L, JRT.toLong(avm.eval(total, record("7"))));
 			assertEquals(12L, JRT.toLong(avm.getVariable("total")));
 		}
 	}
@@ -404,11 +459,15 @@ public class AwkEvalPersistingGlobalsTest {
 
 		try (AVM avm = AWK.createAvm()) {
 			retainNameAndTemp(avm);
-			assertEquals("db 40", avm.evalPersistingGlobals(label, record("cpu"), variable("name", "db")));
-			assertEquals("db 40", avm.evalPersistingGlobals(label, record("cpu")));
-			// an override that the expression does not use is left alone
-			assertEquals("cpu", avm.evalPersistingGlobals(field, record("cpu"), variable("name", "ignored")));
-			assertEquals("db 40", avm.evalPersistingGlobals(label, record("cpu")));
+			assertEquals("db 40", avm.eval(label, record("cpu"), variable("name", "db")));
+			assertEquals("db 40", avm.eval(label, record("cpu")));
+			// an override is assigned and stays, also when the expression does not name it
+			assertEquals("cpu", avm.eval(field, record("cpu"), variable("name", "web")));
+			assertEquals("web", String.valueOf(avm.getVariable("name")));
+			assertEquals("web 40", avm.eval(label, record("cpu")));
+			// and also when no script has ever named it
+			assertEquals("cpu", avm.eval(field, record("cpu"), variable("fresh", "new")));
+			assertEquals("new", String.valueOf(avm.snapshotPersistentMemory().get("fresh")));
 		}
 	}
 
@@ -420,9 +479,9 @@ public class AwkEvalPersistingGlobalsTest {
 
 		try (AVM avm = AWK.createAvm()) {
 			retainNameAndTemp(avm);
-			assertEquals("srv 55", avm.evalPersistingGlobals(label, record("cpu"), variable("temp", replacement)));
+			assertEquals("srv 55", avm.eval(label, record("cpu"), variable("temp", replacement)));
 			// the expression got a copy: reading temp["disk"] did not add to the map of the host
-			assertEquals("srv ", avm.evalPersistingGlobals(label, record("disk")));
+			assertEquals("srv ", avm.eval(label, record("disk")));
 			assertEquals(1, replacement.size());
 		}
 	}
@@ -433,13 +492,15 @@ public class AwkEvalPersistingGlobalsTest {
 
 		try (AVM avm = AWK.createAvm()) {
 			AssocArray temp = retainNameAndTemp(avm);
-			IllegalArgumentException refused = assertThrows(
-					IllegalArgumentException.class,
-					() -> avm.evalPersistingGlobals(label, record("cpu"), variable("temp", "scalar")));
+			// refused like any variable that a script cannot take
+			AwkRuntimeException refused = assertThrows(
+					AwkRuntimeException.class,
+					() -> avm.eval(label, record("cpu"), variable("temp", "scalar")));
+			assertTrue(refused.getCause() instanceof IllegalArgumentException);
 			assertTrue(refused.getMessage().contains("temp"));
 			assertEquals("srv", avm.getVariable("name"));
 			assertSame(temp, avm.getVariable("temp"));
-			assertEquals("srv 40", avm.evalPersistingGlobals(label, record("cpu")));
+			assertEquals("srv 40", avm.eval(label, record("cpu")));
 		}
 	}
 
@@ -452,9 +513,9 @@ public class AwkEvalPersistingGlobalsTest {
 
 		try (AVM avm = AWK.createAvm()) {
 			retainNameAndTemp(avm);
-			assertThrows(AwkRuntimeException.class, () -> avm.evalPersistingGlobals(failing, record("")));
-			assertThrows(AwkRuntimeException.class, () -> avm.evalPersistingGlobals(asArray, record("")));
-			assertEquals("1:srv:40", avm.evalPersistingGlobals(read, record("")));
+			assertThrows(AwkRuntimeException.class, () -> avm.eval(failing, record("")));
+			assertThrows(AwkRuntimeException.class, () -> avm.eval(asArray, record("")));
+			assertEquals("1:srv:40", avm.eval(read, record("")));
 		}
 	}
 
@@ -463,8 +524,8 @@ public class AwkEvalPersistingGlobalsTest {
 		AwkExpression expression = AWK.compileExpression("1");
 
 		try (AVM avm = AWK.createAvm()) {
-			assertThrows(NullPointerException.class, () -> avm.evalPersistingGlobals(null, record("")));
-			assertThrows(NullPointerException.class, () -> avm.evalPersistingGlobals(expression, null));
+			assertThrows(NullPointerException.class, () -> avm.eval(null, record("")));
+			assertThrows(NullPointerException.class, () -> avm.eval(expression, null));
 		}
 	}
 
@@ -482,7 +543,7 @@ public class AwkEvalPersistingGlobalsTest {
 	private static String run(AVM avm, Awk awk, String script, String... input) throws IOException, ExitException {
 		StringBuilder out = new StringBuilder();
 		avm.setAwkSink(new AppendableAwkSink(out, Locale.US));
-		avm.executePersistingGlobals(awk.compile(script), records(input));
+		avm.execute(awk.compile(script), records(input));
 		return out.toString();
 	}
 
@@ -497,7 +558,7 @@ public class AwkEvalPersistingGlobalsTest {
 	 * @throws IOException when the evaluation fails
 	 */
 	private static String eval(AVM avm, String expression, String text) throws IOException {
-		return String.valueOf(avm.evalPersistingGlobals(AWK.compileExpression(expression), record(text)));
+		return String.valueOf(avm.eval(AWK.compileExpression(expression), record(text)));
 	}
 
 	/**

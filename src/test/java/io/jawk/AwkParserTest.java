@@ -1314,4 +1314,236 @@ public class AwkParserTest {
 				.expectLines("2 2")
 				.runAndAssert();
 	}
+
+	@Test
+	public void testAssignmentAsRightOperandOfComparisonAndMatch() throws Exception {
+		AwkTestSupport.awkTest("An assignment can be the right operand of <")
+				.script("BEGIN { x = 3; z = 1 < x = 2; print z, x }")
+				.expectLines("1 2")
+				.runAndAssert();
+		AwkTestSupport.awkTest("An assignment can be the right operand of <=")
+				.script("BEGIN { x = 3; z = 1 <= x = 2; print z, x }")
+				.expectLines("1 2")
+				.runAndAssert();
+		AwkTestSupport.awkTest("An assignment can be the right operand of >")
+				.script("BEGIN { x = 3; z = 1 > x = 2; print z, x }")
+				.expectLines("0 2")
+				.runAndAssert();
+		AwkTestSupport.awkTest("An assignment can be the right operand of >=")
+				.script("BEGIN { x = 3; z = 1 >= x = 2; print z, x }")
+				.expectLines("0 2")
+				.runAndAssert();
+		AwkTestSupport.awkTest("An assignment can be the right operand of ==")
+				.script("BEGIN { x = 3; z = 1 == x = 2; print z, x }")
+				.expectLines("0 2")
+				.runAndAssert();
+		AwkTestSupport.awkTest("An assignment can be the right operand of !=")
+				.script("BEGIN { x = 3; z = 1 != x = 2; print z, x }")
+				.expectLines("1 2")
+				.runAndAssert();
+		AwkTestSupport.awkTest("An assignment can be the right operand of ~")
+				.script("BEGIN { x = 3; z = \"a\" ~ x = \"a\"; print z, x }")
+				.expectLines("1 a")
+				.runAndAssert();
+		AwkTestSupport.awkTest("An assignment can be the right operand of !~")
+				.script("BEGIN { x = 3; z = \"a\" !~ x = \"a\"; print z, x }")
+				.expectLines("0 a")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A compound assignment can be the right operand of a comparison")
+				.script("BEGIN { x = 3; z = 1 < x += 2; print z, x }")
+				.expectLines("1 5")
+				.runAndAssert();
+		AwkTestSupport.awkTest("The right-hand side of the assignment is the rest of the expression")
+				.script("BEGIN { x = 3; z = 1 < x = 2 < 5; print z, x }")
+				.expectLines("0 1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A comparison can be the left operand of a match whose right operand is an assignment")
+				.script("BEGIN { z = 1 < 2 ~ x = 1; print z, x }")
+				.expectLines("1 1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A comparison whose right operand is an assignment can be the right operand of a match")
+				.script("BEGIN { z = \"a\" ~ 1 < x = 2; print z, x }")
+				.expectLines("0 2")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A parenthesized comparison can be the left operand of a comparison with an assignment")
+				.script("BEGIN { z = (1 < 2) < x = 2; print z, x }")
+				.expectLines("1 2")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A comparison with an assignment inside parentheses can follow print")
+				.script("BEGIN { x = 3; print (1 > x = 2); print x }")
+				.expectLines("0", "2")
+				.runAndAssert();
+	}
+
+	@Test
+	public void testAssignmentAsRightOperandOfLogicalOperators() throws Exception {
+		AwkTestSupport.awkTest("An assignment can be the right operand of &&")
+				.script("BEGIN { x = 3; z = 1 && x = 2; print z, x }")
+				.expectLines("1 2")
+				.runAndAssert();
+		AwkTestSupport.awkTest("The assignment on the right of && is skipped when the left operand is false")
+				.script("BEGIN { x = 3; z = 0 && x = 2; print z, x }")
+				.expectLines("0 3")
+				.runAndAssert();
+		AwkTestSupport.awkTest("An assignment can be the right operand of ||")
+				.script("BEGIN { x = 3; z = 0 || x = 2; print z, x }")
+				.expectLines("1 2")
+				.runAndAssert();
+		AwkTestSupport.awkTest("The assignment on the right of || is skipped when the left operand is true")
+				.script("BEGIN { x = 3; z = 1 || x = 2; print z, x }")
+				.expectLines("1 3")
+				.runAndAssert();
+		AwkTestSupport.awkTest("An assignment can follow an in expression and &&")
+				.script("BEGIN { a[2]; z = 2 in a && x = 7; print z, x }")
+				.expectLines("1 7")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A compound assignment can be the right operand of &&")
+				.script("BEGIN { x = 3; z = 1 && x ^= 2; print z, x }")
+				.expectLines("1 9")
+				.runAndAssert();
+		AwkTestSupport.awkTest("An array element can be assigned on the right of &&")
+				.script("BEGIN { z = 1 && a[1] = 2; print z, a[1] }")
+				.expectLines("1 2")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A field can be assigned on the right of &&")
+				.script("{ z = 1 && $1 = 9; print z, $0 }")
+				.stdin("3 4\n")
+				.expectLines("1 9 4")
+				.runAndAssert();
+		AwkTestSupport.awkTest("An assignment on the right of && can be an if condition")
+				.script("BEGIN { x = 3; if (1 && x = 2) print x }")
+				.expectLines("2")
+				.runAndAssert();
+		AwkTestSupport.awkTest("An assignment on the right of && can be printed")
+				.script("BEGIN { x = 3; print 1 && x = 2; print x }")
+				.expectLines("1", "2")
+				.runAndAssert();
+		AwkTestSupport.awkTest("> after an assignment on the right of && is a redirection in print")
+				.script("BEGIN { print 1 && x = 2 > \"/dev/stdout\"; print x }")
+				.expectLines("1", "2")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A comma after an assignment on the right of && separates print arguments")
+				.script("BEGIN { print 1 && x = 2, 5; print x }")
+				.expectLines("1 5", "2")
+				.runAndAssert();
+		AwkTestSupport.awkTest("An assignment on the right of && can be parenthesized")
+				.script("BEGIN { x = 3; z = (1 && x = 2); print z, x }")
+				.expectLines("1 2")
+				.runAndAssert();
+		AwkTestSupport.awkTest("An assignment on the right of && can be assigned")
+				.script("BEGIN { x = 3; z = y = 1 && x = 2; print z, y, x }")
+				.expectLines("1 1 2")
+				.runAndAssert();
+		AwkTestSupport.awkTest("The right-hand side of the assignment on the right of && is the rest of the expression")
+				.script("BEGIN { x = 3; z = 1 && x = 0 || 5; print z, x }")
+				.expectLines("1 1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("|| still has a lower precedence than && before an assignment")
+				.script("BEGIN { z = 0 && 1 || x = 3; print z, x }")
+				.expectLines("1 3")
+				.runAndAssert();
+		AwkTestSupport.awkTest("An assignment can be the right operand of the second &&")
+				.script("BEGIN { z = 1 && x = 2 && y = 3; print z, x, y }")
+				.expectLines("1 1 3")
+				.runAndAssert();
+		AwkTestSupport.awkTest("An assignment on the right of && can be a subscript")
+				.script("BEGIN { a[1 && x = 2] = 5; for (k in a) print k, x }")
+				.expectLines("1 2")
+				.runAndAssert();
+		AwkTestSupport.awkTest("An assignment on the right of && can be part of a subscript group")
+				.script("BEGIN { a[1, 0] = 1; if ((1 && x = 1, 0) in a) print \"in\", x }")
+				.expectLines("in 1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("An assignment on the right of && can be a function argument")
+				.script("function f(v) { return v } BEGIN { print f(1 && x = 2), x }")
+				.expectLines("1 2")
+				.runAndAssert();
+		AwkTestSupport.awkTest("An assignment on the right of && can start a for loop")
+				.script("BEGIN { for (k = 1 && x = 2; k < 2; k++) print k, x }")
+				.expectLines("1 2")
+				.runAndAssert();
+	}
+
+	@Test
+	public void testAssignmentInTernaryBranches() throws Exception {
+		AwkTestSupport.awkTest("Each branch of ?: can be an assignment")
+				.script("BEGIN { c = 1; c ? a = 1 : b = 2; print a \"-\" b; c = 0; c ? d = 1 : e = 2; print d \"-\" e }")
+				.expectLines("1-", "-2")
+				.runAndAssert();
+		AwkTestSupport.awkTest("The false branch of ?: is an assignment, not the whole ?: expression")
+				.script("BEGIN { x = 3; z = 1 ? x : y = 2; print z, x, \"[\" y \"]\"; z = 0 ? x : y = 2; print z, x, y }")
+				.expectLines("3 3 []", "2 3 2")
+				.runAndAssert();
+		AwkTestSupport.awkTest("The true branch of ?: can be an assignment")
+				.script("BEGIN { x = 3; z = 1 ? y = 2 : x; print z, x, y }")
+				.expectLines("2 3 2")
+				.runAndAssert();
+		AwkTestSupport.awkTest("Both branches of ?: can be assignments")
+				.script("BEGIN { x = 3; z = 1 ? x = 5 : y = 2; print z, x, \"[\" y \"]\" }")
+				.expectLines("5 5 []")
+				.runAndAssert();
+		AwkTestSupport.awkTest("The assignment in the true branch takes a nested ?:")
+				.script("BEGIN { z = 1 ? b = 0 ? 5 : 6 : 7; print z, b }")
+				.expectLines("6 6")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A nested ?: in the false branch can hold assignments")
+				.script("BEGIN { z = 0 ? a : 1 ? b = 1 : c = 2; print z, b, \"[\" c \"]\" }")
+				.expectLines("1 1 []")
+				.runAndAssert();
+		AwkTestSupport.awkTest("An assignment on the right of && can be the condition of ?:")
+				.script("BEGIN { z = 1 && x = 2 ? 3 : 4; print z, x }")
+				.expectLines("1 3")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A ?: whose false branch is an assignment can be a subscript group member")
+				.script("BEGIN { a[3]; if ((0 ? 1 : x = 3) in a) print \"in\", x }")
+				.expectLines("in 3")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A branch of ?: after a parenthesized print argument can be an assignment")
+				.script("BEGIN { x = 3; print (1) ? x = 5 : 2; print x }")
+				.expectLines("5", "5")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A branch of ?: after a parenthesized printf argument can be an assignment")
+				.script("BEGIN { printf (0) ? \"a\\n\" : y = \"b\\n\"; printf y }")
+				.expectLines("b", "b")
+				.runAndAssert();
+	}
+
+	@Test
+	public void testAssignmentAsOperandInExpressionToEvaluate() throws Exception {
+		assertEquals("An expression to evaluate can hold an assignment on the right of &&", 1, AWK.eval("1 && x = 2"));
+		assertEquals("An expression to evaluate can hold an assignment in a branch of ?:", 2L, AWK.eval("0 ? 1 : x = 2"));
+	}
+
+	@Test
+	public void testAssignmentRefusedAfterOtherOperators() throws Exception {
+		String[] refused = {
+				"1 + x = 2",
+				"1 - x = 2",
+				"1 * x = 2",
+				"2 ^ x = 2",
+				"\"a\" x = 2",
+				"!x = 2",
+				"-x = 2",
+				"1 in x = 2",
+				"1 && 2 + x = 2",
+				"1 && !x = 2",
+				"1 && 2 x = 2",
+				"1 && x++ = 2",
+				"1 && 1 in x = 2",
+				"1 < x y = 2",
+				"1 < 2 < x = 2",
+				"1 == 2 != x = 1",
+				"1 && (x) = 2",
+				"1 < (x) = 2",
+				"1 ? (x) = 2 : 3",
+				"0 ? 3 : (x) = 2",
+				"1 ? x + 1 = 2 : 3",
+				"1 ? 3 : x + 1 = 2" };
+		for (String expression : refused) {
+			AwkTestSupport.awkTest("An assignment is refused in z = " + expression)
+					.script("BEGIN { z = " + expression + "; print z, x }")
+					.expectThrow(RuntimeException.class)
+					.runAndAssert();
+		}
+	}
 }

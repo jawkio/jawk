@@ -342,6 +342,12 @@ public class AwkParser {
 	private ScriptSource currentScriptSource;
 	private LineNumberReader reader;
 	private int c;
+	/**
+	 * Line of the last character consumed from the current source, or 1 when
+	 * none has been: the line of the end of the source once {@link #c} is
+	 * negative.
+	 */
+	private int lastCharacterLine = 1;
 	private Token token;
 	/** Line of the lookahead {@link #token}, counted in its own source. */
 	private int tokenLine;
@@ -369,19 +375,39 @@ public class AwkParser {
 		private final ScriptSource scriptSource;
 		private final LineNumberReader reader;
 		private final int currentCharacter;
+		private final int lastCharacterLine;
 		private final String namespace;
 
 		private SourceState(ScriptSource scriptSourceParam, LineNumberReader readerParam, int currentCharacterParam,
-				String namespaceParam) {
+				int lastCharacterLineParam, String namespaceParam) {
 			scriptSource = scriptSourceParam;
 			reader = readerParam;
 			currentCharacter = currentCharacterParam;
+			lastCharacterLine = lastCharacterLineParam;
 			namespace = namespaceParam;
 		}
 	}
 
 	private void read() throws IOException {
 		text.append((char) c);
+		if (c >= 0) {
+			lastCharacterLine = currentLine();
+		}
+		c = reader.read();
+		// completely bypass \r's
+		while (c == '\r') {
+			c = reader.read();
+		}
+	}
+
+	/**
+	 * Reads the first character of the source {@link #reader} has just been
+	 * opened on, which no character of this source precedes.
+	 *
+	 * @throws IOException upon an I/O error while reading the script source
+	 */
+	private void readFirstCharacter() throws IOException {
+		lastCharacterLine = 1;
 		c = reader.read();
 		// completely bypass \r's
 		while (c == '\r') {
@@ -448,16 +474,14 @@ public class AwkParser {
 				currentScriptSource = previous.scriptSource;
 				reader = previous.reader;
 				c = previous.currentCharacter;
+				lastCharacterLine = previous.lastCharacterLine;
 				currentNamespace = previous.namespace;
 			} else if ((scriptSourcesCurrentIndex + 1) < scriptSources.size()) {
 				scriptSourcesCurrentIndex++;
 				currentScriptSource = scriptSources.get(scriptSourcesCurrentIndex);
 				reader = new LineNumberReader(currentScriptSource.getReader());
 				currentNamespace = "awk";
-				c = reader.read();
-				while (c == '\r') {
-					c = reader.read();
-				}
+				readFirstCharacter();
 			} else {
 				return;
 			}
@@ -505,7 +529,7 @@ public class AwkParser {
 		pendingColon = false;
 		peekedToken = null;
 		tokenLine = 1;
-		read();
+		readFirstCharacter();
 		lexer();
 		return SCRIPT();
 	}
@@ -538,7 +562,7 @@ public class AwkParser {
 
 		// Initialize the lexer
 		tokenLine = 1;
-		read();
+		readFirstCharacter();
 		lexer();
 
 		// An expression is a TERNARY_EXPRESSION
@@ -558,24 +582,39 @@ public class AwkParser {
 		}
 	}
 
+	/**
+	 * Returns the 1-based line of the current character {@link #c}, counted in
+	 * its own source. {@link LineNumberReader#getLineNumber()} counts the line
+	 * terminators read so far: it is one less than the line of {@code c} while
+	 * {@code c} is on its line, and is that line once {@code c} is the newline
+	 * that ends it. At the end of the source, the line is the one of its last
+	 * character, tracked by {@link #read()}, because whether
+	 * {@code getLineNumber()} counts the end of a last line without a newline
+	 * depends on the JDK (it does since JDK 16).
+	 *
+	 * @return the line of {@code c}
+	 */
+	private int currentLine() {
+		if (c < 0) {
+			return lastCharacterLine;
+		}
+		return c == '\n' ? reader.getLineNumber() : reader.getLineNumber() + 1;
+	}
+
 	private LexerException lexerException(String msg) {
-		return new LexerException(msg, currentScriptSource.getDescription(), reader.getLineNumber());
+		return new LexerException(msg, currentScriptSource.getDescription(), currentLine());
 	}
 
 	/**
 	 * Builds the error for a backslash that is followed by something else than
 	 * the end of its line, outside of a string and of a regular expression, as
 	 * gawk reports it. The character after the backslash, in {@code c}, is still
-	 * on the line of the backslash, which {@code getLineNumber()} counts from 0
-	 * until its newline is read.
+	 * on the line of the backslash.
 	 *
 	 * @return the exception to throw, with the 1-based line of the backslash
 	 */
 	private LexerException backslashNotLastOnLine() {
-		return new LexerException(
-				"backslash not last character on line",
-				currentScriptSource.getDescription(),
-				reader.getLineNumber() + 1);
+		return lexerException("backslash not last character on line");
 	}
 
 	/**
@@ -862,11 +901,11 @@ public class AwkParser {
 		}
 		if (c < 0) {
 			// the end of the source is on its last line, after any blank lines
-			tokenLine = Math.max(tokenLine, reader.getLineNumber());
+			tokenLine = currentLine();
 			token = Token.EOF;
 			return token;
 		}
-		tokenLine = c == '\n' ? reader.getLineNumber() : reader.getLineNumber() + 1;
+		tokenLine = currentLine();
 		if (c == ',') {
 			read();
 			skipWhitespaces();
@@ -1408,16 +1447,13 @@ public class AwkParser {
 			}
 			return;
 		}
-		includedSourceStack.push(new SourceState(currentScriptSource, reader, c, currentNamespace));
+		includedSourceStack.push(new SourceState(currentScriptSource, reader, c, lastCharacterLine, currentNamespace));
 		currentScriptSource = new ScriptSource(
 				includePath.toString(),
 				Files.newBufferedReader(includePath, StandardCharsets.UTF_8));
 		reader = new LineNumberReader(currentScriptSource.getReader());
 		currentNamespace = "awk";
-		c = reader.read();
-		while (c == '\r') {
-			c = reader.read();
-		}
+		readFirstCharacter();
 		advancePastEndOfSource();
 		lexer();
 	}

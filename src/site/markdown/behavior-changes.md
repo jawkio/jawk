@@ -20,6 +20,12 @@ released version automatically via .github/scripts/stamp-behavior-changes.sh.
 
 ## Unreleased
 
+- A `LexerException` now reports the line of the offending character, as gawk does: an invalid
+  character, a lone `&` or a misplaced `::` on line 2 used to be reported on line 1, unless the
+  error was found on the newline that ends the line (as for a string that runs to the end of its
+  line). An error at the end of a source that does not end with a newline (an unterminated string,
+  or a missing `}`) is reported on its last line whatever the JDK, where it used to be one line
+  lower on JDK 15 and earlier ([#716](https://github.com/jawkio/jawk/issues/716)).
 - The `in` operator is now accepted in the first clause of `for (init; condition; increment)`, as
   in gawk and mawk: `for (x = 1 in arr; ...)`, `for ((1, 2) in arr; ...)`,
   `for (n = length(k in arr); ...)`. It used to be refused in the whole clause with a

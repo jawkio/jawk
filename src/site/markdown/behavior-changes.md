@@ -24,10 +24,11 @@ released version automatically via .github/scripts/stamp-behavior-changes.sh.
   so Jawk refuses scripts it used to accept. `sub()` and `gsub()` refuse a parenthesized target
   when the script is compiled, as they refuse `x "c"`: `sub(/b/, "X", (x))`, `((x))`, `(a[1])`
   and `($1)` used to change `x`, `a[1]` or `$1`. `split(s, (arr))` is refused when the script is
-  compiled, and `patsplit(s, (arr))`, `length((arr))`, `asort((arr))` and `f((arr))` fail when
-  they run if `arr` is an array, or is filled as one: they used to split into, sort, measure or
-  pass the array. `f((x))` still passes the value of a scalar `x`, and an untyped `x` becomes an
-  unassigned scalar there, like in gawk. `(arr[1])` is still accepted as the subarray `arr[1]`,
+  compiled, and `patsplit(s, (arr))`, `length((arr))`, `asort((arr))`, `typeof((arr))`,
+  `isarray((arr))` and `f((arr))`, even as an extra argument, fail when they run if `arr` is an
+  array, or is filled as one: they used to split into, sort, measure, describe or pass the array.
+  `f((x))` still passes the value of a scalar `x`, and an untyped `x` becomes an unassigned scalar
+  there and in `typeof((x))`, like in gawk. `(arr[1])` is still accepted as the subarray `arr[1]`,
   and `gensub(/b/, "X", 1, (x))` still works ([#698](https://github.com/jawkio/jawk/issues/698)).
 - `getline` is now grouped as in gawk. `command | getline [var]` is an operand, so a comparison,
   an arithmetic operator or a concatenation can follow it: `while (cmd | getline line > 0)` now

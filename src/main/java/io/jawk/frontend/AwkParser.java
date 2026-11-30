@@ -2687,12 +2687,13 @@ public class AwkParser {
 					tuples,
 					true,
 					"Parameter position " + (parameterIndex + 1) + " must be an array or subarray.");
+		} else if (isGroupedVariable(params)) {
+			// (x) is a scalar value, even for typeof() and isarray(), as in gawk
+			populateGroupedValueTuples(params.getAst1(), tuples);
 		} else if (literalRegexpIndexes.contains(Integer.valueOf(parameterIndex))) {
 			populateRawRegexpParameterTuples(params.getAst1(), tuples);
 		} else if (introspectParameterIndexes.contains(Integer.valueOf(parameterIndex))) {
 			populateRawValueTuples(params.getAst1(), tuples);
-		} else if (isGroupedVariable(params)) {
-			populateGroupedValueTuples(params.getAst1(), tuples);
 		} else {
 			params.getAst1().populateTuples(tuples);
 		}
@@ -2742,8 +2743,13 @@ public class AwkParser {
 		if (parameterIndex >= maxParameterCount) {
 			// Raw-value evaluation runs the expression's side effects but merely
 			// peeks at bare variables, so an untyped variable passed as an extra
-			// argument is not autovivified into an assigned scalar.
-			populateRawValueTuples(params.getAst1(), tuples);
+			// argument is not autovivified into an assigned scalar. A
+			// parenthesized variable is a scalar value, which an array is not.
+			if (isGroupedVariable(params)) {
+				populateGroupedValueTuples(params.getAst1(), tuples);
+			} else {
+				populateRawValueTuples(params.getAst1(), tuples);
+			}
 			tuples.pop();
 			populateActualParametersUpTo(
 					tuples,

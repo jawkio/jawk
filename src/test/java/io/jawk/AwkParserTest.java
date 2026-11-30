@@ -1145,6 +1145,18 @@ public class AwkParserTest {
 				.script("function f(a) { a[1] = 5 } BEGIN { fn = \"f\"; @fn((arr)); print arr[1] }")
 				.expectThrow(AwkRuntimeException.class)
 				.runAndAssert();
+		AwkTestSupport.awkTest("f((arr)) as an extra argument")
+				.script("function f() { return 1 } BEGIN { arr[1]; f((arr)); print \"after\" }")
+				.expectThrow(AwkRuntimeException.class)
+				.runAndAssert();
+		AwkTestSupport.awkTest("typeof((arr))")
+				.script("BEGIN { arr[1]; print typeof((arr)) }")
+				.expectThrow(AwkRuntimeException.class)
+				.runAndAssert();
+		AwkTestSupport.awkTest("isarray((arr))")
+				.script("BEGIN { arr[1]; print isarray((arr)) }")
+				.expectThrow(AwkRuntimeException.class)
+				.runAndAssert();
 		AwkTestSupport.awkTest("f((a)) with an array parameter")
 				.script(
 						"function g(a) { return f((a)) } function f(b) { return length(b) } " + "BEGIN { arr[1]; print g(arr) }")
@@ -1173,6 +1185,16 @@ public class AwkParserTest {
 		AwkTestSupport.awkTest("length of parenthesized scalars")
 				.script("BEGIN { x = \"abc\"; $0 = \"a bc\"; print length((x)), length(((x))), length(($2)) }")
 				.expectLines("3 3 2")
+				.runAndAssert();
+		AwkTestSupport.awkTest("typeof() and isarray() of parenthesized variables")
+				.script(
+						"BEGIN { n = 1; arr[1][1]; print typeof((x)), typeof(x), typeof((n)), isarray((n)), "
+								+ "typeof((arr[1])), isarray((arr[1])) }")
+				.expectLines("unassigned unassigned number 0 array 1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("f((x)) as an extra argument with a scalar")
+				.script("function f() { return 1 } BEGIN { x = 1; f((x)); print \"after\" }")
+				.expectLines("after")
 				.runAndAssert();
 		AwkTestSupport.awkTest("length((arr)) with an untyped variable")
 				.script("BEGIN { print length((arr)) }")

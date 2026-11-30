@@ -26,6 +26,28 @@ released version automatically via .github/scripts/stamp-behavior-changes.sh.
   array name: `delete(arr[1])`, which used to delete the element, is now refused with a
   `ParserException`, as in gawk and mawk; write `delete arr[1]` instead
   ([#700](https://github.com/jawkio/jawk/issues/700)).
+- `getline` is now grouped as in gawk. `command | getline [var]` is an operand, so a comparison,
+  an arithmetic operator or a concatenation can follow it: `while (cmd | getline line > 0)` now
+  parses, as do `cmd | getline x == 1`, `cmd | getline x + 1` and `cmd | getline x "a"`. These
+  used to fail with a `ParserException` and needed parentheses, `while ((cmd | getline line) > 0)`.
+  A `<` after `command | getline var` is now a comparison; it used to be read as a redirection
+  that was ignored. The file name of `getline [var] < file` now ends before a concatenation, a
+  comparison, `~`, `in`, `&&`, `||` and `?:`, where it used to take the whole expression that
+  follows: `getline line < file > 0` now reads `file` and compares the result with `0`, where it
+  read the file named by `file > 0`, and `getline < "file" ".txt"` now reads `file` and
+  concatenates `.txt` to the result, where it read `file.txt`. A script that builds a file name
+  from several parts must put it in parentheses, as in every AWK: `getline line < (dir "/" name)`.
+  Arithmetic still belongs to the file name, as in gawk: `getline < "file" + 1` reads the file
+  `1` ([#705](https://github.com/jawkio/jawk/issues/705)).
+- A concatenation now continues when its right operand starts with `!`, `getline` or an indirect
+  call (`@name(...)`), as in gawk: `print 1 !0` prints `11`, `x = "A"; print x !x` prints `A0`,
+  `print "A" getline "B"` prints `A1B` and `print "X" @f(1)` concatenates the result of the call.
+  These used to fail with a `ParserException` (`Expecting statement terminator. Got NOT: !`). In a
+  pattern, there was no error: `$1 !$2 { print "match" }` was silently read as two rules, `$1`,
+  which printed the record, then `!$2 { print "match" }`. It is now one rule, whose pattern is
+  the concatenation of `$1` and `!$2`. `!~` and `!=` are unchanged, and `-` and `+` after an
+  operand are still binary operators (`print 1 -1` prints `0`)
+  ([#695](https://github.com/jawkio/jawk/issues/695)).
 - `Awk.compileExpression()` and `Awk.eval()` now accept the `in` operator: `$1 in arr`,
   `("a" in arr) ? 1 : 0`, `!("PATH" in ENVIRON)` and `(i, j) in arr` are evaluated as in a
   program. They used to fail with a `ParserException` (`Expecting EOF. Found: KW_IN (in)`), also

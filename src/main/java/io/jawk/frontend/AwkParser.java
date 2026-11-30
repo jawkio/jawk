@@ -1898,10 +1898,7 @@ public class AwkParser {
 			// result, be it ^, an arithmetic operator, a concatenation, another
 			// "| getline" or a comparison, as in: while (cmd | getline line > 0)
 			AST getline = GETLINE_EXPRESSION(result, allowComparison);
-			result = CONCAT_EXPRESSION(
-					POWER_FACTOR(getline, allowComparison, allowMultidimIndices),
-					allowComparison,
-					allowMultidimIndices);
+			result = CONCAT_EXPRESSION(getline, allowComparison, allowMultidimIndices);
 		}
 		return COMPARISON_TAIL(result, allowComparison, allowMultidimIndices, chained);
 	}
@@ -2635,10 +2632,7 @@ public class AwkParser {
 					// (i, j) in array is an operand as a whole, which can be raised to a
 					// power: print (1,2) in a ^ 2
 					lexer(); // consume "in"
-					firstOperand = POWER_FACTOR(
-							new InExpressionAst(toMultidimIndex(paramList), IN_ARRAY_OPERAND()),
-							false,
-							false);
+					firstOperand = new InExpressionAst(toMultidimIndex(paramList), IN_ARRAY_OPERAND());
 				}
 				AST continuedExpression = ASSIGNMENT_EXPRESSION(firstOperand, false, false);
 				if (token == Token.COMMA) {

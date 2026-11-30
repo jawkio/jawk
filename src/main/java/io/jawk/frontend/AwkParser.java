@@ -1631,7 +1631,7 @@ public class AwkParser {
 		return result;
 	}
 
-	// TERNARY_EXPRESSION = LOGICAL_OR_EXPRESSION [ ? TERNARY_EXPRESSION : TERNARY_EXPRESSION ]
+	// TERNARY_EXPRESSION = LOGICAL_OR_EXPRESSION [ ? TERNARY_BRANCH : TERNARY_BRANCH ]
 	private AST TERNARY_EXPRESSION(
 			AST left,
 			boolean allowComparison,
@@ -1641,12 +1641,57 @@ public class AwkParser {
 		AST condition = LOGICAL_OR_EXPRESSION(left, allowComparison, allowInKeyword, allowMultidimIndices);
 		if (token == Token.QUESTION_MARK) {
 			lexer();
-			AST trueBlock = TERNARY_EXPRESSION(null, allowComparison, allowInKeyword, allowMultidimIndices);
+			AST trueBlock = TERNARY_BRANCH(allowComparison, allowInKeyword, allowMultidimIndices);
 			lexer(Token.COLON);
-			AST falseBlock = TERNARY_EXPRESSION(null, allowComparison, allowInKeyword, allowMultidimIndices);
+			AST falseBlock = TERNARY_BRANCH(allowComparison, allowInKeyword, allowMultidimIndices);
 			return new TernaryExpressionAst(condition, trueBlock, falseBlock);
 		}
 		return condition;
+	}
+
+	// TERNARY_BRANCH = TERNARY_EXPRESSION, or an assignment as in c ? a = 1 : b = 2
+	private AST TERNARY_BRANCH(boolean allowComparison, boolean allowInKeyword, boolean allowMultidimIndices)
+			throws IOException {
+		boolean startsWithGroup = token == Token.OPEN_PAREN;
+		AST branch = TERNARY_EXPRESSION(null, allowComparison, allowInKeyword, allowMultidimIndices);
+		return rightOperandAssignment(startsWithGroup, branch, allowComparison, allowInKeyword);
+	}
+
+	private static boolean isAssignmentOperator(Token candidate) {
+		return candidate == Token.EQUALS
+				|| candidate == Token.PLUS_EQ
+				|| candidate == Token.MINUS_EQ
+				|| candidate == Token.MULT_EQ
+				|| candidate == Token.DIV_EQ
+				|| candidate == Token.MOD_EQ
+				|| candidate == Token.POW_EQ;
+	}
+
+	// The right operand of a comparison, a match, && or ||, and either branch
+	// of ?:, can be an assignment, whose right-hand side is the whole rest of
+	// the expression, as in gawk: 1 && x = 2 is 1 && (x = 2), and 1 < x = 2 < 5
+	// is 1 < (x = (2 < 5)). The operand has already been parsed when the
+	// assignment operator shows up: it starts an assignment only when it is a
+	// variable, an array element or a field. Any other operand (1 + x, "a" x,
+	// !x, 1 in x...) is left as is, and the enclosing ASSIGNMENT_EXPRESSION
+	// refuses the assignment on the whole expression, like gawk and mawk do.
+	// A variable, an array element or a field never starts with '(': an operand
+	// that does is a parenthesized group, as in 1 && (x) = 2, which is not an
+	// lvalue either.
+	private AST rightOperandAssignment(
+			boolean startsWithGroup,
+			AST operand,
+			boolean allowComparison,
+			boolean allowInKeyword)
+			throws IOException {
+		if (startsWithGroup || !isLvalue(operand) || !isAssignmentOperator(token)) {
+			return operand;
+		}
+		Token op = token;
+		String txt = text.toString();
+		lexer();
+		AST value = ASSIGNMENT_EXPRESSION(null, allowComparison, allowInKeyword, false);
+		return new AssignmentExpressionAst(operand, op, txt, value);
 	}
 
 	// LOGICAL_OR_EXPRESSION = LOGICAL_AND_EXPRESSION [ || LOGICAL_OR_EXPRESSION ]
@@ -1661,7 +1706,9 @@ public class AwkParser {
 			Token op = token;
 			String txt = text.toString();
 			lexer();
+			boolean startsWithGroup = token == Token.OPEN_PAREN;
 			AST rhs = LOGICAL_OR_EXPRESSION(null, allowComparison, allowInKeyword, allowMultidimIndices);
+			rhs = rightOperandAssignment(startsWithGroup, rhs, allowComparison, allowInKeyword);
 			result = new LogicalExpressionAst(result, op, txt, rhs);
 		}
 		return result;
@@ -1679,7 +1726,9 @@ public class AwkParser {
 			Token op = token;
 			String txt = text.toString();
 			lexer();
+			boolean startsWithGroup = token == Token.OPEN_PAREN;
 			AST rhs = LOGICAL_AND_EXPRESSION(null, allowComparison, allowInKeyword, allowMultidimIndices);
+			rhs = rightOperandAssignment(startsWithGroup, rhs, allowComparison, allowInKeyword);
 			result = new LogicalExpressionAst(result, op, txt, rhs);
 		}
 		return result;
@@ -1708,12 +1757,30 @@ public class AwkParser {
 			boolean allowInKeyword,
 			boolean allowMultidimIndices)
 			throws IOException {
+		return MATCHING_EXPRESSION(left, allowComparison, allowInKeyword, allowMultidimIndices, false);
+	}
+
+	// chained is true for the right operand of a match: the right operand of
+	// the second match of "a" ~ "b" ~ x is not taken as an assignment, since
+	// this production groups the chain as "a" ~ ("b" ~ x), where gawk reads
+	// ("a" ~ "b") ~ x
+	private AST MATCHING_EXPRESSION(
+			AST left,
+			boolean allowComparison,
+			boolean allowInKeyword,
+			boolean allowMultidimIndices,
+			boolean chained)
+			throws IOException {
 		AST result = COMPARISON_EXPRESSION(left, allowComparison, allowInKeyword, allowMultidimIndices);
 		while (token == Token.MATCHES || token == Token.NOT_MATCHES) {
 			Token op = token;
 			String txt = text.toString();
 			lexer();
-			AST rhs = MATCHING_EXPRESSION(null, allowComparison, allowInKeyword, allowMultidimIndices);
+			boolean startsWithGroup = token == Token.OPEN_PAREN;
+			AST rhs = MATCHING_EXPRESSION(null, allowComparison, allowInKeyword, allowMultidimIndices, true);
+			if (!chained) {
+				rhs = rightOperandAssignment(startsWithGroup, rhs, allowComparison, allowInKeyword);
+			}
 			result = new ComparisonExpressionAst(result, op, txt, rhs);
 		}
 		return result;
@@ -1727,6 +1794,19 @@ public class AwkParser {
 			boolean allowComparison,
 			boolean allowInKeyword,
 			boolean allowMultidimIndices)
+			throws IOException {
+		return COMPARISON_EXPRESSION(left, allowComparison, allowInKeyword, allowMultidimIndices, false);
+	}
+
+	// chained is true for the right operand of a comparison: a comparison is
+	// not associative in gawk, which refuses 1 < 2 < x = 2, so the right operand
+	// of the second comparison of a chain is not taken as an assignment
+	private AST COMPARISON_EXPRESSION(
+			AST left,
+			boolean allowComparison,
+			boolean allowInKeyword,
+			boolean allowMultidimIndices,
+			boolean chained)
 			throws IOException {
 		AST result = CONCAT_EXPRESSION(left, allowComparison, allowInKeyword, allowMultidimIndices);
 		while (allowComparison && token == Token.PIPE) {
@@ -1751,7 +1831,11 @@ public class AwkParser {
 			Token op = token;
 			String txt = text.toString();
 			lexer();
-			AST rhs = COMPARISON_EXPRESSION(null, allowComparison, allowInKeyword, allowMultidimIndices);
+			boolean startsWithGroup = token == Token.OPEN_PAREN;
+			AST rhs = COMPARISON_EXPRESSION(null, allowComparison, allowInKeyword, allowMultidimIndices, true);
+			if (!chained) {
+				rhs = rightOperandAssignment(startsWithGroup, rhs, allowComparison, allowInKeyword);
+			}
 			return new ComparisonExpressionAst(result, op, txt, rhs);
 		}
 
@@ -2478,9 +2562,9 @@ public class AwkParser {
 				&& ((FunctionCallParamListAst) params).getAst2() == null) {
 			AST condExpr = ((FunctionCallParamListAst) params).getAst1();
 			lexer();
-			AST trueBlock = TERNARY_EXPRESSION(null, true, true, true);
+			AST trueBlock = TERNARY_BRANCH(true, true, true);
 			lexer(Token.COLON);
-			AST falseBlock = TERNARY_EXPRESSION(null, true, true, true);
+			AST falseBlock = TERNARY_BRANCH(true, true, true);
 			params = new FunctionCallParamListAst(new TernaryExpressionAst(condExpr, trueBlock, falseBlock), null);
 		}
 
@@ -2504,9 +2588,9 @@ public class AwkParser {
 				&& ((FunctionCallParamListAst) params).getAst2() == null) {
 			AST condExpr = ((FunctionCallParamListAst) params).getAst1();
 			lexer();
-			AST trueBlock = TERNARY_EXPRESSION(null, true, true, true);
+			AST trueBlock = TERNARY_BRANCH(true, true, true);
 			lexer(Token.COLON);
-			AST falseBlock = TERNARY_EXPRESSION(null, true, true, true);
+			AST falseBlock = TERNARY_BRANCH(true, true, true);
 			params = new FunctionCallParamListAst(new TernaryExpressionAst(condExpr, trueBlock, falseBlock), null);
 		}
 

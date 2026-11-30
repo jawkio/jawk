@@ -20,6 +20,13 @@ released version automatically via .github/scripts/stamp-behavior-changes.sh.
 
 ## Unreleased
 
+- An assignment as the file of `getline < file` needs parentheses, as in gawk and mawk:
+  `getline line < f = "file"` is now a `ParserException`, where it used to assign `f` and read
+  from it. Write `getline line < (f = "file")`. This follows from the file name no longer taking
+  the rest of the expression, described in the next bullet: a file written as a concatenation
+  without parentheses, `getline line < dir "/" name`, now reads from `dir`, and
+  `while (getline line < file > 0)` now ends
+  ([#702](https://github.com/jawkio/jawk/issues/702)).
 - `delete (arr)` deletes the whole array whether or not a space or a tab follows `delete`, as in
   gawk. It used to work only with `(` right after the keyword: `delete (arr)` failed with a
   `ParserException` (`Expecting an Token.ID. Got OPEN_PAREN`). The parentheses now take only an

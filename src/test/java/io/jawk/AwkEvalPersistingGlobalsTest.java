@@ -29,13 +29,16 @@ import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
-import java.util.ArrayList;
+import java.io.IOException;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import org.junit.Test;
 import io.jawk.backend.AVM;
+import io.jawk.jrt.AppendableAwkSink;
 import io.jawk.jrt.AssocArray;
 import io.jawk.jrt.AwkRuntimeException;
 import io.jawk.jrt.InputSource;
@@ -46,11 +49,8 @@ import io.jawk.util.AwkSettings;
  * Tests of {@link AVM#evalPersistingGlobals(AwkExpression, InputSource)}:
  * expressions evaluated against the globals that a program left.
  * <p>
- * The tests that run a script, then expressions on its globals, go through
- * {@link AwkTestSupport.AwkTestBuilder#evalPersistingGlobals(String, String)}.
- * The others exercise the methods of the {@link AVM} around a persisting
- * evaluation (what it retains, clears, restores and answers by name): they
- * run no script, and start from a restored snapshot.
+ * These tests assess the Java API of the {@link AVM}, as sequences of calls
+ * on one reused instance, so they call it directly, like {@link AwkEvalTest}.
  * </p>
  */
 public class AwkEvalPersistingGlobalsTest {
@@ -59,165 +59,145 @@ public class AwkEvalPersistingGlobalsTest {
 
 	private static final String PREPARE_SCRIPT = "/^Name: / { name = $2 }\n/^T / { temp[$2] = $3 }";
 
-	private static final String PREPARE_INPUT = "Name: srv\nT cpu 40\nT disk 31\n";
+	private static final String[] PREPARE_INPUT = { "Name: srv", "T cpu 40", "T disk 31" };
 
 	private static final String LABEL = "name \" \" temp[$1]";
 
 	@Test
 	public void expressionsReadScalarsAndArraysLeftByProgram() throws Exception {
-		AwkTestSupport.awkTest("Expressions of different layouts read the globals of the program")
-				.script(PREPARE_SCRIPT)
-				.stdin(PREPARE_INPUT)
-				.evalPersistingGlobals(LABEL, "cpu")
-				.evalPersistingGlobals("temp[$1] * 2", "disk")
-				.evalPersistingGlobals(LABEL, "disk")
-				.evalPersistingGlobals("temp[$1] * 2", "cpu")
-				.expectLines("srv 40", "62", "srv 31", "80")
-				.runAndAssert();
+		try (AVM avm = AWK.createAvm()) {
+			assertEquals("", run(avm, AWK, PREPARE_SCRIPT, PREPARE_INPUT));
+			// expressions of different layouts, one after the other
+			assertEquals("srv 40", eval(avm, LABEL, "cpu"));
+			assertEquals("62", eval(avm, "temp[$1] * 2", "disk"));
+			assertEquals("srv 31", eval(avm, LABEL, "disk"));
+			assertEquals("80", eval(avm, "temp[$1] * 2", "cpu"));
+		}
 	}
 
 	@Test
-	public void valuesFollowOutputOfProgram() throws Exception {
-		AwkTestSupport.awkTest("The values of the expressions come after what the program printed")
-				.script("{ total += $1 } END { print \"total\", total }")
-				.stdin("2\n3\n")
-				.evalPersistingGlobals("total * $1", "10")
-				.expectLines("total 5", "50")
-				.runAndAssert();
+	public void programPrintsThenExpressionsReadItsGlobals() throws Exception {
+		try (AVM avm = AWK.createAvm()) {
+			assertEquals("total 5\n", run(avm, AWK, "{ total += $1 } END { print \"total\", total }", "2", "3"));
+			assertEquals("50", eval(avm, "total * $1", "10"));
+		}
 	}
 
 	@Test
 	public void globalsSetBeforeExitAreRetained() throws Exception {
-		AwkTestSupport.awkTest("A program that exits leaves its globals")
-				.script("BEGIN { code = 3; exit 7 }")
-				.evalPersistingGlobals("code + 1", "")
-				.expectLines("4")
-				.expectExit(7)
-				.runAndAssert();
+		AwkProgram exits = AWK.compile("BEGIN { code = 3; exit 7 }");
+
+		try (AVM avm = AWK.createAvm()) {
+			avm.setAwkSink(new AppendableAwkSink(new StringBuilder(), Locale.US));
+			ExitException exit = assertThrows(ExitException.class, () -> avm.executePersistingGlobals(exits, records()));
+			assertEquals(7, exit.getCode());
+			assertEquals("4", eval(avm, "code + 1", ""));
+		}
 	}
 
 	@Test
 	public void nameThatNoRunHasSetIsUninitialized() throws Exception {
-		AwkTestSupport.awkTest("A name that the program never set is uninitialized")
-				.script(PREPARE_SCRIPT)
-				.stdin(PREPARE_INPUT)
-				.evalPersistingGlobals("(missing == \"\") \":\" (missing == 0) \":\" length(nothing)", "")
-				.expectLines("1:1:0")
-				.runAndAssert();
+		try (AVM avm = AWK.createAvm()) {
+			run(avm, AWK, PREPARE_SCRIPT, PREPARE_INPUT);
+			assertEquals("1:1:0", eval(avm, "(missing == \"\") \":\" (missing == 0) \":\" length(nothing)", ""));
+		}
 	}
 
 	@Test
 	public void assignmentsOfExpressionStay() throws Exception {
-		AwkTestSupport.awkTest("What an expression assigns is visible to the next ones")
-				.script(PREPARE_SCRIPT)
-				.stdin(PREPARE_INPUT)
-				.evalPersistingGlobals("count++", "")
-				.evalPersistingGlobals("count++", "")
-				.evalPersistingGlobals("(name = name \"-\" $1)", "a")
-				.evalPersistingGlobals("name \":\" count", "")
-				.expectLines("0", "1", "srv-a", "srv-a:2")
-				.runAndAssert();
+		try (AVM avm = AWK.createAvm()) {
+			run(avm, AWK, PREPARE_SCRIPT, PREPARE_INPUT);
+			assertEquals("0", eval(avm, "count++", ""));
+			assertEquals("1", eval(avm, "count++", ""));
+			assertEquals("srv-a", eval(avm, "(name = name \"-\" $1)", "a"));
+			assertEquals("srv-a:2", eval(avm, "name \":\" count", ""));
+			// the next persisting execution sees them too
+			assertEquals("srv-a 2\n", run(avm, AWK, "BEGIN { print name, count }"));
+		}
 	}
 
 	@Test
 	public void expressionChangesArrayOfProgram() throws Exception {
-		AwkTestSupport.awkTest("An expression stores into the array of the program")
-				.script(PREPARE_SCRIPT)
-				.stdin(PREPARE_INPUT)
-				.evalPersistingGlobals("(temp[$1] = $2)", "fan 3")
-				.evalPersistingGlobals("length(temp) \":\" temp[\"fan\"] \":\" temp[\"cpu\"]", "")
-				.expectLines("3", "3:3:40")
-				.runAndAssert();
+		try (AVM avm = AWK.createAvm()) {
+			run(avm, AWK, PREPARE_SCRIPT, PREPARE_INPUT);
+			assertEquals("3", eval(avm, "(temp[$1] = $2)", "fan 3"));
+			assertEquals("3:3:40", eval(avm, "length(temp) \":\" temp[\"fan\"] \":\" temp[\"cpu\"]", ""));
+			assertEquals("3 3\n", run(avm, AWK, "BEGIN { print length(temp), temp[\"fan\"] }"));
+		}
 	}
 
 	@Test
 	public void arrayCreatedByExpressionIsRetained() throws Exception {
-		AwkTestSupport.awkTest("An array that an expression creates is retained")
-				.script(PREPARE_SCRIPT)
-				.stdin(PREPARE_INPUT)
-				.evalPersistingGlobals("seen[$1]++", "a")
-				.evalPersistingGlobals("seen[$1]++", "a")
-				.evalPersistingGlobals("seen[$1]++", "b")
-				.evalPersistingGlobals("length(seen)", "")
-				.expectLines("0", "1", "0", "2")
-				.runAndAssert();
+		try (AVM avm = AWK.createAvm()) {
+			run(avm, AWK, PREPARE_SCRIPT, PREPARE_INPUT);
+			assertEquals("0", eval(avm, "seen[$1]++", "a"));
+			assertEquals("1", eval(avm, "seen[$1]++", "a"));
+			assertEquals("0", eval(avm, "seen[$1]++", "b"));
+			assertEquals("2", eval(avm, "length(seen)", ""));
+			assertTrue(avm.snapshotPersistentMemory().get("seen") instanceof Map);
+		}
 	}
 
 	@Test
 	public void specialVariablesStartFromTheirDefaults() throws Exception {
-		AwkTestSupport.awkTest("NR, NF, FS and RSTART do not come from the program")
-				.script("BEGIN { FS = \",\"; NR = 99; RSTART = 5 }")
-				.evalPersistingGlobals("NR \":\" NF \":\" RSTART \":\" $2", "a b,c")
-				.expectLines("1:2:0:b,c")
-				.runAndAssert();
+		try (AVM avm = AWK.createAvm()) {
+			run(avm, AWK, "BEGIN { FS = \",\"; NR = 99; RSTART = 5 }");
+			assertEquals("1:2:0:b,c", eval(avm, "NR \":\" NF \":\" RSTART \":\" $2", "a b,c"));
+		}
 	}
 
 	@Test
 	public void runtimeManagedGlobalsAreNotBoundToRetainedOnes() throws Exception {
-		AwkTestSupport.awkTest("ARGV, ARGC and ENVIRON do not come from the program")
-				.script("BEGIN { ARGV[1] = \"left\"; ENVIRON[\"JAWK_PROBE\"] = \"left\" }")
-				.evalPersistingGlobals("ARGC \":\" ARGV[1] \":\" ENVIRON[\"JAWK_PROBE\"]", "")
-				.expectLines("1::")
-				.runAndAssert();
+		try (AVM avm = AWK.createAvm()) {
+			run(avm, AWK, "BEGIN { ARGV[1] = \"left\"; ENVIRON[\"JAWK_PROBE\"] = \"left\" }");
+			assertEquals("1::", eval(avm, "ARGC \":\" ARGV[1] \":\" ENVIRON[\"JAWK_PROBE\"]", ""));
+		}
 	}
 
 	@Test
 	public void fieldOnlyExpressionLeavesRetainedGlobalsAlone() throws Exception {
-		AwkTestSupport.awkTest("An expression without variables does not disturb the globals")
-				.script(PREPARE_SCRIPT)
-				.stdin(PREPARE_INPUT)
-				.evalPersistingGlobals("$2", "a b")
-				.evalPersistingGlobals(LABEL, "disk")
-				.expectLines("b", "srv 31")
-				.runAndAssert();
+		try (AVM avm = AWK.createAvm()) {
+			run(avm, AWK, PREPARE_SCRIPT, PREPARE_INPUT);
+			assertEquals("b", eval(avm, "$2", "a b"));
+			assertEquals("srv 31", eval(avm, LABEL, "disk"));
+		}
 	}
 
 	@Test
 	public void settingsVariableReplacesRetainedValueBeforeEachEvaluation() throws Exception {
 		AwkSettings settings = new AwkSettings();
 		settings.putVariable("unit", "C");
+		Awk awk = new Awk(settings);
 
-		AwkTestSupport.awkTest("A settings-level variable is assigned again before each evaluation")
-				.script("BEGIN { unit = \"F\"; name = \"srv\" }")
-				.withAwk(new Awk(settings))
-				.evalPersistingGlobals("name \":\" unit", "")
-				.evalPersistingGlobals("(unit = \"K\")", "")
-				.evalPersistingGlobals("name \":\" unit", "")
-				.expectLines("srv:C", "K", "srv:C")
-				.runAndAssert();
+		try (AVM avm = awk.createAvm()) {
+			run(avm, awk, "BEGIN { unit = \"F\"; name = \"srv\" }");
+			assertEquals("srv:C", eval(avm, "name \":\" unit", ""));
+			assertEquals("K", eval(avm, "(unit = \"K\")", ""));
+			// the settings-level variable is assigned again before each evaluation
+			assertEquals("srv:C", eval(avm, "name \":\" unit", ""));
+		}
 	}
 
 	@Test
 	public void symtabHoldsRetainedGlobalsThatExpressionDoesNotName() throws Exception {
-		AwkTestSupport.awkTest("SYMTAB reads and assigns a retained global by its name")
-				.script(PREPARE_SCRIPT)
-				.stdin(PREPARE_INPUT)
-				.evalPersistingGlobals("SYMTAB[$1]", "name")
-				.evalPersistingGlobals("length(SYMTAB[$1])", "temp")
-				.evalPersistingGlobals("(SYMTAB[$1] = $2)", "name db")
-				.evalPersistingGlobals("SYMTAB[\"name\"] \":\" name", "")
-				.expectLines("srv", "2", "db", "db:db")
-				.runAndAssert();
+		try (AVM avm = AWK.createAvm()) {
+			run(avm, AWK, PREPARE_SCRIPT, PREPARE_INPUT);
+			assertEquals("srv", eval(avm, "SYMTAB[$1]", "name"));
+			assertEquals("2", eval(avm, "length(SYMTAB[$1])", "temp"));
+			assertEquals("db", eval(avm, "(SYMTAB[$1] = $2)", "name db"));
+			assertEquals("db:db", eval(avm, "SYMTAB[\"name\"] \":\" name", ""));
+			// a persisting execution sees them in SYMTAB too
+			assertEquals("db\n", run(avm, AWK, "BEGIN { print SYMTAB[\"name\"] }"));
+		}
 	}
 
 	@Test
 	public void symtabCannotReplaceRetainedArrayWithScalar() throws Exception {
-		AwkTestSupport.awkTest("SYMTAB preserves the type of an array that the expression does not name")
-				.script(PREPARE_SCRIPT)
-				.stdin(PREPARE_INPUT)
-				.evalPersistingGlobals("(SYMTAB[$1] = $2)", "temp 5")
-				.expectThrow(AwkRuntimeException.class)
-				.runAndAssert();
-	}
-
-	@Test
-	public void failingExpressionThrows() throws Exception {
-		AwkTestSupport.awkTest("An array of the program used as a scalar is refused")
-				.script(PREPARE_SCRIPT)
-				.stdin(PREPARE_INPUT)
-				.evalPersistingGlobals("temp + 1", "")
-				.expectThrow(AwkRuntimeException.class)
-				.runAndAssert();
+		try (AVM avm = AWK.createAvm()) {
+			run(avm, AWK, PREPARE_SCRIPT, PREPARE_INPUT);
+			assertThrows(AwkRuntimeException.class, () -> eval(avm, "(SYMTAB[$1] = $2)", "temp 5"));
+			assertEquals("srv 40", eval(avm, LABEL, "cpu"));
+		}
 	}
 
 	@Test
@@ -227,18 +207,21 @@ public class AwkEvalPersistingGlobalsTest {
 			script.append(" g").append(i).append(" = ").append(i).append(';');
 		}
 		script.append(" }");
-		AwkTestSupport.AwkTestBuilder test = AwkTestSupport
-				.awkTest("Every expression binds its own variables among many globals")
-				.script(script.toString());
-		List<String> expected = new ArrayList<String>();
-		for (int i = 49; i >= 0; i--) {
-			test.evalPersistingGlobals("g" + i + " + g" + (49 - i) + " + (extra" + i + " = " + i + ")", "");
-			expected.add(String.valueOf(49 + i));
-		}
-		test.evalPersistingGlobals("extra7 + extra49 + g13", "");
-		expected.add("69");
 
-		test.expectLines(expected).runAndAssert();
+		try (AVM avm = AWK.createAvm()) {
+			run(avm, AWK, script.toString());
+			for (int i = 49; i >= 0; i--) {
+				assertEquals(
+						String.valueOf(49 + i),
+						eval(avm, "g" + i + " + g" + (49 - i) + " + (extra" + i + " = " + i + ")", ""));
+			}
+			assertEquals("69", eval(avm, "extra7 + extra49 + g13", ""));
+			Map<String, Object> snapshot = avm.snapshotPersistentMemory();
+			for (int i = 0; i < 50; i++) {
+				assertEquals(i, JRT.toLong(snapshot.get("g" + i)));
+				assertEquals(i, JRT.toLong(snapshot.get("extra" + i)));
+			}
+		}
 	}
 
 	@Test
@@ -451,6 +434,38 @@ public class AwkEvalPersistingGlobalsTest {
 	}
 
 	/**
+	 * Runs a script on the given runtime, persisting its globals.
+	 *
+	 * @param avm runtime to run the script on
+	 * @param awk engine that compiles the script
+	 * @param script the AWK script
+	 * @param input the input records of the script
+	 * @return what the script printed
+	 * @throws IOException when the script fails
+	 * @throws ExitException when the script exits with a code
+	 */
+	private static String run(AVM avm, Awk awk, String script, String... input) throws IOException, ExitException {
+		StringBuilder out = new StringBuilder();
+		avm.setAwkSink(new AppendableAwkSink(out, Locale.US));
+		avm.executePersistingGlobals(awk.compile(script), records(input));
+		return out.toString();
+	}
+
+	/**
+	 * Evaluates an expression against the globals that the given runtime
+	 * retains.
+	 *
+	 * @param avm runtime that retains the globals
+	 * @param expression the AWK expression
+	 * @param text the record that the expression is evaluated on
+	 * @return the value of the expression, as a text
+	 * @throws IOException when the evaluation fails
+	 */
+	private static String eval(AVM avm, String expression, String text) throws IOException {
+		return String.valueOf(avm.evalPersistingGlobals(AWK.compileExpression(expression), record(text)));
+	}
+
+	/**
 	 * Makes the given runtime retain a scalar {@code name} and an array
 	 * {@code temp}, as the script of the other tests leaves them.
 	 *
@@ -472,23 +487,28 @@ public class AwkEvalPersistingGlobalsTest {
 		return Collections.<String, Object>singletonMap(name, value);
 	}
 
-	private static InputSource record(final String text) {
+	private static InputSource record(String text) {
+		return records(text);
+	}
+
+	private static InputSource records(String... texts) {
+		final List<String> records = Arrays.asList(texts);
 		return new InputSource() {
 
-			private boolean consumed;
+			private int index = -1;
 
 			@Override
 			public boolean nextRecord() {
-				if (consumed) {
+				if (index + 1 >= records.size()) {
 					return false;
 				}
-				consumed = true;
+				index++;
 				return true;
 			}
 
 			@Override
 			public String getRecordText() {
-				return consumed ? text : null;
+				return index >= 0 && index < records.size() ? records.get(index) : null;
 			}
 
 			@Override

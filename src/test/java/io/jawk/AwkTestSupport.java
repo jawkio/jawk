@@ -50,7 +50,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -412,7 +411,6 @@ public final class AwkTestSupport {
 		private Reader scriptReader;
 		private Path scriptPath;
 		private final List<String> sharedRuntimeInputs = new ArrayList<>();
-		private final List<String[]> persistingEvaluations = new ArrayList<>();
 		private Function<Appendable, AwkSink> sinkFactory;
 
 		private AwkTestBuilder(String description) {
@@ -599,29 +597,6 @@ public final class AwkTestSupport {
 			return this;
 		}
 
-		/**
-		 * Evaluates an AWK expression against the globals that the script left,
-		 * on the runtime that ran it, with the given text as the current record.
-		 * The script then runs with
-		 * {@link AVM#executePersistingGlobals(AwkProgram, InputSource, List, Map)},
-		 * and each expression with
-		 * {@link AVM#evalPersistingGlobals(AwkExpression, InputSource)}, in the
-		 * order of the calls to this method. The value of each expression is
-		 * added to the output on a line of its own, after the output of the
-		 * script. This is how a test exercises what expressions read from, and
-		 * leave in, the globals of a script, which a script alone cannot express.
-		 *
-		 * @param expression the AWK expression to evaluate
-		 * @param record the text of the record that the expression is evaluated on
-		 * @return this builder for method chaining
-		 */
-		public AwkTestBuilder evalPersistingGlobals(String expression, String record) {
-			persistingEvaluations
-					.add(new String[]
-					{ Objects.requireNonNull(expression, "expression"), Objects.requireNonNull(record, "record") });
-			return this;
-		}
-
 		@Override
 		protected AwkTestCase buildTestCase(
 				TestLayout layout,
@@ -646,7 +621,6 @@ public final class AwkTestSupport {
 					scriptReader,
 					scriptPath,
 					sharedRuntimeInputs,
-					persistingEvaluations,
 					sinkFactory);
 		}
 	}
@@ -1236,13 +1210,12 @@ public final class AwkTestSupport {
 		private final Reader scriptReader;
 		private final Path scriptPath;
 		private final List<String> sharedRuntimeInputs;
-		private final List<String[]> persistingEvaluations;
 		private final Function<Appendable, AwkSink> sinkFactory;
 
 		AwkTestCase(TestLayout layout, Map<String, String> fileContents, Map<String, String> symbolicLinks,
 				List<String> operandSpecs, List<String> pathPlaceholders, PlatformRequirement platformRequirement,
 				Map<String, Object> preAssignments, Awk customAwk, List<JawkExtension> extensions, InputSource inputSource,
-				Reader scriptReader, Path scriptPath, List<String> sharedRuntimeInputs, List<String[]> persistingEvaluations,
+				Reader scriptReader, Path scriptPath, List<String> sharedRuntimeInputs,
 				Function<Appendable, AwkSink> sinkFactory) {
 			super(layout, fileContents, symbolicLinks, operandSpecs, pathPlaceholders, platformRequirement);
 			this.preAssignments = new LinkedHashMap<>(preAssignments);
@@ -1252,7 +1225,6 @@ public final class AwkTestSupport {
 			this.scriptReader = scriptReader;
 			this.scriptPath = scriptPath;
 			this.sharedRuntimeInputs = new ArrayList<>(sharedRuntimeInputs);
-			this.persistingEvaluations = new ArrayList<>(persistingEvaluations);
 			this.sinkFactory = sinkFactory;
 		}
 
@@ -1280,9 +1252,6 @@ public final class AwkTestSupport {
 				}
 			} else {
 				program = awk.compile(resolvedScript(env));
-			}
-			if (!persistingEvaluations.isEmpty()) {
-				return executeThenEvalPersistingGlobals(awk, program, env, out);
 			}
 			if (!sharedRuntimeInputs.isEmpty()) {
 				return executeOnSharedRuntime(awk, program, env, out);
@@ -1347,50 +1316,6 @@ public final class AwkTestSupport {
 				}
 			}
 			return new ActualResult(out.toString(), "", exitCode);
-		}
-
-		/**
-		 * Runs the compiled program once, persisting its globals, then evaluates
-		 * the configured expressions against these globals on the same runtime.
-		 * The value of each expression is added to the output on its own line.
-		 *
-		 * @param awk engine owning the runtime settings and extensions
-		 * @param program compiled program that leaves the globals
-		 * @param env execution environment used to resolve placeholders
-		 * @param out buffer collecting the output of the program and the values
-		 * @return the captured result
-		 * @throws Exception when the execution or an evaluation fails unexpectedly
-		 */
-		private ActualResult executeThenEvalPersistingGlobals(
-				Awk awk,
-				AwkProgram program,
-				ExecutionEnvironment env,
-				StringBuilder out)
-				throws Exception {
-			int exitCode = 0;
-			try (AVM avm = awk.createAvm()) {
-				avm.setAwkSink(sinkFactory == null ? AwkSink.from(out) : sinkFactory.apply(out));
-				InputSource source = inputSource;
-				if (source == null) {
-					String stdin = resolvedStdin(env);
-					source = textSource(avm, stdin == null ? "" : stdin);
-				}
-				try {
-					avm.executePersistingGlobals(program, source, resolvedOperands(env), preAssignments);
-				} catch (ExitException ex) {
-					exitCode = ex.getCode();
-				}
-				for (String[] evaluation : persistingEvaluations) {
-					AwkExpression expression = awk.compileExpression(evaluation[0]);
-					out.append(avm.evalPersistingGlobals(expression, textSource(avm, evaluation[1]))).append('\n');
-				}
-			}
-			return new ActualResult(out.toString(), "", exitCode);
-		}
-
-		private static InputSource textSource(AVM avm, String text) {
-			InputStream stream = new ByteArrayInputStream(text.getBytes(StandardCharsets.UTF_8));
-			return new StreamInputSource(stream, avm, avm.getJrt());
 		}
 	}
 

@@ -580,6 +580,49 @@ public class AvmGlobalVariablesTest {
 	}
 
 	@Test
+	public void refusedOverridesLeaveNoVariableBehindOnANewAvm() throws Exception {
+		AwkExpression expression = AWK.compileExpression("\"[\" a b c d temp[1] \"]\"");
+		Map<String, Object> overrides = new LinkedHashMap<String, Object>();
+		overrides.put("a", "A");
+		overrides.put("b", "B");
+		overrides.put("c", "C");
+		overrides.put("d", "D");
+		// temp is an array for the expression
+		overrides.put("temp", "scalar");
+
+		try (AVM avm = AWK.createAvm()) {
+			AwkRuntimeException refused = assertThrows(
+					AwkRuntimeException.class,
+					() -> avm.eval(expression, record(""), overrides));
+			assertTrue(refused.getCause() instanceof IllegalArgumentException);
+			// none of the valid ones was assigned by the refused call
+			assertEquals("[]", avm.eval(expression, record("")));
+		}
+	}
+
+	@Test
+	public void inputSourceCannotStartARunWhileARecordIsPreparedForEval() throws Exception {
+		AwkExpression field = AWK.compileExpression("$1");
+		final List<Throwable> refusals = new ArrayList<Throwable>();
+
+		try (AVM avm = AWK.createAvm()) {
+			Object value = avm.eval(field, duringRun(() -> {
+				try {
+					avm.eval(field, record("nested"));
+				} catch (IllegalStateException | IOException e) {
+					refusals.add(e);
+				}
+			}, "outer"));
+			assertEquals("outer", value);
+			assertFalse(refusals.isEmpty());
+			for (Throwable refusal : refusals) {
+				assertTrue(refusal instanceof IllegalStateException);
+			}
+			assertEquals("x", avm.eval(field, record("x")));
+		}
+	}
+
+	@Test
 	public void declaredGlobalNamesOutliveTheEvaluation() throws Exception {
 		AwkExpression label = AWK.compileExpression(LABEL);
 

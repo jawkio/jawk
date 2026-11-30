@@ -846,15 +846,21 @@ public class AVM implements VariableManager, Closeable {
 			throws IOException {
 		InputSource resolvedSource = Objects.requireNonNull(inputSource, "inputSource");
 		ensureNoScriptIsRunning();
-		resetTransientRuntimeState(runtimeArguments, variableOverrides);
-		rebindResolvedInputSource(resolvedSource);
+		// the input source is asked for a record: it must not start a run either
+		scriptRunning = true;
+		try {
+			resetTransientRuntimeState(runtimeArguments, variableOverrides);
+			rebindResolvedInputSource(resolvedSource);
 
-		jrt.jrtCloseAll();
-		jrt.prepareForExecution(settings.getFieldSeparator(), settings.getDefaultRS());
-		if (!executionSpecialVariables.isEmpty()) {
-			jrt.applySpecialVariables(executionSpecialVariables);
+			jrt.jrtCloseAll();
+			jrt.prepareForExecution(settings.getFieldSeparator(), settings.getDefaultRS());
+			if (!executionSpecialVariables.isEmpty()) {
+				jrt.applySpecialVariables(executionSpecialVariables);
+			}
+			return jrt.consumeInputForEval(resolvedInputSource);
+		} finally {
+			scriptRunning = false;
 		}
-		return jrt.consumeInputForEval(resolvedInputSource);
 	}
 
 	private void resetTransientRuntimeState(List<String> runtimeArguments, Map<String, Object> variableOverrides) {
@@ -1041,6 +1047,8 @@ public class AVM implements VariableManager, Closeable {
 	private void bindGlobals(GlobalBinding binding) {
 		List<String> overrides = pendingVariableOverrides;
 		pendingVariableOverrides = null;
+		// before anything is assigned: a refused call leaves no variable behind
+		validateVariableOverrides(overrides);
 		if (runtimeStack.getNumGlobals() == null) {
 			runtimeStack.setNumGlobals(binding.layout);
 			installedGlobalLayout = binding.layout;
@@ -1051,7 +1059,6 @@ public class AVM implements VariableManager, Closeable {
 		}
 
 		// The per-call variables are assignments made before the run
-		validateVariableOverrides(overrides);
 		retainVariableOverrides(overrides, true);
 		Object[] slots;
 		if (runtimeStack.isLaidOutBy(binding.layout)) {

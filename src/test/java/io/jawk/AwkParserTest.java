@@ -623,6 +623,10 @@ public class AwkParserTest {
 								+ "print g(7), g(0), g(- -7), a[1], n, substr(\"hello\", - -2, !!9 + 1) }")
 				.expectLines("1 0 1 y 1 el")
 				.runAndAssert();
+		AwkTestSupport.awkTest("A concatenated operand can start with several unary operators")
+				.script("BEGIN { x = \"A\"; print 1 !!0, \"a\" !!5, x !!x, 2 ^ !0 !0 }")
+				.expectLines("10 a1 A1 21")
+				.runAndAssert();
 		AwkTestSupport.awkTest("Unary operators need an operand")
 				.script("BEGIN { print !! }")
 				.expectThrow(ParserException.class)

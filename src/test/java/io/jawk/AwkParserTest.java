@@ -391,6 +391,11 @@ public class AwkParserTest {
 				.script("BEGIN { arr[1,2]; print (1,2) in arr * 3; print (1,2) in arr == 1, \"x\"; print (1,2) in arr 3 }")
 				.expectLines("3", "1 x", "13")
 				.runAndAssert();
+		AwkTestSupport.awkTest("print takes (i, j) in array raised to a power")
+				.script(
+						"BEGIN { arr[1,2]; print (1,2) in arr ^ 2; print (1,2) in arr ^ 2 * 3, (1,3) in arr ^ 0; printf (1,2) in arr ** 2 }")
+				.expectLines("1", "3 1", "1")
+				.runAndAssert();
 		AwkTestSupport.awkTest("print takes an expression that holds (i, j) in array")
 				.script("BEGIN { arr[1,2]; print 2 * (1,2) in arr, (1,3) in arr }")
 				.expectLines("2 0")

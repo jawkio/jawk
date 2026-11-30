@@ -2452,9 +2452,14 @@ public class AwkParser {
 				if (singleExpression) {
 					firstOperand = paramList.getAst1();
 				} else {
-					// (i, j) in array is an operand as a whole
+					// (i, j) in array is an operand as a whole, which can be raised to a
+					// power: print (1,2) in a ^ 2
 					lexer(); // consume "in"
-					firstOperand = new InExpressionAst(toMultidimIndex(paramList), IN_ARRAY_OPERAND());
+					firstOperand = POWER_FACTOR(
+							new InExpressionAst(toMultidimIndex(paramList), IN_ARRAY_OPERAND()),
+							false,
+							true,
+							false);
 				}
 				AST continuedExpression = ASSIGNMENT_EXPRESSION(firstOperand, false, true, false);
 				if (token == Token.COMMA) {

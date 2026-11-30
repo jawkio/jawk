@@ -1137,13 +1137,14 @@ public class AVM implements VariableManager, Closeable {
 			if (functionNames.contains(name)) {
 				throw new IllegalArgumentException("Cannot assign a scalar to a function name (" + name + ").");
 			}
-			if (isPersistentEligibleGlobal(name)) {
-				Object value = executionInitialVariables.get(name);
-				validateSeededGlobalValue(name, value);
-				// also for an array that the script does not declare
-				if (runtimeStack.getGlobalVariable(name) instanceof Map && !(value instanceof Map)) {
-					throw new IllegalArgumentException("Cannot assign a scalar to a non-scalar variable (" + name + ").");
-				}
+			Object value = executionInitialVariables.get(name);
+			// also ARGV, ENVIRON and the other arrays that the AVM does not keep
+			validateSeededGlobalValue(name, value);
+			// also for a kept array that the script does not declare
+			if (isPersistentEligibleGlobal(name)
+					&& runtimeStack.getGlobalVariable(name) instanceof Map
+					&& !(value instanceof Map)) {
+				throw new IllegalArgumentException("Cannot assign a scalar to a non-scalar variable (" + name + ").");
 			}
 		}
 	}
@@ -4459,6 +4460,10 @@ public class AVM implements VariableManager, Closeable {
 				return;
 			}
 			baseInitialVariables.put(name, normalized);
+			if (executionInitialVariables != baseInitialVariables) {
+				// the view of the last run, which had per-call variables, is a copy
+				executionInitialVariables.put(name, normalized);
+			}
 			if (isManagedSpecialVariable(name)) {
 				baseSpecialVariables.put(name, normalized);
 			}

@@ -717,6 +717,38 @@ public class AvmGlobalVariablesTest {
 	}
 
 	@Test
+	public void assignVariableOfANewNameIsVisibleAfterAnEvaluationWithOverrides() throws Exception {
+		AwkExpression label = AWK.compileExpression(LABEL);
+
+		try (AVM avm = AWK.createAvm()) {
+			retainNameAndTemp(avm);
+			assertEquals("db 40", avm.eval(label, record("cpu"), variable("name", "db")));
+			avm.assignVariable("fresh", "v");
+			assertEquals("v", String.valueOf(avm.getVariable("fresh")));
+			assertEquals("v", eval(avm, "fresh", ""));
+		}
+	}
+
+	@Test
+	public void overridesRefusedForArgvAreNotKept() throws Exception {
+		AwkExpression expression = AWK.compileExpression("\"[\" x ARGV[1] \"]\"");
+		Map<String, Object> overrides = new LinkedHashMap<String, Object>();
+		overrides.put("x", "new");
+		// ARGV is an array for the expression
+		overrides.put("ARGV", "bad");
+
+		try (AVM avm = AWK.createAvm()) {
+			retainNameAndTemp(avm);
+			AwkRuntimeException refused = assertThrows(
+					AwkRuntimeException.class,
+					() -> avm.eval(expression, record(""), overrides));
+			assertTrue(refused.getCause() instanceof IllegalArgumentException);
+			assertNull(avm.getVariable("x"));
+			assertEquals("[]", avm.eval(expression, record("")));
+		}
+	}
+
+	@Test
 	public void declaredGlobalNamesOutliveTheEvaluation() throws Exception {
 		AwkExpression label = AWK.compileExpression(LABEL);
 

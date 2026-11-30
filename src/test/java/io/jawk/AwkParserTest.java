@@ -117,6 +117,143 @@ public class AwkParserTest {
 	}
 
 	@Test
+	public void testBackslashAtTheEndOfALineContinuesIt() throws Exception {
+		AwkTestSupport.awkTest("A backslash followed by a newline continues the line")
+				.script("BEGIN { x = 1 \\\n + 2; print x }")
+				.expectLines("3")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A backslash followed by a carriage return and a newline continues the line")
+				.script("BEGIN { x = 1 \\\r\n + 2; print x }\r\n")
+				.expectLines("3")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A backslash continues the line only once: the next empty line ends the statement")
+				.script("BEGIN { x = 1 \\\n\n + 2; print x }")
+				.expectLines("1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A backslash at the end of the source ends its last line")
+				.script("BEGIN { print 1 } \\")
+				.expectLines("1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A backslash in a comment is part of the comment")
+				.script("BEGIN { print 1 } # a \\ b\n")
+				.expectLines("1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A backslash at the end of a comment does not continue the line")
+				.script("BEGIN { x = 1 # a \\\n + 2; print x }")
+				.expectLines("1")
+				.runAndAssert();
+	}
+
+	@Test
+	public void testBackslashAtTheEndOfALineContinuesAString() throws Exception {
+		AwkTestSupport.awkTest("A backslash at the end of a line continues a string without the newline")
+				.script("BEGIN { print \"a\\\nb\" }")
+				.expectLines("ab")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A string continued with a carriage return before the newline drops both")
+				.script("BEGIN { print \"a\\\r\nb\" }\r\n")
+				.expectLines("ab")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A string can be continued over several lines")
+				.script("BEGIN { s = \"a\\\n\\\nb\\\nc\"; print s, length(s) }")
+				.expectLines("abc 3")
+				.runAndAssert();
+		AwkTestSupport.awkTest("An escaped backslash before the end of a line does not continue the string")
+				.script("BEGIN { print \"a\\\\\nb\" }")
+				.expectThrow(LexerException.class)
+				.runAndAssert();
+		AwkTestSupport.TestResult result = AwkTestSupport.awkTest("A continued string still counts its lines")
+				.script("BEGIN {\n  x = \"a\\\nb\"\n  y = = 3\n}\n")
+				.expectThrow(ParserException.class)
+				.run();
+		result.assertExpected();
+		String message = result.thrownException().getMessage();
+		assertTrue(message, message.endsWith(":4)"));
+
+		result = AwkTestSupport.awkTest("A syntax error on a continued string reports the line where it ends")
+				.script("BEGIN {\n  delete \"a\\\nb\"\n}\n")
+				.expectThrow(ParserException.class)
+				.run();
+		result.assertExpected();
+		message = result.thrownException().getMessage();
+		assertTrue(message, message.endsWith(":3)"));
+
+		AwkSettings strictNumbers = new AwkSettings();
+		strictNumbers.setStrictNumbers(true);
+		result = AwkTestSupport.awkTest("A runtime error after a continued string reports the line where it ends")
+				.withAwk(new Awk(strictNumbers))
+				.script("BEGIN {\n  print +\"x\\\ny\"\n}\n")
+				.expectThrow(AwkRuntimeException.class)
+				.run();
+		result.assertExpected();
+		assertEquals(3, ((AwkRuntimeException) result.thrownException()).getLineNumber());
+	}
+
+	@Test
+	public void testBackslashNotAtTheEndOfALineIsRefused() throws Exception {
+		String[] scripts = {
+				"BEGIN { x = 5; print \\x }",
+				"BEGIN { x = 1 \\ + 2; print x }",
+				"BEGIN { x = 1 \\+ 2; print x }",
+				"BEGIN { print 1 \\ 2 }",
+				"BEGIN { x = 1 \\\\ 2; print x }",
+				"BEGIN { print \"a\" \\n \"b\" }",
+				"BEGIN { i = 1; x = (i)\\n++i; print x, i }",
+				"BEGIN { print \\ }",
+				"BEGIN { print 1; \\ print 2 }",
+				"BEGIN { print length\\(\"abc\") }",
+				"\\ BEGIN { print \"hi\" }",
+				"BEGIN { a\\b = 3 }",
+				// gawk refuses spaces between the backslash and the end of the
+				// line, where mawk continues the line
+				"BEGIN { x = 1 \\ \n + 2; print x }",
+				"BEGIN { x = 1 \\\t\n + 2; print x }",
+				"BEGIN { x = 1 \\ \r\n + 2; print x }" };
+		for (String script : scripts) {
+			AwkTestSupport.awkTest("A backslash that does not end the line is refused: " + script)
+					.script(script)
+					.expectThrow(LexerException.class)
+					.runAndAssert();
+		}
+	}
+
+	@Test
+	public void testBackslashAfterAnInclude() throws Exception {
+		AwkTestSupport.cliTest("A backslash at the end of an @include line continues it")
+				.file("main.awk", "@include \"lib.awk\" \\\n# comment\nBEGIN { print 2 }\n")
+				.file("lib.awk", "BEGIN { print 1 }\n")
+				.argument("-f", "{{main.awk}}")
+				.expectLines("1", "2")
+				.runAndAssert();
+		AwkTestSupport.cliTest("A backslash that does not end an @include line is refused")
+				.file("main.awk", "@include \"lib.awk\" \\x\nBEGIN { print 2 }\n")
+				.file("lib.awk", "BEGIN { print 1 }\n")
+				.argument("-f", "{{main.awk}}")
+				.expectThrow(LexerException.class)
+				.runAndAssert();
+	}
+
+	@Test
+	public void testLineNumbersAroundABackslash() throws Exception {
+		AwkTestSupport.TestResult result = AwkTestSupport.awkTest("A misplaced backslash reports its own line")
+				.script("BEGIN {\n  x = 1 \\ + 2\n}\n")
+				.expectThrow(LexerException.class)
+				.run();
+		result.assertExpected();
+		String message = result.thrownException().getMessage();
+		assertTrue(message, message.contains("backslash not last character on line"));
+		assertTrue(message, message.endsWith(":2)"));
+
+		result = AwkTestSupport.awkTest("A continued line still counts as a line of the source")
+				.script("BEGIN {\n  x = 1 \\\n    + 2\n  y = = 3\n}\n")
+				.expectThrow(ParserException.class)
+				.run();
+		result.assertExpected();
+		message = result.thrownException().getMessage();
+		assertTrue(message, message.endsWith(":4)"));
+	}
+
+	@Test
 	public void testUnaryPlus() throws Exception {
 		assertEquals("+a must convert a to number", 0L, AWK.eval("+a "));
 	}

@@ -20,17 +20,35 @@ released version automatically via .github/scripts/stamp-behavior-changes.sh.
 
 ## Unreleased
 
-- The file of `getline < file` and `getline var < file` no longer takes the rest of the
-  expression. As in gawk, it now stops before a concatenation, a comparison, a match, `in`, `&&`,
-  `||` and `?:`, which apply to the result of the getline: `while (getline line < file > 0)` is
-  `while ((getline line < file) > 0)` and reads the file to its end, where it used to read from a
-  file named `1` or `0` and to loop forever. A file written as a concatenation without parentheses
-  is therefore read differently: `getline line < dir "/" name` now reads from `dir` and
-  concatenates the result of the getline with `"/" name`, where it used to read from
-  `dir "/" name`. Write `getline line < (dir "/" name)`, as gawk and mawk require. An arithmetic
-  operator is still part of the file, as in gawk (`getline line < "file" + 1` reads from `1`), and
-  an assignment as the file (`getline line < f = "file"`) is now a syntax error without
-  parentheses, as in gawk and mawk ([#702](https://github.com/jawkio/jawk/issues/702)).
+- An assignment as the file of `getline < file` needs parentheses, as in gawk and mawk:
+  `getline line < f = "file"` is now a `ParserException`, where it used to assign `f` and read
+  from it. Write `getline line < (f = "file")`. This follows from the file name no longer taking
+  the rest of the expression, described in the next bullet: a file written as a concatenation
+  without parentheses, `getline line < dir "/" name`, now reads from `dir`, and
+  `while (getline line < file > 0)` now ends
+  ([#702](https://github.com/jawkio/jawk/issues/702)).
+- `getline` is now grouped as in gawk. `command | getline [var]` is an operand, so a comparison,
+  an arithmetic operator or a concatenation can follow it: `while (cmd | getline line > 0)` now
+  parses, as do `cmd | getline x == 1`, `cmd | getline x + 1` and `cmd | getline x "a"`. These
+  used to fail with a `ParserException` and needed parentheses, `while ((cmd | getline line) > 0)`.
+  A `<` after `command | getline var` is now a comparison; it used to be read as a redirection
+  that was ignored. The file name of `getline [var] < file` now ends before a concatenation, a
+  comparison, `~`, `in`, `&&`, `||` and `?:`, where it used to take the whole expression that
+  follows: `getline line < file > 0` now reads `file` and compares the result with `0`, where it
+  read the file named by `file > 0`, and `getline < "file" ".txt"` now reads `file` and
+  concatenates `.txt` to the result, where it read `file.txt`. A script that builds a file name
+  from several parts must put it in parentheses, as in every AWK: `getline line < (dir "/" name)`.
+  Arithmetic still belongs to the file name, as in gawk: `getline < "file" + 1` reads the file
+  `1` ([#705](https://github.com/jawkio/jawk/issues/705)).
+- A concatenation now continues when its right operand starts with `!`, `getline` or an indirect
+  call (`@name(...)`), as in gawk: `print 1 !0` prints `11`, `x = "A"; print x !x` prints `A0`,
+  `print "A" getline "B"` prints `A1B` and `print "X" @f(1)` concatenates the result of the call.
+  These used to fail with a `ParserException` (`Expecting statement terminator. Got NOT: !`). In a
+  pattern, there was no error: `$1 !$2 { print "match" }` was silently read as two rules, `$1`,
+  which printed the record, then `!$2 { print "match" }`. It is now one rule, whose pattern is
+  the concatenation of `$1` and `!$2`. `!~` and `!=` are unchanged, and `-` and `+` after an
+  operand are still binary operators (`print 1 -1` prints `0`)
+  ([#695](https://github.com/jawkio/jawk/issues/695)).
 - `Awk.compileExpression()` and `Awk.eval()` now accept the `in` operator: `$1 in arr`,
   `("a" in arr) ? 1 : 0`, `!("PATH" in ENVIRON)` and `(i, j) in arr` are evaluated as in a
   program. They used to fail with a `ParserException` (`Expecting EOF. Found: KW_IN (in)`), also

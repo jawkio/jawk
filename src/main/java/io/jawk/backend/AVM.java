@@ -652,8 +652,12 @@ public class AVM implements VariableManager, Closeable {
 	 * of the same name. The special variables are not concerned: each execution
 	 * and each {@link #eval(AwkExpression, InputSource)} resets them.
 	 * </p>
+	 *
+	 * @throws IllegalStateException when it is called from the script that this
+	 *         AVM is running (an extension function, an input source)
 	 */
 	public void clearGlobals() {
+		ensureNoScriptIsRunning();
 		runtimeStack.clearGlobals();
 		boundFrameBinding = null;
 		uninstallGlobalLayout();
@@ -713,6 +717,8 @@ public class AVM implements VariableManager, Closeable {
 	 * </p>
 	 *
 	 * @param snapshot snapshot to restore
+	 * @throws IllegalStateException when it is called from the script that this
+	 *         AVM is running (an extension function, an input source)
 	 */
 	public void restorePersistentMemory(Map<String, Object> snapshot) {
 		Map<String, Object> restoredSnapshot = Objects.requireNonNull(snapshot, "snapshot");
@@ -914,7 +920,8 @@ public class AVM implements VariableManager, Closeable {
 			return;
 		}
 		// eval(AwkExpression) installs an expression without a reset of the
-		// runtime: the offsets of the previous one are not its own
+		// runtime: the offsets and the layout of the previous one are not its own
+		installedGlobalLayout = null;
 		environOffset = NULL_OFFSET;
 		argcOffset = NULL_OFFSET;
 		argvOffset = NULL_OFFSET;
@@ -1068,10 +1075,10 @@ public class AVM implements VariableManager, Closeable {
 		validateVariableOverrides(overrides);
 		if (runtimeStack.getNumGlobals() == null) {
 			runtimeStack.setNumGlobals(binding.layout);
-			installedGlobalLayout = binding.layout;
 			applyExecutionInitialVariablesToGlobalSlots(false);
 			// a per-call variable that the script does not declare stays too
 			retainVariableOverrides(overrides, false);
+			installedGlobalLayout = binding.layout;
 			return;
 		}
 
@@ -1091,9 +1098,10 @@ public class AVM implements VariableManager, Closeable {
 			runtimeStack.bindGlobalFrame(slots);
 			boundFrameBinding = binding;
 		}
-		installedGlobalLayout = binding.layout;
 		assignInitialValues(slots);
 		applyExecutionInitialVariablesToGlobalSlots(true);
+		// only now: a script whose binding failed has no layout (see releaseGlobals())
+		installedGlobalLayout = binding.layout;
 	}
 
 	/**
@@ -4531,6 +4539,9 @@ public class AVM implements VariableManager, Closeable {
 		if (scriptRunning) {
 			if (newGlobalsOfRun == null) {
 				newGlobalsOfRun = new LinkedHashMap<>();
+			}
+			if (newGlobalsOfRun.get(name) instanceof Map && !(value instanceof Map)) {
+				throw new IllegalArgumentException("Cannot assign a scalar to a non-scalar variable (" + name + ").");
 			}
 			newGlobalsOfRun.put(name, value);
 		} else {

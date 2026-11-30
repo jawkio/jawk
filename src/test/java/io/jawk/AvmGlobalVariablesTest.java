@@ -749,6 +749,76 @@ public class AvmGlobalVariablesTest {
 	}
 
 	@Test
+	public void expressionWhoseBindingFailsLeavesNoLayoutInstalled() throws Exception {
+		AwkSettings settings = new AwkSettings();
+		settings.putVariable("x", "s");
+		Awk awk = new Awk(settings);
+		AwkExpression assign = awk.compileExpression("(y = 7)");
+		AwkExpression asArray = awk.compileExpression("x[1]");
+
+		try (AVM avm = awk.createAvm()) {
+			avm.prepareForEval("record");
+			assertEquals(7L, avm.eval(assign));
+			// x is a scalar in the settings: the expression is refused
+			assertThrows(AwkRuntimeException.class, () -> avm.eval(asArray));
+			// and its offsets do not address the globals of the previous one
+			assertEquals("s", String.valueOf(avm.getVariable("x")));
+			assertEquals(7L, JRT.toLong(avm.getVariable("y")));
+			assertEquals(7L, avm.eval(assign));
+		}
+	}
+
+	@Test
+	public void runningScriptCannotClearOrRestoreTheGlobalsOfItsAvm() throws Exception {
+		AwkProgram counting = AWK.compile("{ count++ }");
+		final List<Throwable> refusals = new ArrayList<Throwable>();
+
+		try (AVM avm = AWK.createAvm()) {
+			avm.setAwkSink(new AppendableAwkSink(new StringBuilder(), Locale.US));
+			avm.execute(counting, duringRun(() -> {
+				try {
+					avm.clearGlobals();
+				} catch (IllegalStateException e) {
+					refusals.add(e);
+				}
+				try {
+					avm.restorePersistentMemory(Collections.<String, Object>singletonMap("count", Long.valueOf(40L)));
+				} catch (IllegalStateException e) {
+					refusals.add(e);
+				}
+			}, "a", "b"));
+			assertEquals(6, refusals.size());
+			assertEquals(2L, JRT.toLong(avm.getVariable("count")));
+			// between two runs, they are allowed
+			avm.clearGlobals();
+			assertNull(avm.getVariable("count"));
+		}
+	}
+
+	@Test
+	public void newArrayAssignedByNameDuringARunKeepsItsType() throws Exception {
+		AwkProgram counting = AWK.compile("{ count++ }");
+		final List<Throwable> refusals = new ArrayList<Throwable>();
+		Map<String, Object> array = new LinkedHashMap<String, Object>();
+		array.put("k", "v");
+
+		try (AVM avm = AWK.createAvm()) {
+			avm.setAwkSink(new AppendableAwkSink(new StringBuilder(), Locale.US));
+			avm.execute(counting, duringRun(() -> {
+				avm.assignVariable("fresh", array);
+				try {
+					avm.assignVariable("fresh", "scalar");
+				} catch (IllegalArgumentException e) {
+					refusals.add(e);
+				}
+			}, "a"));
+			assertEquals(2, refusals.size());
+			assertTrue(avm.getVariable("fresh") instanceof Map);
+			assertEquals("v", eval(avm, "fresh[\"k\"]", ""));
+		}
+	}
+
+	@Test
 	public void declaredGlobalNamesOutliveTheEvaluation() throws Exception {
 		AwkExpression label = AWK.compileExpression(LABEL);
 

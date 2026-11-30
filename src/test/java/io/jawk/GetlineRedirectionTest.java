@@ -23,6 +23,7 @@ package io.jawk;
  */
 
 import org.junit.Test;
+import io.jawk.frontend.ast.ParserException;
 import io.jawk.jrt.AwkRuntimeException;
 
 /**
@@ -298,6 +299,372 @@ public class GetlineRedirectionTest {
 								+ " r2 = (getline x < f);" + " print r1, r2, \"[\" x \"]\" }")
 				.withTempDir()
 				.expectLines("-1 1 [created]")
+				.runAndAssert();
+	}
+
+	@Test
+	public void commandGetlineIsFollowedByAComparison() throws Exception {
+		// The expected results of the tests on the grouping of getline below are
+		// those of gawk 5.2.1 and mawk 1.3.4, which agree, except where a test says
+		// "as in gawk"
+		AwkTestSupport.awkTest("while (cmd | getline var > 0) compares the result of getline")
+				.script("BEGIN { while (\"echo hi\" | getline x > 0) n++; print n, x }")
+				.expectLines("1 hi")
+				.runAndAssert();
+		AwkTestSupport.awkTest("while (cmd | getline > 0) compares the result of getline")
+				.script("BEGIN { while (\"echo hi\" | getline > 0) n++; print n, $0 }")
+				.expectLines("1 hi")
+				.runAndAssert();
+		AwkTestSupport.awkTest("if (cmd | getline var > 0) compares the result of getline")
+				.script("BEGIN { if (\"echo hi\" | getline x > 0) print \"ok\", x }")
+				.expectLines("ok hi")
+				.runAndAssert();
+		AwkTestSupport.awkTest("for (; cmd | getline var > 0; ) compares the result of getline")
+				.script("BEGIN { for (; \"echo hi\" | getline x > 0; ) n++; print n, x }")
+				.expectLines("1 hi")
+				.runAndAssert();
+		AwkTestSupport.awkTest("cmd | getline var == 1 compares the result of getline")
+				.script("BEGIN { r = \"echo hi\" | getline x == 1; print r, x }")
+				.expectLines("1 hi")
+				.runAndAssert();
+		AwkTestSupport.awkTest("cmd | getline var != 1 compares the result of getline")
+				.script("BEGIN { r = \"echo hi\" | getline x != 1; print r, x }")
+				.expectLines("0 hi")
+				.runAndAssert();
+		AwkTestSupport.awkTest("cmd | getline var <= 0 compares the result of getline")
+				.script("BEGIN { r = \"echo hi\" | getline x <= 0; print r, x }")
+				.expectLines("0 hi")
+				.runAndAssert();
+		AwkTestSupport.awkTest("cmd | getline var >= 1 compares the result of getline")
+				.script("BEGIN { r = \"echo hi\" | getline x >= 1; print r, x }")
+				.expectLines("1 hi")
+				.runAndAssert();
+		AwkTestSupport.awkTest("cmd | getline var < 0 is a comparison, not a redirection")
+				.script("BEGIN { r = \"echo hi\" | getline x < 0; print r, x }")
+				.expectLines("0 hi")
+				.runAndAssert();
+		AwkTestSupport.awkTest("cmd | getline var < 5 is a comparison, not a redirection")
+				.script("BEGIN { r = \"echo hi\" | getline x < 5; print r, x }")
+				.expectLines("1 hi")
+				.runAndAssert();
+		AwkTestSupport.awkTest("cmd | getline var > 0 is the left operand of &&")
+				.script("BEGIN { c = \"echo 3\"; if (c | getline n > 0 && n > 2) print \"big\" }")
+				.expectLines("big")
+				.runAndAssert();
+		AwkTestSupport.awkTest("cmd | getline var > 0 is the condition of a ternary")
+				.script("BEGIN { c = \"echo 3\"; x = c | getline n > 0 ? \"yes\" : \"no\"; print x, n }")
+				.expectLines("yes 3")
+				.runAndAssert();
+		AwkTestSupport.awkTest("cmd | getline var > 0 is a pattern")
+				.script("\"echo hi\" | getline x > 0 { print x, $0 }")
+				.stdin("a b c\n")
+				.expectLines("hi a b c")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A parenthesized cmd | getline var is still compared")
+				.script("BEGIN { while ((\"echo hi\" | getline x) > 0) n++; print n, x }")
+				.expectLines("1 hi")
+				.runAndAssert();
+	}
+
+	@Test
+	public void commandGetlineIsFollowedByArithmetic() throws Exception {
+		AwkTestSupport.awkTest("cmd | getline var + 1 adds to the result of getline")
+				.script("BEGIN { r = \"echo hi\" | getline x + 1; print r, x }")
+				.expectLines("2 hi")
+				.runAndAssert();
+		AwkTestSupport.awkTest("cmd | getline + 1 adds to the result of getline")
+				.script("BEGIN { r = \"echo hi\" | getline + 1; print r, $0 }")
+				.expectLines("2 hi")
+				.runAndAssert();
+		AwkTestSupport.awkTest("cmd | getline var - 1 subtracts from the result of getline")
+				.script("BEGIN { r = \"echo hi\" | getline x - 1; print r, x }")
+				.expectLines("0 hi")
+				.runAndAssert();
+		AwkTestSupport.awkTest("cmd | getline var * 5 multiplies the result of getline")
+				.script("BEGIN { r = \"echo hi\" | getline x * 5; print r, x }")
+				.expectLines("5 hi")
+				.runAndAssert();
+		AwkTestSupport.awkTest("cmd | getline var / 2 divides the result of getline")
+				.script("BEGIN { r = \"echo 5\" | getline x / 2; print r, x }")
+				.expectLines("0.5 5")
+				.runAndAssert();
+		AwkTestSupport.awkTest("cmd | getline var % 2 takes the modulo of the result of getline")
+				.script("BEGIN { r = \"echo 5\" | getline x % 2; print r, x }")
+				.expectLines("1 5")
+				.runAndAssert();
+		AwkTestSupport.awkTest("cmd | getline var ^ 2 raises the result of getline")
+				.script("BEGIN { r = \"echo hi\" | getline x ^ 2 + 1; print r, x }")
+				.expectLines("2 hi")
+				.runAndAssert();
+	}
+
+	@Test
+	public void commandGetlineIsFollowedByAConcatenation() throws Exception {
+		AwkTestSupport.awkTest("cmd | getline var is concatenated with a string")
+				.script("BEGIN { r = \"echo hi\" | getline x \"a\"; print r, x }")
+				.expectLines("1a hi")
+				.runAndAssert();
+		AwkTestSupport.awkTest("cmd | getline is concatenated with a string")
+				.script("BEGIN { r = \"echo hi\" | getline \"a\"; print r, $0 }")
+				.expectLines("1a hi")
+				.runAndAssert();
+		AwkTestSupport.awkTest("cmd | getline var is concatenated with several strings")
+				.script("BEGIN { r = \"echo hi\" | getline x \"a\" \"b\"; print r, x }")
+				.expectLines("1ab hi")
+				.runAndAssert();
+		AwkTestSupport.awkTest("cmd | getline var is concatenated with a negated operand")
+				.script("BEGIN { r = \"echo hi\" | getline x !0; print r, x }")
+				.expectLines("11 hi")
+				.runAndAssert();
+		AwkTestSupport.awkTest("cmd | getline var is concatenated with a sum")
+				.script("BEGIN { r = \"echo hi\" | getline x 1 + 1; print r, x }")
+				.expectLines("12 hi")
+				.runAndAssert();
+		AwkTestSupport.awkTest("cmd | getline into an array element is concatenated")
+				.script("BEGIN { r = \"echo hi\" | getline a[\"k\"] \"z\"; print r, a[\"k\"] }")
+				.expectLines("1z hi")
+				.runAndAssert();
+		AwkTestSupport.awkTest("cmd | getline var is concatenated with another getline")
+				.script("BEGIN { r = \"echo hi\" | getline x getline y; print r, x, y }")
+				.stdin("a b c\n")
+				.expectLines("11 hi a b c")
+				.runAndAssert();
+		AwkTestSupport.awkTest("The concatenation after cmd | getline var is compared")
+				.script("BEGIN { r = \"echo hi\" | getline x \"a\" == \"1a\"; print r, x }")
+				.expectLines("1 hi")
+				.runAndAssert();
+		AwkTestSupport.awkTest("The concatenation after cmd | getline var is compared in a condition")
+				.script("BEGIN { if (\"echo hi\" | getline x \"\" == \"1\") print \"ok\", x }")
+				.expectLines("ok hi")
+				.runAndAssert();
+		AwkTestSupport.awkTest("cmd | getline var is concatenated in a parenthesized print")
+				.script("BEGIN { print(\"echo hi\" | getline x \"a\"); print x }")
+				.expectLines("1a", "hi")
+				.runAndAssert();
+		AwkTestSupport.awkTest("cmd | getline var is concatenated in a function argument")
+				.script("BEGIN { print length(\"echo hi\" | getline x \"aa\"), x }")
+				.expectLines("3 hi")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A parenthesized cmd | getline var is still concatenated")
+				.script("BEGIN { print (\"echo hi\" | getline x) \"a\", x }")
+				.expectLines("1a hi")
+				.runAndAssert();
+	}
+
+	@Test
+	public void commandOfCommandGetlineIsTheWholeConcatenationOnItsLeft() throws Exception {
+		AwkTestSupport.awkTest("The command is a concatenation of strings, as in gawk")
+				.script("BEGIN { r = \"echo \" \"hi\" | getline x; print r, x }")
+				.expectLines("1 hi")
+				.runAndAssert();
+		AwkTestSupport.awkTest("The command is a concatenation with a variable, as in gawk")
+				.script("BEGIN { c = \"echo\"; r = c \" hi\" | getline x; print r, x }")
+				.expectLines("1 hi")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A comparison is not part of the command")
+				.script("BEGIN { r = 1 == \"echo hi\" | getline x; print r, x }")
+				.expectLines("1 hi")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A comma does not follow cmd | getline var")
+				.script("BEGIN { r = \"echo hi\" | getline x, y = 2; print r }")
+				.expectThrow(ParserException.class)
+				.runAndAssert();
+		AwkTestSupport.awkTest("cmd | getline var++ is not an increment of the variable")
+				.script("BEGIN { r = \"echo hi\" | getline x++; print r, x }")
+				.expectThrow(ParserException.class)
+				.runAndAssert();
+	}
+
+	@Test
+	public void getlineFileNameEndsBeforeAConcatenation() throws Exception {
+		AwkTestSupport.awkTest("getline < file \"B\" concatenates the result of getline")
+				.script("BEGIN { x = getline < \"{{f}}\" \"B\"; print x, $0 }")
+				.file("f", "L1\nL2\n")
+				.expectLines("1B L1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("getline var < file \"B\" concatenates the result of getline")
+				.script("BEGIN { x = getline line < \"{{f}}\" \"B\"; print x, line }")
+				.file("f", "L1\nL2\n")
+				.expectLines("1B L1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("getline < \"file\" \".txt\" reads the first part only")
+				.script("BEGIN { x = getline < \"no-such-file\" \".txt\"; print x }")
+				.expectLines("-1.txt")
+				.runAndAssert();
+		AwkTestSupport.awkTest("getline < file is concatenated with several operands")
+				.script("BEGIN { x = getline < \"{{f}}\" 2 3; print x }")
+				.file("f", "L1\nL2\n")
+				.expectLines("123")
+				.runAndAssert();
+		AwkTestSupport.awkTest("getline < file is concatenated with a negated operand")
+				.script("BEGIN { x = getline < \"{{f}}\" !0; print x }")
+				.file("f", "L1\nL2\n")
+				.expectLines("11")
+				.runAndAssert();
+		AwkTestSupport.awkTest("getline var < file is concatenated with the variable just read")
+				.script("BEGIN { x = getline line < \"{{f}}\" line; print x }")
+				.file("f", "L1\nL2\n")
+				.expectLines("1L1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("getline < file is concatenated on both sides")
+				.script("BEGIN { x = \"A\" getline < \"{{f}}\" \"B\"; print x }")
+				.file("f", "L1\nL2\n")
+				.expectLines("A1B")
+				.runAndAssert();
+		AwkTestSupport.awkTest("getline < file is added, then concatenated")
+				.script("BEGIN { x = 2 + getline < \"{{f}}\" \"B\"; print x }")
+				.file("f", "L1\nL2\n")
+				.expectLines("3B")
+				.runAndAssert();
+		AwkTestSupport.awkTest("getline var < file is concatenated with another getline var < file")
+				.script("BEGIN { f = \"{{f}}\"; getline a < f getline b < f; print a b }")
+				.file("f", "L1\nL2\n")
+				.expectLines("L1L2")
+				.runAndAssert();
+		AwkTestSupport.awkTest("The file name is an array element, not the concatenation that follows")
+				.script("BEGIN { a[\"k\"] = \"{{f}}\"; x = getline line < a[\"k\"] \"B\"; print x, line }")
+				.file("f", "L1\nL2\n")
+				.expectLines("1B L1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("The file name is a function call, not the concatenation that follows")
+				.script("function f() { return \"{{f}}\" } BEGIN { x = getline line < f() \"B\"; print x, line }")
+				.file("f", "L1\nL2\n")
+				.expectLines("1B L1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("getline < file \"B\" is concatenated in a print")
+				.script("BEGIN { print getline < \"{{f}}\" \"B\" }")
+				.file("f", "L1\nL2\n")
+				.expectLines("1B")
+				.runAndAssert();
+		AwkTestSupport.awkTest("getline var < file \"B\" is concatenated in a parenthesized print")
+				.script("BEGIN { print(getline line < \"{{f}}\" \"B\") }")
+				.file("f", "L1\nL2\n")
+				.expectLines("1B")
+				.runAndAssert();
+		AwkTestSupport.awkTest("getline < file \"BB\" is concatenated in a function argument")
+				.script("BEGIN { print length(getline < \"{{f}}\" \"BB\") }")
+				.file("f", "L1\nL2\n")
+				.expectLines("3")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A parenthesized file name is still a concatenation")
+				.script("BEGIN { f = \"{{f}}\"; x = getline line < (f \"\"); print x, line }")
+				.file("f", "L1\nL2\n")
+				.expectLines("1 L1")
+				.runAndAssert();
+	}
+
+	@Test
+	public void getlineFileNameEndsBeforeAComparison() throws Exception {
+		AwkTestSupport.awkTest("getline < file == 1 compares the result of getline")
+				.script("BEGIN { x = getline < \"{{f}}\" == 1; print x }")
+				.file("f", "L1\nL2\n")
+				.expectLines("1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("getline < file != 1 compares the result of getline")
+				.script("BEGIN { x = getline < \"{{f}}\" != 1; print x }")
+				.file("f", "L1\nL2\n")
+				.expectLines("0")
+				.runAndAssert();
+		AwkTestSupport.awkTest("getline < file > 0 compares the result of getline")
+				.script("BEGIN { x = getline < \"{{f}}\" > 0; print x }")
+				.file("f", "L1\nL2\n")
+				.expectLines("1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("getline < file >= 2 compares the result of getline")
+				.script("BEGIN { x = getline < \"{{f}}\" >= 2; print x }")
+				.file("f", "L1\nL2\n")
+				.expectLines("0")
+				.runAndAssert();
+		AwkTestSupport.awkTest("getline < file < 5 compares the result of getline")
+				.script("BEGIN { x = getline < \"{{f}}\" < 5; print x }")
+				.file("f", "L1\nL2\n")
+				.expectLines("1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("getline < file ~ 1 matches the result of getline")
+				.script("BEGIN { x = getline < \"{{f}}\" ~ 1; print x }")
+				.file("f", "L1\nL2\n")
+				.expectLines("1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("getline < file in a tests the result of getline")
+				.script("BEGIN { a[1]; x = getline < \"{{f}}\" in a; print x }")
+				.file("f", "L1\nL2\n")
+				.expectLines("1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("getline < file && 0 tests the result of getline")
+				.script("BEGIN { x = getline < \"{{f}}\" && 0; print x }")
+				.file("f", "L1\nL2\n")
+				.expectLines("0")
+				.runAndAssert();
+		AwkTestSupport.awkTest("getline < file || 0 tests the result of getline")
+				.script("BEGIN { x = getline < \"{{f}}\" || 0; print x }")
+				.file("f", "L1\nL2\n")
+				.expectLines("1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("getline < file ? : tests the result of getline")
+				.script("BEGIN { x = getline < \"{{f}}\" ? \"y\" : \"n\"; print x }")
+				.file("f", "L1\nL2\n")
+				.expectLines("y")
+				.runAndAssert();
+		AwkTestSupport.awkTest("getline var < file > 0 ? : tests the comparison")
+				.script("BEGIN { x = getline line < \"{{f}}\" > 0 ? \"yes\" : \"no\"; print x, line }")
+				.file("f", "L1\nL2\n")
+				.expectLines("yes L1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("if (getline var < file > 0) reads the file")
+				.script("BEGIN { if (getline line < \"{{f}}\" > 0) print \"ok\", line }")
+				.file("f", "L1\nL2\n")
+				.expectLines("ok L1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("while (getline var < file > 0) reads every line of the file")
+				.script("BEGIN { while (getline line < \"{{f}}\" > 0 && n < 5) n++; print n, line }")
+				.file("f", "L1\nL2\n")
+				.expectLines("2 L2")
+				.runAndAssert();
+		AwkTestSupport.awkTest("The concatenation after getline < file is compared")
+				.script("BEGIN { x = getline < \"{{f}}\" 1 == 11; print x }")
+				.file("f", "L1\nL2\n")
+				.expectLines("1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("The concatenation before getline < file is compared")
+				.script("BEGIN { x = \"1\" getline < \"{{f}}\" == 11; print x }")
+				.file("f", "L1\nL2\n")
+				.expectLines("1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A parenthesized getline var < file is still compared")
+				.script("BEGIN { while ((getline line < \"{{f}}\") > 0) n++; print n, line }")
+				.file("f", "L1\nL2\n")
+				.expectLines("2 L2")
+				.runAndAssert();
+		AwkTestSupport.awkTest("getline < file is still the right operand of a comparison")
+				.script("BEGIN { x = 1 == getline < \"{{f}}\"; print x }")
+				.file("f", "L1\nL2\n")
+				.expectLines("1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("getline < file is still negated")
+				.script("BEGIN { x = !getline < \"{{f}}\"; print x }")
+				.file("f", "L1\nL2\n")
+				.expectLines("0")
+				.runAndAssert();
+		AwkTestSupport.awkTest("getline < file is still multiplied")
+				.script("BEGIN { x = 2 * getline < \"{{f}}\"; print x }")
+				.file("f", "L1\nL2\n")
+				.expectLines("2")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A comma does not follow getline < file")
+				.script("BEGIN { x = getline < \"{{f}}\", y = 2; print x, y }")
+				.file("f", "L1\nL2\n")
+				.expectThrow(ParserException.class)
+				.runAndAssert();
+	}
+
+	@Test
+	public void getlineFileNameKeepsTheArithmeticThatFollows() throws Exception {
+		// As in gawk, where the file name is the sum: the file "1" does not exist.
+		// mawk ends the name before the + and gives 2.
+		AwkTestSupport.awkTest("getline < file + 1 reads the file named by the sum, as in gawk")
+				.script("BEGIN { x = getline < \"{{f}}\" + 1; print x }")
+				.file("f", "L1\nL2\n")
+				.expectLines("-1")
 				.runAndAssert();
 	}
 }

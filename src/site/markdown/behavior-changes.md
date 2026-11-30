@@ -32,6 +32,36 @@ released version automatically via .github/scripts/stamp-behavior-changes.sh.
   `16`, as in gawk and mawk, and likewise with `**`. These used to fail with a `ParserException`
   (`Expecting statement terminator. Got POW: ^`)
   ([#690](https://github.com/jawkio/jawk/issues/690)).
+- The `in` operator is now accepted in the first clause of `for (init; condition; increment)`, as
+  in gawk and mawk: `for (x = 1 in arr; ...)`, `for ((1, 2) in arr; ...)`,
+  `for (n = length(k in arr); ...)`. It used to be refused in the whole clause with a
+  `ParserException`, even inside parentheses, function arguments and subscripts. The first clause
+  is the key of a `for (key in array)` loop only when it is a name directly followed by `in`, so
+  `for (k in arr; k < 3; k++)` is still refused. Two forms that gawk and mawk refuse, and that
+  Jawk used to run as a `for (k in arr)` loop, are now refused with a `ParserException` too: a
+  key in parentheses, `for ((k) in arr)`, and `for (delete k in arr)`
+  ([#691](https://github.com/jawkio/jawk/issues/691)).
+- The `in` operator now has the precedence it has in POSIX and in gawk, in programs as in
+  `Awk.compileExpression()` and `Awk.eval()`. Its right operand is only the array, so its result
+  can be compared, matched or tested with another `in` without parentheses: `"a" in arr == 1` is
+  `("a" in arr) == 1`, and `1 in a in b` is `(1 in a) in b`. These used to fail with a
+  `SemanticException` (`Expecting an array for rhs of IN. Got an expression.`). `(i, j) in arr` is
+  now an operand as a whole, as in gawk: `2 * (1, 2) in arr` is `2 * ((1, 2) in arr)` and
+  `-(1, 2) in arr` is `-((1, 2) in arr)`, where the operator used to apply to the subscripts
+  joined with `SUBSEP`, giving `0`. The key of `expr in arr` is unchanged: `1 + "a" in arr` is
+  still `(1 + "a") in arr`. Two forms that gawk and mawk refuse are now refused with a
+  `ParserException` too: an array in parentheses, `1 in (arr)`, and `$(i, j) in arr`
+  ([#688](https://github.com/jawkio/jawk/issues/688)).
+- A parenthesized expression is no longer an lvalue, as in gawk: `(i)++`, `(i)--`, `++(i)`,
+  `--(i)` and an assignment to `(i)` with `=`, `+=`, `-=`, `*=`, `/=`, `%=`, `^=` or `**=` now
+  fail with a `ParserException`, whether the parentheses hold a variable, an array element
+  (`(a[1])++`) or a field (`($1) = 2`), and also after `print` and `printf` (`print (x) = 2`).
+  Jawk used to accept them and to change the variable. **Scripts that use these forms no longer
+  run: remove the parentheses** (`i++`, `x = 2`). `++` and `--` that follow a parenthesized
+  operand now apply to the operand after them: `x = (i)++j` is `(i)` concatenated with `++j`, so
+  with `i = 1` and `j = 5` it sets `x` to `16` and `j` to `6`, where it used to set `x` to `15`
+  and `i` to `2`. `(x = 2)`, `(i++)`, `a[(i)]++`, `$(i)++` and `$(i) = 2` are unchanged
+  ([#694](https://github.com/jawkio/jawk/issues/694)).
 - Inside a string, a backslash at the end of a line now continues the string on the next line
   without the newline, as in gawk and mawk: `"a\` followed by a newline and `b"` is `ab`. Jawk used
   to keep the newline and produce `a`, a newline, then `b`. A carriage return before the newline

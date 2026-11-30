@@ -347,6 +347,12 @@ public class AwkParser {
 	private int tokenLine;
 	/** Line of the last consumed token, counted in its own source. */
 	private int lastTokenLine;
+	/** Token that follows the lookahead {@link #token}, once {@link #peekToken()} has read it. */
+	private Token peekedToken;
+	/** Text of {@link #peekedToken}. */
+	private String peekedText;
+	/** Line of {@link #peekedToken}, counted in its own source. */
+	private int peekedTokenLine;
 	private String pendingIndirectIdentifier;
 	private boolean pendingColon;
 	private String currentNamespace = "awk";
@@ -497,6 +503,7 @@ public class AwkParser {
 		resetIncludedSourcePaths();
 		pendingIndirectIdentifier = null;
 		pendingColon = false;
+		peekedToken = null;
 		tokenLine = 1;
 		read();
 		lexer();
@@ -527,6 +534,7 @@ public class AwkParser {
 		resetIncludedSourcePaths();
 		pendingIndirectIdentifier = null;
 		pendingColon = false;
+		peekedToken = null;
 
 		// Initialize the lexer
 		tokenLine = 1;
@@ -765,8 +773,53 @@ public class AwkParser {
 		return lexer();
 	}
 
+	/**
+	 * Returns the token that follows the lookahead {@link #token}, without
+	 * consuming either: the lookahead token, its text and its line are left
+	 * as they are, and the next call to {@link #lexer()} delivers the token
+	 * returned here.
+	 * <p>
+	 * The grammar needs this second token of lookahead in one place only, to
+	 * tell <code>for (key in array)</code> from <code>for (init; condition;
+	 * increment)</code>. It is only meant to be called when the lookahead token
+	 * is a name: the characters of the source are read past the peeked token,
+	 * so the lookahead token must not be one that the parser completes by
+	 * reading the source itself, like the <code>/</code> that starts a regular
+	 * expression.
+	 *
+	 * @return the token after the lookahead token
+	 * @throws IOException upon an I/O error while reading the script source
+	 */
+	private Token peekToken() throws IOException {
+		if (peekedToken == null) {
+			Token currentToken = token;
+			String currentText = text.toString();
+			int currentTokenLine = tokenLine;
+			int currentLastTokenLine = lastTokenLine;
+			lexer();
+			peekedToken = token;
+			peekedText = text.toString();
+			peekedTokenLine = tokenLine;
+			token = currentToken;
+			text.setLength(0);
+			text.append(currentText);
+			tokenLine = currentTokenLine;
+			lastTokenLine = currentLastTokenLine;
+		}
+		return peekedToken;
+	}
+
 	private Token lexer() throws IOException {
 		lastTokenLine = tokenLine;
+		if (peekedToken != null) {
+			// this token was already read by peekToken()
+			token = peekedToken;
+			peekedToken = null;
+			text.setLength(0);
+			text.append(peekedText);
+			tokenLine = peekedTokenLine;
+			return token;
+		}
 		// clear whitespace
 		while (true) {
 			advancePastEndOfSource();
@@ -1294,7 +1347,7 @@ public class AwkParser {
 	// The "in" operator is allowed: an expression to evaluate has no "for (key in arr)"
 	// to tell apart from it
 	AST EXPRESSION_TO_EVALUATE() throws IOException {
-		AST exprAst = token != Token.EOF ? TERNARY_EXPRESSION(null, true, true, true) : null;
+		AST exprAst = token != Token.EOF ? TERNARY_EXPRESSION(null, true, true) : null;
 		lexer(Token.EOF);
 		return new ExpressionToEvaluateAst(exprAst);
 	}
@@ -1530,14 +1583,14 @@ public class AwkParser {
 			lexer();
 			optExpr = symbolTable.addENDFILE();
 		} else if (token != Token.OPEN_BRACE && token != Token.SEMICOLON && token != Token.NEWLINE && token != Token.EOF) {
-			// true = allow comparators, allow IN keyword, do Token.NOT allow multidim indices expressions
-			optExpr = ASSIGNMENT_EXPRESSION(null, true, true, false);
+			// true = allow comparators, do Token.NOT allow multidim indices expressions
+			optExpr = ASSIGNMENT_EXPRESSION(null, true, false);
 			// for ranges, like conditionStart, conditionEnd
 			if (token == Token.COMMA) {
 				lexer();
 				optNewline();
-				// true = allow comparators, allow IN keyword, do Token.NOT allow multidim indices expressions
-				optExpr = new ConditionPairAst(optExpr, ASSIGNMENT_EXPRESSION(null, true, true, false));
+				// true = allow comparators, do Token.NOT allow multidim indices expressions
+				optExpr = new ConditionPairAst(optExpr, ASSIGNMENT_EXPRESSION(null, true, false));
 			}
 		} else {
 			optExpr = null;
@@ -1592,11 +1645,8 @@ public class AwkParser {
 	 * @param allowComparisons
 	 *        – true ⇒ treat ‘>’ and ‘<’ as comparison operators
 	 *        – false ⇒ treat ‘>’ and ‘<’ as redirection tokens (break out)
-	 * @param allowInKeyword
-	 *        – true ⇒ allow the “in” keyword inside expressions
-	 *        – false ⇒ disallow “in”
 	 */
-	AST EXPRESSION_LIST(boolean allowComparisons, boolean allowInKeyword) throws IOException {
+	AST EXPRESSION_LIST(boolean allowComparisons) throws IOException {
 		// Captured before parsing: the list node's line is the line of the token
 		// that opens it, so a parenthesized group rebuilt into a
 		// multi-dimensional subscript reports errors where it starts.
@@ -1610,7 +1660,7 @@ public class AwkParser {
 
 		// 1) Parse exactly one assignment expression.
 		// Passing `allowComparisons` will decide if ‘>’/’<’ become comparisons or redirectors.
-		AST expr = ASSIGNMENT_EXPRESSION(null, allowComparisons, allowInKeyword, /* allowMultidim= */ false);
+		AST expr = ASSIGNMENT_EXPRESSION(null, allowComparisons, /* allowMultidim= */ false);
 		boolean groupedLvalue = startsWithParen
 				&& (expr instanceof IDAst || expr instanceof ArrayReferenceAst || expr instanceof DollarExpressionAst);
 
@@ -1620,7 +1670,7 @@ public class AwkParser {
 			lexer(); // consume ','
 			optNewline(); // allow newline after comma (AWK style)
 
-			AST rest = EXPRESSION_LIST(allowComparisons, allowInKeyword);
+			AST rest = EXPRESSION_LIST(allowComparisons);
 			return new FunctionCallParamListAst(lineNo, expr, rest, groupedLvalue);
 		}
 
@@ -1628,17 +1678,16 @@ public class AwkParser {
 		return new FunctionCallParamListAst(lineNo, expr, null, groupedLvalue);
 	}
 
-	private AST ASSIGNMENT_EXPRESSION(
-			AST left,
-			boolean allowComparison,
-			boolean allowInKeyword,
-			boolean allowMultidimIndices)
+	private AST ASSIGNMENT_EXPRESSION(AST left, boolean allowComparison, boolean allowMultidimIndices)
 			throws IOException {
 		// Captured before parsing: if the expression turns out to be the first
 		// component of a multi-dimensional subscript group, the group's line is
 		// where the group starts.
 		int startLineNo = currentSourceLineNumber();
-		AST ternaryExpression = TERNARY_EXPRESSION(left, allowComparison, allowInKeyword, allowMultidimIndices);
+		// An operand that is already parsed (left) is a parenthesized group, like
+		// an expression that starts with '('
+		boolean startsWithGroup = left != null || token == Token.OPEN_PAREN;
+		AST ternaryExpression = TERNARY_EXPRESSION(left, allowComparison, allowMultidimIndices);
 		AST result = ternaryExpression;
 		if (token == Token.EQUALS
 				|| token == Token.PLUS_EQ
@@ -1647,13 +1696,19 @@ public class AwkParser {
 				|| token == Token.DIV_EQ
 				|| token == Token.MOD_EQ
 				|| token == Token.POW_EQ) {
+			if (startsWithGroup && isLvalue(ternaryExpression)) {
+				// A variable, an array element or a field never starts with '(': the
+				// whole left-hand side is a parenthesized group, as in (x) = 2, and
+				// ( expr ) is an expression, not an lvalue
+				throw parserException("Cannot assign to a parenthesized expression");
+			}
 			Token op = token;
 			String txt = text.toString();
 			lexer();
 			// An assignment RHS is a single expression: a following comma belongs to
 			// the enclosing grouping, as in ((y=1, 2) in a), where the group elements
 			// are (y=1) and (2)
-			AST assignmentExpression = ASSIGNMENT_EXPRESSION(null, allowComparison, allowInKeyword, false);
+			AST assignmentExpression = ASSIGNMENT_EXPRESSION(null, allowComparison, false);
 			result = new AssignmentExpressionAst(ternaryExpression, op, txt, assignmentExpression);
 		}
 		// ASSIGNMENT_EXPRESSION [, ASSIGNMENT_EXPRESSION] !!!ONLY IF!!! allowMultidimIndices is true
@@ -1664,7 +1719,7 @@ public class AwkParser {
 			lexer();
 			optNewline();
 			int restLineNo = currentSourceLineNumber();
-			AST rest = ASSIGNMENT_EXPRESSION(null, allowComparison, allowInKeyword, true);
+			AST rest = ASSIGNMENT_EXPRESSION(null, allowComparison, true);
 			if (rest instanceof ArrayIndexAst) {
 				return new ArrayIndexAst(startLineNo, result, rest);
 			}
@@ -1674,29 +1729,23 @@ public class AwkParser {
 	}
 
 	// TERNARY_EXPRESSION = LOGICAL_OR_EXPRESSION [ ? TERNARY_BRANCH : TERNARY_BRANCH ]
-	private AST TERNARY_EXPRESSION(
-			AST left,
-			boolean allowComparison,
-			boolean allowInKeyword,
-			boolean allowMultidimIndices)
-			throws IOException {
-		AST condition = LOGICAL_OR_EXPRESSION(left, allowComparison, allowInKeyword, allowMultidimIndices);
+	private AST TERNARY_EXPRESSION(AST left, boolean allowComparison, boolean allowMultidimIndices) throws IOException {
+		AST condition = LOGICAL_OR_EXPRESSION(left, allowComparison, allowMultidimIndices);
 		if (token == Token.QUESTION_MARK) {
 			lexer();
-			AST trueBlock = TERNARY_BRANCH(allowComparison, allowInKeyword, allowMultidimIndices);
+			AST trueBlock = TERNARY_BRANCH(allowComparison, allowMultidimIndices);
 			lexer(Token.COLON);
-			AST falseBlock = TERNARY_BRANCH(allowComparison, allowInKeyword, allowMultidimIndices);
+			AST falseBlock = TERNARY_BRANCH(allowComparison, allowMultidimIndices);
 			return new TernaryExpressionAst(condition, trueBlock, falseBlock);
 		}
 		return condition;
 	}
 
 	// TERNARY_BRANCH = TERNARY_EXPRESSION, or an assignment as in c ? a = 1 : b = 2
-	private AST TERNARY_BRANCH(boolean allowComparison, boolean allowInKeyword, boolean allowMultidimIndices)
-			throws IOException {
+	private AST TERNARY_BRANCH(boolean allowComparison, boolean allowMultidimIndices) throws IOException {
 		boolean startsWithGroup = token == Token.OPEN_PAREN;
-		AST branch = TERNARY_EXPRESSION(null, allowComparison, allowInKeyword, allowMultidimIndices);
-		return rightOperandAssignment(startsWithGroup, branch, allowComparison, allowInKeyword);
+		AST branch = TERNARY_EXPRESSION(null, allowComparison, allowMultidimIndices);
+		return rightOperandAssignment(startsWithGroup, branch, allowComparison);
 	}
 
 	private static boolean isAssignmentOperator(Token candidate) {
@@ -1720,150 +1769,148 @@ public class AwkParser {
 	// A variable, an array element or a field never starts with '(': an operand
 	// that does is a parenthesized group, as in 1 && (x) = 2, which is not an
 	// lvalue either.
-	private AST rightOperandAssignment(
-			boolean startsWithGroup,
-			AST operand,
-			boolean allowComparison,
-			boolean allowInKeyword)
-			throws IOException {
+	private AST rightOperandAssignment(boolean startsWithGroup, AST operand, boolean allowComparison) throws IOException {
 		if (startsWithGroup || !isLvalue(operand) || !isAssignmentOperator(token)) {
 			return operand;
 		}
 		Token op = token;
 		String txt = text.toString();
 		lexer();
-		AST value = ASSIGNMENT_EXPRESSION(null, allowComparison, allowInKeyword, false);
+		AST value = ASSIGNMENT_EXPRESSION(null, allowComparison, false);
 		return new AssignmentExpressionAst(operand, op, txt, value);
 	}
 
 	// LOGICAL_OR_EXPRESSION = LOGICAL_AND_EXPRESSION [ || LOGICAL_OR_EXPRESSION ]
-	private AST LOGICAL_OR_EXPRESSION(
-			AST left,
-			boolean allowComparison,
-			boolean allowInKeyword,
-			boolean allowMultidimIndices)
+	private AST LOGICAL_OR_EXPRESSION(AST left, boolean allowComparison, boolean allowMultidimIndices)
 			throws IOException {
-		AST result = LOGICAL_AND_EXPRESSION(left, allowComparison, allowInKeyword, allowMultidimIndices);
+		AST result = LOGICAL_AND_EXPRESSION(left, allowComparison, allowMultidimIndices);
 		while (token == Token.OR) {
 			Token op = token;
 			String txt = text.toString();
 			lexer();
 			boolean startsWithGroup = token == Token.OPEN_PAREN;
-			AST rhs = LOGICAL_OR_EXPRESSION(null, allowComparison, allowInKeyword, allowMultidimIndices);
-			rhs = rightOperandAssignment(startsWithGroup, rhs, allowComparison, allowInKeyword);
+			AST rhs = LOGICAL_OR_EXPRESSION(null, allowComparison, allowMultidimIndices);
+			rhs = rightOperandAssignment(startsWithGroup, rhs, allowComparison);
 			result = new LogicalExpressionAst(result, op, txt, rhs);
 		}
 		return result;
 	}
 
 	// LOGICAL_AND_EXPRESSION = IN_EXPRESSION [ && LOGICAL_AND_EXPRESSION ]
-	private AST LOGICAL_AND_EXPRESSION(
-			AST left,
-			boolean allowComparison,
-			boolean allowInKeyword,
-			boolean allowMultidimIndices)
+	private AST LOGICAL_AND_EXPRESSION(AST left, boolean allowComparison, boolean allowMultidimIndices)
 			throws IOException {
-		AST result = IN_EXPRESSION(left, allowComparison, allowInKeyword, allowMultidimIndices);
+		AST result = IN_EXPRESSION(left, allowComparison, allowMultidimIndices);
 		while (token == Token.AND) {
 			Token op = token;
 			String txt = text.toString();
 			lexer();
 			boolean startsWithGroup = token == Token.OPEN_PAREN;
-			AST rhs = LOGICAL_AND_EXPRESSION(null, allowComparison, allowInKeyword, allowMultidimIndices);
-			rhs = rightOperandAssignment(startsWithGroup, rhs, allowComparison, allowInKeyword);
+			AST rhs = LOGICAL_AND_EXPRESSION(null, allowComparison, allowMultidimIndices);
+			rhs = rightOperandAssignment(startsWithGroup, rhs, allowComparison);
 			result = new LogicalExpressionAst(result, op, txt, rhs);
 		}
 		return result;
 	}
 
-	// IN_EXPRESSION = MATCHING_EXPRESSION [ IN_EXPRESSION ]
-	// allowInKeyword is set false while parsing the first expression within
-	// a for() statement (because it could be "for (key in arr)", and this
-	// production will consume and the for statement will never have a chance
-	// of processing it
-	// all other times, it is true
-	private AST IN_EXPRESSION(AST left, boolean allowComparison, boolean allowInKeyword, boolean allowMultidimIndices)
-			throws IOException {
-		AST result = MATCHING_EXPRESSION(left, allowComparison, allowInKeyword, allowMultidimIndices);
-		if (allowInKeyword && token == Token.KW_IN) {
+	// IN_EXPRESSION = MATCHING_EXPRESSION { in IN_ARRAY_OPERAND [ COMPARISON_TAIL ] [ MATCHING_TAIL ] }
+	// The right operand of "in" is only the array, so that the result of "in"
+	// is the left operand of a comparison or a match that follows it:
+	// "a" in arr == 1 is ("a" in arr) == 1, and 1 in a in b is (1 in a) in b.
+	// The left operand is everything that binds tighter, up to a comparison or
+	// a match: 1 == 2 in arr is (1 == 2) in arr.
+	// "in" is the membership operator in every expression: the "in" of
+	// for (key in array) is taken by FOR_STATEMENT, before the first clause of
+	// a for statement is parsed as an expression.
+	private AST IN_EXPRESSION(AST left, boolean allowComparison, boolean allowMultidimIndices) throws IOException {
+		AST result = MATCHING_EXPRESSION(left, allowComparison, allowMultidimIndices);
+		while (token == Token.KW_IN) {
 			lexer();
-			result = new InExpressionAst(result, IN_EXPRESSION(null, allowComparison, allowInKeyword, allowMultidimIndices));
+			result = new InExpressionAst(result, IN_ARRAY_OPERAND());
+			result = COMPARISON_TAIL(result, allowComparison, allowMultidimIndices, false);
+			result = MATCHING_TAIL(result, allowComparison, allowMultidimIndices, false);
 		}
 		return result;
 	}
 
-	// MATCHING_EXPRESSION = COMPARISON_EXPRESSION [ (~,!~) MATCHING_EXPRESSION ]
-	private AST MATCHING_EXPRESSION(
-			AST left,
-			boolean allowComparison,
-			boolean allowInKeyword,
-			boolean allowMultidimIndices)
-			throws IOException {
-		return MATCHING_EXPRESSION(left, allowComparison, allowInKeyword, allowMultidimIndices, false);
+	// IN_ARRAY_OPERAND = Token.ID [ '[' ARRAY_INDEX ']' ... ]
+	// The right operand of "in": the name of an array, with subscripts when it
+	// designates a subarray
+	private AST IN_ARRAY_OPERAND() throws IOException {
+		if (token != Token.ID) {
+			throw parserException("Expecting an array after 'in'. Got " + token.name() + ": " + text);
+		}
+		return SYMBOL(true);
+	}
+
+	// MATCHING_EXPRESSION = COMPARISON_EXPRESSION [ MATCHING_TAIL ]
+	private AST MATCHING_EXPRESSION(AST left, boolean allowComparison, boolean allowMultidimIndices) throws IOException {
+		return MATCHING_EXPRESSION(left, allowComparison, allowMultidimIndices, false);
 	}
 
 	// chained is true for the right operand of a match: the right operand of
 	// the second match of "a" ~ "b" ~ x is not taken as an assignment, since
 	// this production groups the chain as "a" ~ ("b" ~ x), where gawk reads
 	// ("a" ~ "b") ~ x
-	private AST MATCHING_EXPRESSION(
-			AST left,
-			boolean allowComparison,
-			boolean allowInKeyword,
-			boolean allowMultidimIndices,
-			boolean chained)
+	private AST MATCHING_EXPRESSION(AST left, boolean allowComparison, boolean allowMultidimIndices, boolean chained)
 			throws IOException {
-		AST result = COMPARISON_EXPRESSION(left, allowComparison, allowInKeyword, allowMultidimIndices);
+		AST result = COMPARISON_EXPRESSION(left, allowComparison, allowMultidimIndices);
+		return MATCHING_TAIL(result, allowComparison, allowMultidimIndices, chained);
+	}
+
+	// MATCHING_TAIL = (~,!~) MATCHING_EXPRESSION
+	// chained is the one of the MATCHING_EXPRESSION that this tail ends, and
+	// false after "in", whose result starts a match of its own
+	private AST MATCHING_TAIL(AST left, boolean allowComparison, boolean allowMultidimIndices, boolean chained)
+			throws IOException {
+		AST result = left;
 		while (token == Token.MATCHES || token == Token.NOT_MATCHES) {
 			Token op = token;
 			String txt = text.toString();
 			lexer();
 			boolean startsWithGroup = token == Token.OPEN_PAREN;
-			AST rhs = MATCHING_EXPRESSION(null, allowComparison, allowInKeyword, allowMultidimIndices, true);
+			AST rhs = MATCHING_EXPRESSION(null, allowComparison, allowMultidimIndices, true);
 			if (!chained) {
-				rhs = rightOperandAssignment(startsWithGroup, rhs, allowComparison, allowInKeyword);
+				rhs = rightOperandAssignment(startsWithGroup, rhs, allowComparison);
 			}
 			result = new ComparisonExpressionAst(result, op, txt, rhs);
 		}
 		return result;
 	}
 
-	// COMPARISON_EXPRESSION = CONCAT_EXPRESSION { | GETLINE_EXPRESSION ... } [ (==,>,>=,<,<=,!=) COMPARISON_EXPRESSION ]
+	// COMPARISON_EXPRESSION = CONCAT_EXPRESSION { | GETLINE_EXPRESSION ... } [ COMPARISON_TAIL ]
 	// allowComparison is set false when within a print/printf statement;
 	// all other times it is set true
-	private AST COMPARISON_EXPRESSION(
-			AST left,
-			boolean allowComparison,
-			boolean allowInKeyword,
-			boolean allowMultidimIndices)
+	private AST COMPARISON_EXPRESSION(AST left, boolean allowComparison, boolean allowMultidimIndices)
 			throws IOException {
-		return COMPARISON_EXPRESSION(left, allowComparison, allowInKeyword, allowMultidimIndices, false);
+		return COMPARISON_EXPRESSION(left, allowComparison, allowMultidimIndices, false);
 	}
 
 	// chained is true for the right operand of a comparison: a comparison is
 	// not associative in gawk, which refuses 1 < 2 < x = 2, so the right operand
 	// of the second comparison of a chain is not taken as an assignment
-	private AST COMPARISON_EXPRESSION(
-			AST left,
-			boolean allowComparison,
-			boolean allowInKeyword,
-			boolean allowMultidimIndices,
-			boolean chained)
+	private AST COMPARISON_EXPRESSION(AST left, boolean allowComparison, boolean allowMultidimIndices, boolean chained)
 			throws IOException {
-		AST result = CONCAT_EXPRESSION(left, allowComparison, allowInKeyword, allowMultidimIndices);
+		AST result = CONCAT_EXPRESSION(left, allowComparison, allowMultidimIndices);
 		while (allowComparison && token == Token.PIPE) {
 			lexer();
 			// The command is the whole concatenation on the left. "command | getline [var]"
 			// is then an operand of its own, as in gawk: what follows applies to its
 			// result, be it ^, an arithmetic operator, a concatenation, another
 			// "| getline" or a comparison, as in: while (cmd | getline line > 0)
-			AST getline = GETLINE_EXPRESSION(result, allowComparison, allowInKeyword);
+			AST getline = GETLINE_EXPRESSION(result, allowComparison);
 			result = CONCAT_EXPRESSION(
-					POWER_FACTOR(getline, allowComparison, allowInKeyword, allowMultidimIndices),
+					POWER_FACTOR(getline, allowComparison, allowMultidimIndices),
 					allowComparison,
-					allowInKeyword,
 					allowMultidimIndices);
 		}
+		return COMPARISON_TAIL(result, allowComparison, allowMultidimIndices, chained);
+	}
+
+	// COMPARISON_TAIL = (==,>,>=,<,<=,!=) COMPARISON_EXPRESSION
+	// chained is the one of the COMPARISON_EXPRESSION that this tail ends, and
+	// false after "in", whose result starts a comparison of its own
+	private AST COMPARISON_TAIL(AST left, boolean allowComparison, boolean allowMultidimIndices, boolean chained)
+			throws IOException {
 		if (token == Token.EQ
 				|| token == Token.GE
 				|| token == Token.LT
@@ -1874,14 +1921,13 @@ public class AwkParser {
 			String txt = text.toString();
 			lexer();
 			boolean startsWithGroup = token == Token.OPEN_PAREN;
-			AST rhs = COMPARISON_EXPRESSION(null, allowComparison, allowInKeyword, allowMultidimIndices, true);
+			AST rhs = COMPARISON_EXPRESSION(null, allowComparison, allowMultidimIndices, true);
 			if (!chained) {
-				rhs = rightOperandAssignment(startsWithGroup, rhs, allowComparison, allowInKeyword);
+				rhs = rightOperandAssignment(startsWithGroup, rhs, allowComparison);
 			}
-			return new ComparisonExpressionAst(result, op, txt, rhs);
+			return new ComparisonExpressionAst(left, op, txt, rhs);
 		}
-
-		return result;
+		return left;
 	}
 
 	// CONCAT_EXPRESSION = EXPRESSION [ CONCAT_EXPRESSION ]
@@ -1892,9 +1938,8 @@ public class AwkParser {
 	// not the start of a regular expression. '!' is not ambiguous, as "!~" and
 	// "!=" are single tokens: 1 !0 is the concatenation of 1 and !0. A strongly
 	// typed regular expression (@/re/) is left out too, as gawk refuses it there.
-	private AST CONCAT_EXPRESSION(AST left, boolean allowComparison, boolean allowInKeyword, boolean allowMultidimIndices)
-			throws IOException {
-		AST result = EXPRESSION(left, allowComparison, allowInKeyword, allowMultidimIndices);
+	private AST CONCAT_EXPRESSION(AST left, boolean allowComparison, boolean allowMultidimIndices) throws IOException {
+		AST result = EXPRESSION(left, allowComparison, allowMultidimIndices);
 		if (token == Token.INTEGER
 				|| token == Token.DOUBLE
 				|| token == Token.OPEN_PAREN
@@ -1909,22 +1954,19 @@ public class AwkParser {
 				|| token == Token.NOT
 				|| token == Token.KW_GETLINE
 				|| token == Token.INDIRECT) {
-			return new ConcatExpressionAst(
-					result,
-					CONCAT_EXPRESSION(null, allowComparison, allowInKeyword, allowMultidimIndices));
+			return new ConcatExpressionAst(result, CONCAT_EXPRESSION(null, allowComparison, allowMultidimIndices));
 		}
 		return result;
 	}
 
 	// EXPRESSION : TERM [ (+|-) EXPRESSION ]
-	private AST EXPRESSION(AST left, boolean allowComparison, boolean allowInKeyword, boolean allowMultidimIndices)
-			throws IOException {
-		AST result = TERM(left, allowComparison, allowInKeyword, allowMultidimIndices);
+	private AST EXPRESSION(AST left, boolean allowComparison, boolean allowMultidimIndices) throws IOException {
+		AST result = TERM(left, allowComparison, allowMultidimIndices);
 		while (token == Token.PLUS || token == Token.MINUS) {
 			Token op = token;
 			String txt = text.toString();
 			lexer();
-			AST nextTerm = TERM(null, allowComparison, allowInKeyword, allowMultidimIndices);
+			AST nextTerm = TERM(null, allowComparison, allowMultidimIndices);
 			result = new BinaryExpressionAst(result, op, txt, nextTerm);
 		}
 		return result;
@@ -1933,16 +1975,15 @@ public class AwkParser {
 	// TERM : UNARY_FACTOR [ (*|/|%) TERM ]
 	// An operand that is already parsed (left) can only be the base of a power:
 	// it is complete, so it takes no unary operator and no increment
-	private AST TERM(AST left, boolean allowComparison, boolean allowInKeyword, boolean allowMultidimIndices)
-			throws IOException {
+	private AST TERM(AST left, boolean allowComparison, boolean allowMultidimIndices) throws IOException {
 		AST result = (left == null) ?
-				UNARY_FACTOR(allowComparison, allowInKeyword, allowMultidimIndices) :
-				POWER_FACTOR(left, allowComparison, allowInKeyword, allowMultidimIndices);
+				UNARY_FACTOR(allowComparison, allowMultidimIndices) :
+				POWER_FACTOR(left, allowComparison, allowMultidimIndices);
 		while (token == Token.MULT || token == Token.DIVIDE || token == Token.MOD) {
 			Token op = token;
 			String txt = text.toString();
 			lexer();
-			AST nextUnaryFactor = UNARY_FACTOR(allowComparison, allowInKeyword, allowMultidimIndices);
+			AST nextUnaryFactor = UNARY_FACTOR(allowComparison, allowMultidimIndices);
 			result = new BinaryExpressionAst(result, op, txt, nextUnaryFactor);
 		}
 		return result;
@@ -1952,32 +1993,31 @@ public class AwkParser {
 	// The operand of a unary operator can start with a unary operator itself,
 	// as in !!x and - -x. A unary operator binds less tightly than the power
 	// on its right: -2 ^ 2 is -(2 ^ 2).
-	AST UNARY_FACTOR(boolean allowComparison, boolean allowInKeyword, boolean allowMultidimIndices) throws IOException {
+	AST UNARY_FACTOR(boolean allowComparison, boolean allowMultidimIndices) throws IOException {
 		if (token == Token.NOT) {
 			lexer();
-			return new NotExpressionAst(UNARY_FACTOR(allowComparison, allowInKeyword, allowMultidimIndices));
+			return new NotExpressionAst(UNARY_FACTOR(allowComparison, allowMultidimIndices));
 		} else if (token == Token.MINUS) {
 			lexer();
-			return new NegativeExpressionAst(UNARY_FACTOR(allowComparison, allowInKeyword, allowMultidimIndices));
+			return new NegativeExpressionAst(UNARY_FACTOR(allowComparison, allowMultidimIndices));
 		} else if (token == Token.PLUS) {
 			lexer();
-			return new UnaryPlusExpressionAst(UNARY_FACTOR(allowComparison, allowInKeyword, allowMultidimIndices));
+			return new UnaryPlusExpressionAst(UNARY_FACTOR(allowComparison, allowMultidimIndices));
 		} else {
-			return POWER_FACTOR(null, allowComparison, allowInKeyword, allowMultidimIndices);
+			return POWER_FACTOR(null, allowComparison, allowMultidimIndices);
 		}
 	}
 
 	// POWER_FACTOR : FACTOR_FOR_INCDEC [ ^ UNARY_FACTOR ]
 	// The exponent can start with a unary operator, as in 2 ^ -2, and holds
 	// the powers on its right: 2 ^ 3 ^ 2 is 2 ^ (3 ^ 2), 2 ^ -2 ^ 2 is 2 ^ -(2 ^ 2).
-	private AST POWER_FACTOR(AST left, boolean allowComparison, boolean allowInKeyword, boolean allowMultidimIndices)
-			throws IOException {
-		AST result = (left == null) ? FACTOR_FOR_INCDEC(allowComparison, allowInKeyword, allowMultidimIndices) : left;
+	private AST POWER_FACTOR(AST left, boolean allowComparison, boolean allowMultidimIndices) throws IOException {
+		AST result = (left == null) ? FACTOR_FOR_INCDEC(allowComparison, allowMultidimIndices) : left;
 		if (token == Token.POW) {
 			Token op = token;
 			String txt = text.toString();
 			lexer();
-			AST rhs = UNARY_FACTOR(allowComparison, allowInKeyword, allowMultidimIndices);
+			AST rhs = UNARY_FACTOR(allowComparison, allowMultidimIndices);
 			return new BinaryExpressionAst(result, op, txt, rhs);
 		}
 		return result;
@@ -1990,8 +2030,7 @@ public class AwkParser {
 		return (ast instanceof IDAst) || (ast instanceof ArrayReferenceAst) || (ast instanceof DollarExpressionAst);
 	}
 
-	AST FACTOR_FOR_INCDEC(boolean allowComparison, boolean allowInKeyword, boolean allowMultidimIndices)
-			throws IOException {
+	AST FACTOR_FOR_INCDEC(boolean allowComparison, boolean allowMultidimIndices) throws IOException {
 		boolean preInc = false;
 		boolean preDec = false;
 		boolean postInc = false;
@@ -2004,16 +2043,21 @@ public class AwkParser {
 			lexer();
 		}
 
-		AST factorAst = FACTOR(allowComparison, allowInKeyword, allowMultidimIndices);
+		// ( expr ) is an expression, not an lvalue, even when expr is a variable,
+		// an array element or a field: (i)++ and ++(i) are refused, and (i)++j is
+		// (i) concatenated with ++j
+		boolean parenthesized = token == Token.OPEN_PAREN;
+		AST factorAst = FACTOR(allowComparison, allowMultidimIndices);
+		boolean lvalue = !parenthesized && isLvalue(factorAst);
 
-		if ((preInc || preDec) && !isLvalue(factorAst)) {
+		if ((preInc || preDec) && !lvalue) {
 			throw parserException("Cannot pre inc/dec a non-lvalue");
 		}
 
 		// only do post ops if:
 		// - factorAst is an lvalue
 		// - pre ops were not encountered
-		if (isLvalue(factorAst) && !preInc && !preDec) {
+		if (lvalue && !preInc && !preDec) {
 			if (token == Token.INC) {
 				postInc = true;
 				lexer();
@@ -2036,19 +2080,26 @@ public class AwkParser {
 	// FACTOR : '(' ASSIGNMENT_EXPRESSION ')' | Token.INTEGER | Token.DOUBLE | Token.STRING | GETLINE
 	// [Token.ID-or-array-or-$val] | /[=].../
 	// | [++|--] SYMBOL [++|--]
-	// AST FACTOR(boolean allowComparison, boolean allowInKeyword, boolean allow_post_incdec_operators)
-	AST FACTOR(boolean allowComparison, boolean allowInKeyword, boolean allowMultidimIndices) throws IOException {
+	// AST FACTOR(boolean allowComparison, boolean allow_post_incdec_operators)
+	AST FACTOR(boolean allowComparison, boolean allowMultidimIndices) throws IOException {
 		if (token == Token.OPEN_PAREN) {
 			lexer();
 			// true = allow multi-dimensional array indices (i.e., commas for 1,2,3,4)
-			AST assignmentExpression = ASSIGNMENT_EXPRESSION(null, true, allowInKeyword, true);
+			AST assignmentExpression = ASSIGNMENT_EXPRESSION(null, true, true);
 			lexer(Token.CLOSE_PAREN);
-			if (assignmentExpression instanceof ArrayIndexAst && !(allowInKeyword && token == Token.KW_IN)) {
-				// (expr, expr, ...) is a grouping, not an expression: it is only valid
-				// immediately before "in", as in ((i, j) in array). This also rejects
-				// nested groupings such as (1, (2, 3)), whose inner group is followed
-				// by ')' rather than "in".
-				throw parserException("A parenthesized expression list is only valid before 'in'.");
+			if (assignmentExpression instanceof ArrayIndexAst) {
+				if (token != Token.KW_IN) {
+					// (expr, expr, ...) is a grouping, not an expression: it is only valid
+					// immediately before "in", as in ((i, j) in array). This also rejects
+					// nested groupings such as (1, (2, 3)), whose inner group is followed
+					// by ')' rather than "in".
+					throw parserException("A parenthesized expression list is only valid before 'in'.");
+				}
+				// (i, j) in array is an operand as a whole, like in gawk: the grouping
+				// cannot be the operand of anything else, so 2 * (i, j) in array is
+				// 2 * ((i, j) in array)
+				lexer();
+				return new InExpressionAst(assignmentExpression, IN_ARRAY_OPERAND());
 			}
 			return assignmentExpression;
 		} else if (token == Token.INTEGER) {
@@ -2064,13 +2115,13 @@ public class AwkParser {
 			lexer();
 			return str;
 		} else if (token == Token.INDIRECT) {
-			return INDIRECT_FUNCTION_CALL(allowInKeyword);
+			return INDIRECT_FUNCTION_CALL();
 		} else if (token == Token.TYPED_REGEXP) {
 			AST regexpAst = symbolTable.addTYPED_REGEXP(regexp.toString());
 			lexer();
 			return regexpAst;
 		} else if (token == Token.KW_GETLINE) {
-			return GETLINE_EXPRESSION(null, allowComparison, allowInKeyword);
+			return GETLINE_EXPRESSION(null, allowComparison);
 		} else if (token == Token.DIVIDE || token == Token.DIV_EQ) {
 			readRegexp();
 			if (token == Token.DIV_EQ) {
@@ -2083,18 +2134,26 @@ public class AwkParser {
 			if (token == Token.DOLLAR) {
 				lexer();
 				if (token == Token.INC || token == Token.DEC) {
-					return new DollarExpressionAst(FACTOR_FOR_INCDEC(allowComparison, allowInKeyword, allowMultidimIndices));
+					return new DollarExpressionAst(FACTOR_FOR_INCDEC(allowComparison, allowMultidimIndices));
 				}
 				if (token == Token.NOT || token == Token.MINUS || token == Token.PLUS) {
-					return new DollarExpressionAst(UNARY_FACTOR(allowComparison, allowInKeyword, allowMultidimIndices));
+					return new DollarExpressionAst(UNARY_FACTOR(allowComparison, allowMultidimIndices));
 				}
-				return new DollarExpressionAst(FACTOR(allowComparison, allowInKeyword, allowMultidimIndices));
+				if (token == Token.OPEN_PAREN) {
+					// $(expr): the parentheses hold one expression, they cannot be the
+					// grouping of (i, j) in array, which is an operand as a whole
+					lexer();
+					AST fieldAst = ASSIGNMENT_EXPRESSION(null, true, false);
+					lexer(Token.CLOSE_PAREN);
+					return new DollarExpressionAst(fieldAst);
+				}
+				return new DollarExpressionAst(FACTOR(allowComparison, allowMultidimIndices));
 			}
-			return SYMBOL(allowComparison, allowInKeyword);
+			return SYMBOL(allowComparison);
 		}
 	}
 
-	private AST INDIRECT_FUNCTION_CALL(boolean allowInKeyword) throws IOException {
+	private AST INDIRECT_FUNCTION_CALL() throws IOException {
 		lexer();
 		if (token != Token.ID) {
 			throw parserException("An indirect function call requires a variable name after @.");
@@ -2103,13 +2162,13 @@ public class AwkParser {
 		lexer();
 		int nameLineNo = currentSourceLineNumber();
 		lexer(Token.OPEN_PAREN);
-		AST params = token == Token.CLOSE_PAREN ? null : EXPRESSION_LIST(true, allowInKeyword);
+		AST params = token == Token.CLOSE_PAREN ? null : EXPRESSION_LIST(true);
 		lexer(Token.CLOSE_PAREN);
 		return new IndirectFunctionCallAst(nameLineNo, functionNameAst, params);
 	}
 
 	// SYMBOL : Token.ID [ '(' params ')' | '[' ASSIGNMENT_EXPRESSION ']' ]
-	AST SYMBOL(boolean allowComparison, boolean allowInKeyword) throws IOException {
+	AST SYMBOL(boolean allowComparison) throws IOException {
 		if (token != Token.ID && token != Token.FUNC_ID && token != Token.BUILTIN_FUNC_NAME && token != Token.EXTENSION) {
 			throw parserException("Expecting an Token.ID. Got " + token.name() + ": " + text);
 		}
@@ -2132,7 +2191,7 @@ public class AwkParser {
 			 * if (token == Token.CLOSE_PAREN)
 			 * params = null;
 			 * else
-			 * params = EXPRESSION_LIST(allowComparison, allowInKeyword);
+			 * params = EXPRESSION_LIST(allowComparison);
 			 * lexer(Token.CLOSE_PAREN);
 			 * } else {
 			 * boolean parens = c == '(';
@@ -2141,8 +2200,8 @@ public class AwkParser {
 			 * assert token == Token.OPEN_PAREN;
 			 * lexer();
 			 * }
-			 * //AST symbolAst = SYMBOL(true,true); // allow comparators
-			 * params = EXPRESSION_LIST(allowComparison, allowInKeyword);
+			 * //AST symbolAst = SYMBOL(true); // allow comparators
+			 * params = EXPRESSION_LIST(allowComparison);
 			 * if (parens)
 			 * lexer(Token.CLOSE_PAREN);
 			 * }
@@ -2155,8 +2214,8 @@ public class AwkParser {
 				lexer();
 				if (token == Token.CLOSE_PAREN) {
 					params = null;
-				} else { // comparators allowed, allow “in” inside the extension call
-					params = EXPRESSION_LIST(true, allowInKeyword);
+				} else { // comparators allowed inside the extension call
+					params = EXPRESSION_LIST(true);
 				}
 				lexer(Token.CLOSE_PAREN);
 			} else {
@@ -2166,7 +2225,7 @@ public class AwkParser {
 				 * || (token == Token.GT || token == Token.APPEND || token == Token.PIPE) )
 				 * params = null;
 				 * else
-				 * params = EXPRESSION_LIST(false,true);
+				 * params = EXPRESSION_LIST(false);
 				 */
 				params = null;
 			}
@@ -2181,7 +2240,7 @@ public class AwkParser {
 					if (token == Token.CLOSE_PAREN) {
 						params = null;
 					} else {
-						params = EXPRESSION_LIST(true, allowInKeyword);
+						params = EXPRESSION_LIST(true);
 					}
 					lexer(Token.CLOSE_PAREN);
 				} else {
@@ -2192,7 +2251,7 @@ public class AwkParser {
 				if (token == Token.CLOSE_PAREN) {
 					params = null;
 				} else {
-					params = EXPRESSION_LIST(true, allowInKeyword);
+					params = EXPRESSION_LIST(true);
 				}
 				lexer(Token.CLOSE_PAREN);
 			}
@@ -2204,7 +2263,7 @@ public class AwkParser {
 		}
 		if (token == Token.OPEN_BRACKET) {
 			lexer();
-			AST idxAst = ARRAY_INDEX(true, allowInKeyword);
+			AST idxAst = ARRAY_INDEX(true);
 			lexer(Token.CLOSE_BRACKET);
 			AST arrayReference = symbolTable.addArrayReference(id, idxAst);
 			if (posix && token == Token.OPEN_BRACKET) {
@@ -2212,7 +2271,7 @@ public class AwkParser {
 			}
 			while (!posix && token == Token.OPEN_BRACKET) {
 				lexer();
-				idxAst = ARRAY_INDEX(true, allowInKeyword);
+				idxAst = ARRAY_INDEX(true);
 				lexer(Token.CLOSE_BRACKET);
 				arrayReference = new ArrayReferenceAst(arrayReference, idxAst);
 			}
@@ -2222,15 +2281,15 @@ public class AwkParser {
 	}
 
 	// ARRAY_INDEX : ASSIGNMENT_EXPRESSION [, ARRAY_INDEX]
-	AST ARRAY_INDEX(boolean allowComparison, boolean allowInKeyword) throws IOException {
+	AST ARRAY_INDEX(boolean allowComparison) throws IOException {
 		// Capture the line before parsing the expression: the expression AST can
 		// be a shared identifier node carrying its first occurrence's line.
 		int lineNo = currentSourceLineNumber();
-		AST exprAst = ASSIGNMENT_EXPRESSION(null, allowComparison, allowInKeyword, false);
+		AST exprAst = ASSIGNMENT_EXPRESSION(null, allowComparison, false);
 		if (token == Token.COMMA) {
 			optNewline();
 			lexer();
-			return new ArrayIndexAst(lineNo, exprAst, ARRAY_INDEX(allowComparison, allowInKeyword));
+			return new ArrayIndexAst(lineNo, exprAst, ARRAY_INDEX(allowComparison));
 		} else {
 			return new ArrayIndexAst(lineNo, exprAst, null);
 		}
@@ -2279,7 +2338,7 @@ public class AwkParser {
 			} else if (token == Token.KW_BREAK) {
 				stmt = BREAK_STATEMENT();
 			} else {
-				stmt = EXPRESSION_STATEMENT(true);
+				stmt = EXPRESSION_STATEMENT();
 			}
 			terminator();
 			return stmt;
@@ -2289,22 +2348,18 @@ public class AwkParser {
 		return stmt;
 	}
 
-	AST EXPRESSION_STATEMENT(boolean allowInKeyword) throws IOException {
+	AST EXPRESSION_STATEMENT() throws IOException {
 		// true = allow comparators
 		// false = do Token.NOT allow multi-dimensional array indices
-		// return new ExpressionStatementAst(ASSIGNMENT_EXPRESSION(true, allowInKeyword, false));
-
-		AST exprAst = ASSIGNMENT_EXPRESSION(null, true, allowInKeyword, false);
+		AST exprAst = ASSIGNMENT_EXPRESSION(null, true, false);
 		return new ExpressionStatementAst(exprAst);
 	}
 
 	AST IF_STATEMENT() throws IOException {
 		expectKeyword("if");
 		lexer(Token.OPEN_PAREN);
-		AST expr = ASSIGNMENT_EXPRESSION(null, true, true, false); // allow comparators, allow in keyword, do Token.NOT
-																																// allow
-		// multidim
-		// indices expressions
+		// allow comparators, do Token.NOT allow multidim indices expressions
+		AST expr = ASSIGNMENT_EXPRESSION(null, true, false);
 		lexer(Token.CLOSE_PAREN);
 		int headerLineNo = currentSourceLineNumber();
 
@@ -2380,58 +2435,56 @@ public class AwkParser {
 	AST WHILE_STATEMENT() throws IOException {
 		expectKeyword("while");
 		lexer(Token.OPEN_PAREN);
-		AST expr = ASSIGNMENT_EXPRESSION(null, true, true, false); // allow comparators, allow IN keyword, do Token.NOT
-																																// allow
-		// multidim
-		// indices expressions
+		// allow comparators, do Token.NOT allow multidim indices expressions
+		AST expr = ASSIGNMENT_EXPRESSION(null, true, false);
 		lexer(Token.CLOSE_PAREN);
 		int headerLineNo = currentSourceLineNumber();
 		AST block = BLOCK_OR_STMT();
 		return new WhileStatementAst(headerLineNo, expr, block);
 	}
 
+	// FOR_STATEMENT :
+	// for '(' Token.ID in IN_ARRAY_OPERAND ')' BLOCK_OR_STMT
+	// | for '(' [OPT_SIMPLE_STATEMENT] ; [ASSIGNMENT_EXPRESSION] ; [OPT_SIMPLE_STATEMENT] ')' BLOCK_OR_STMT
 	AST FOR_STATEMENT() throws IOException {
 		expectKeyword("for");
-		AST expr1 = null;
-		AST expr2 = null;
-		AST expr3 = null;
 		lexer(Token.OPEN_PAREN);
-		expr1 = OPT_SIMPLE_STATEMENT(false); // false = "no in keyword allowed"
 
-		// branch here if we expect a for(... in ...) statement
-		if (token == Token.KW_IN) {
-			if (expr1.ast1 == null || expr1.ast2 != null) {
-				throw parserException("Invalid expression prior to 'in' statement. Got : " + expr1);
-			}
-			expr1 = expr1.ast1;
-			// analyze expr1 to make sure it's a singleton IDAst
-			if (!(expr1 instanceof IDAst)) {
-				throw parserException("Expecting an Token.ID for 'in' statement. Got : " + expr1);
-			}
+		// A name directly followed by "in" always starts for (key in array), as
+		// in gawk and mawk: for (k in arr; ...) is a syntax error. Any other
+		// first clause is the one of for (init; condition; increment), where
+		// "in" is the membership operator, as in for (x = 1 in arr; ...).
+		if (token == Token.ID && peekToken() == Token.KW_IN) {
+			AST keyAst = SYMBOL(true);
 			// in
 			lexer();
 			if (token != Token.ID) {
 				throw parserException("Expecting an array or subarray for 'in' statement. Got " + token.name() + ": " + text);
 			}
-			AST arrayAst = SYMBOL(true, true);
+			AST arrayAst = SYMBOL(true);
 			// close paren ...
 			lexer(Token.CLOSE_PAREN);
 			int headerLineNo = currentSourceLineNumber();
 			AST block = BLOCK_OR_STMT();
-			return new ForInStatementAst(headerLineNo, expr1, arrayAst, block);
+			return new ForInStatementAst(headerLineNo, keyAst, arrayAst, block);
 		}
 
+		AST expr1 = OPT_SIMPLE_STATEMENT();
+		AST expr2 = null;
+		AST expr3 = null;
 		if (token == Token.SEMICOLON) {
 			lexer();
 			optNewline();
+		} else if (token == Token.CLOSE_PAREN && expr1 != null && expr1.getAst1() instanceof InExpressionAst) {
+			// for (1 in arr), for ((key) in arr)...
+			throw parserException("Expecting a variable name before 'in' in a for (key in array) statement.");
 		} else {
 			throw parserException("Expecting ;. Got " + token.name() + ": " + text);
 		}
 		int conditionLineNo = 0;
 		if (token != Token.SEMICOLON) {
-			expr2 = ASSIGNMENT_EXPRESSION(null, true, true, false); // allow comparators, allow IN keyword, do Token.NOT allow
-			// multidim
-			// indices expressions
+			// allow comparators, do Token.NOT allow multidim indices expressions
+			expr2 = ASSIGNMENT_EXPRESSION(null, true, false);
 			conditionLineNo = currentSourceLineNumber();
 		}
 		if (token == Token.SEMICOLON) {
@@ -2441,7 +2494,7 @@ public class AwkParser {
 			throw parserException("Expecting ;. Got " + token.name() + ": " + text);
 		}
 		if (token != Token.CLOSE_PAREN) {
-			expr3 = OPT_SIMPLE_STATEMENT(true); // true = "allow the in keyword"
+			expr3 = OPT_SIMPLE_STATEMENT();
 		}
 		lexer(Token.CLOSE_PAREN);
 		if (expr2 == null) {
@@ -2451,7 +2504,7 @@ public class AwkParser {
 		return new ForStatementAst(conditionLineNo, expr1, expr2, expr3, block);
 	}
 
-	AST OPT_SIMPLE_STATEMENT(boolean allowInKeyword) throws IOException {
+	AST OPT_SIMPLE_STATEMENT() throws IOException {
 		if (token == Token.SEMICOLON) {
 			return null;
 		} else if (token == Token.KW_DELETE) {
@@ -2462,7 +2515,7 @@ public class AwkParser {
 			return PRINTF_STATEMENT();
 		} else {
 			// allow non-statement ASTs
-			return EXPRESSION_STATEMENT(allowInKeyword);
+			return EXPRESSION_STATEMENT();
 		}
 	}
 
@@ -2470,7 +2523,7 @@ public class AwkParser {
 	AST DELETE_STATEMENT() throws IOException {
 		expectKeyword("delete");
 		if (token != Token.OPEN_PAREN) {
-			return new DeleteStatementAst(SYMBOL(true, true)); // allow comparators
+			return new DeleteStatementAst(SYMBOL(true)); // allow comparators
 		}
 		// delete (array) is a gawk extension (taken from tawk) that deletes the
 		// whole array, with or without a space after the keyword: the parentheses
@@ -2532,13 +2585,13 @@ public class AwkParser {
 		} else if (endsPrintArgumentList(token)) {
 			funcParams = null;
 		} else {
-			funcParams = EXPRESSION_LIST(false, true); // no comparisons allowed, but allow “in”
+			funcParams = EXPRESSION_LIST(false); // no comparisons allowed
 		}
 
 		if (token == Token.GT || token == Token.APPEND || token == Token.PIPE) {
 			outputToken = token;
 			lexer();
-			outputExpr = ASSIGNMENT_EXPRESSION(null, true, true, false); // allow comparisons, “in”; no multidim indices
+			outputExpr = ASSIGNMENT_EXPRESSION(null, true, false); // allow comparisons; no multidim indices
 		} else {
 			outputToken = null;
 			outputExpr = null;
@@ -2565,7 +2618,7 @@ public class AwkParser {
 			return null;
 		}
 
-		AST params = EXPRESSION_LIST(true, true); // allow comparisons and “in” within parentheses
+		AST params = EXPRESSION_LIST(true); // allow comparisons within parentheses
 		lexer(Token.CLOSE_PAREN);
 
 		if (params instanceof FunctionCallParamListAst) {
@@ -2575,17 +2628,25 @@ public class AwkParser {
 			// the whole group, e.g.: print (1,2) in a
 			boolean membershipKey = !singleExpression && token == Token.KW_IN;
 			if ((singleExpression || membershipKey) && !endsPrintArgumentList(token)) {
-				AST continuedExpression = ASSIGNMENT_EXPRESSION(
-						singleExpression ? paramList.getAst1() : toMultidimIndex(paramList),
-						false,
-						true,
-						false);
+				AST firstOperand;
+				if (singleExpression) {
+					firstOperand = paramList.getAst1();
+				} else {
+					// (i, j) in array is an operand as a whole, which can be raised to a
+					// power: print (1,2) in a ^ 2
+					lexer(); // consume "in"
+					firstOperand = POWER_FACTOR(
+							new InExpressionAst(toMultidimIndex(paramList), IN_ARRAY_OPERAND()),
+							false,
+							false);
+				}
+				AST continuedExpression = ASSIGNMENT_EXPRESSION(firstOperand, false, false);
 				if (token == Token.COMMA) {
 					// A single parenthesized expression followed by a comma continues the
 					// output expression list, e.g.: print (i==0), (i=="")
 					lexer(); // consume ','
 					optNewline(); // allow newline after comma (AWK style)
-					return new FunctionCallParamListAst(continuedExpression, EXPRESSION_LIST(false, true));
+					return new FunctionCallParamListAst(continuedExpression, EXPRESSION_LIST(false));
 				}
 				return new FunctionCallParamListAst(continuedExpression, null);
 			}
@@ -2613,9 +2674,9 @@ public class AwkParser {
 				&& ((FunctionCallParamListAst) params).getAst2() == null) {
 			AST condExpr = ((FunctionCallParamListAst) params).getAst1();
 			lexer();
-			AST trueBlock = TERNARY_BRANCH(true, true, true);
+			AST trueBlock = TERNARY_BRANCH(true, true);
 			lexer(Token.COLON);
-			AST falseBlock = TERNARY_BRANCH(true, true, true);
+			AST falseBlock = TERNARY_BRANCH(true, true);
 			params = new FunctionCallParamListAst(new TernaryExpressionAst(condExpr, trueBlock, falseBlock), null);
 		}
 
@@ -2639,9 +2700,9 @@ public class AwkParser {
 				&& ((FunctionCallParamListAst) params).getAst2() == null) {
 			AST condExpr = ((FunctionCallParamListAst) params).getAst1();
 			lexer();
-			AST trueBlock = TERNARY_BRANCH(true, true, true);
+			AST trueBlock = TERNARY_BRANCH(true, true);
 			lexer(Token.COLON);
-			AST falseBlock = TERNARY_BRANCH(true, true, true);
+			AST falseBlock = TERNARY_BRANCH(true, true);
 			params = new FunctionCallParamListAst(new TernaryExpressionAst(condExpr, trueBlock, falseBlock), null);
 		}
 
@@ -2654,9 +2715,9 @@ public class AwkParser {
 
 	// GETLINE_EXPRESSION : getline [LVALUE] [ < EXPRESSION ]
 	// or, after "command |" (pipeExpr) : getline [LVALUE]
-	AST GETLINE_EXPRESSION(AST pipeExpr, boolean allowComparison, boolean allowInKeyword) throws IOException {
+	AST GETLINE_EXPRESSION(AST pipeExpr, boolean allowComparison) throws IOException {
 		expectKeyword("getline");
-		AST lvalue = LVALUE(allowComparison, allowInKeyword);
+		AST lvalue = LVALUE(allowComparison);
 		if (pipeExpr != null) {
 			// "command | getline [var]" takes no redirection: a '<' that follows is
 			// a comparison of its result
@@ -2668,7 +2729,7 @@ public class AwkParser {
 			// getline < "file" "x" is (getline < "file") "x", and getline < dir "/" name
 			// reads dir. Only arithmetic belongs to the name: getline < "file" + 1
 			// reads the file "1". A name made of several parts needs parentheses.
-			AST fileExpr = EXPRESSION(null, allowComparison, allowInKeyword, false);
+			AST fileExpr = EXPRESSION(null, allowComparison, false);
 			if (isAssignmentOperator(token)) {
 				// getline < f = "file" would otherwise assign to the getline
 				throw parserException(
@@ -2679,13 +2740,13 @@ public class AwkParser {
 		return new GetlineAst(null, lvalue, null);
 	}
 
-	AST LVALUE(boolean allowComparison, boolean allowInKeyword) throws IOException {
+	AST LVALUE(boolean allowComparison) throws IOException {
 		// false = do Token.NOT allow multi dimension indices expressions
 		if (token == Token.DOLLAR) {
-			return FACTOR(allowComparison, allowInKeyword, false);
+			return FACTOR(allowComparison, false);
 		}
 		if (token == Token.ID) {
-			return FACTOR(allowComparison, allowInKeyword, false);
+			return FACTOR(allowComparison, false);
 		}
 		return null;
 	}
@@ -2700,10 +2761,8 @@ public class AwkParser {
 		optNewline();
 		expectKeyword("while");
 		lexer(Token.OPEN_PAREN);
-		AST expr = ASSIGNMENT_EXPRESSION(null, true, true, false); // true = allow comparators, allow IN keyword, do
-																																// Token.NOT
-		// allow
-		// multidim indices expressions
+		// true = allow comparators, do Token.NOT allow multidim indices expressions
+		AST expr = ASSIGNMENT_EXPRESSION(null, true, false);
 		lexer(Token.CLOSE_PAREN);
 		return new DoStatementAst(block, expr);
 	}
@@ -2713,8 +2772,8 @@ public class AwkParser {
 		if (token == Token.SEMICOLON || token == Token.NEWLINE || token == Token.CLOSE_BRACE) {
 			return new ReturnStatementAst(null);
 		} else {
-			return new ReturnStatementAst(ASSIGNMENT_EXPRESSION(null, true, true, false)); // true = allow comparators, allow
-																																											// IN
+			return new ReturnStatementAst(ASSIGNMENT_EXPRESSION(null, true, false)); // true = allow comparators, allow
+																																								// IN
 			// keyword, do Token.NOT allow multidim
 			// indices expressions
 		}
@@ -2725,7 +2784,7 @@ public class AwkParser {
 		if (token == Token.SEMICOLON || token == Token.NEWLINE || token == Token.CLOSE_BRACE) {
 			return new ExitStatementAst(null);
 		} else {
-			return new ExitStatementAst(ASSIGNMENT_EXPRESSION(null, true, true, false)); // true = allow comparators, allow IN
+			return new ExitStatementAst(ASSIGNMENT_EXPRESSION(null, true, false)); // true = allow comparators, allow IN
 			// keyword, do Token.NOT allow multidim
 			// indices
 			// expressions
@@ -4417,9 +4476,6 @@ public class AwkParser {
 		@Override
 		public int populateTuples(AwkTuples tuples) {
 			pushSourceLineNumber(tuples);
-			if (!(getAst2() instanceof IDAst) && !(getAst2() instanceof ArrayReferenceAst)) {
-				throw new SemanticException("Expecting an array for rhs of IN. Got an expression.");
-			}
 
 			// The key is joined and converted with the SUBSEP and CONVFMT in
 			// effect when the operator executes, i.e. after the array operand

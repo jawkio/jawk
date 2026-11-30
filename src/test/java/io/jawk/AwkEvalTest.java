@@ -647,6 +647,59 @@ public class AwkEvalTest {
 	}
 
 	@Test
+	public void testInOperatorResultAsLeftOperand() throws Exception {
+		Map<String, Object> variables = new HashMap<String, Object>(arrayVariable("arr", "a", "alpha"));
+		variables.putAll(arrayVariable("other", "1"));
+
+		assertEquals(1, evalWith("\"a\" in arr == 1", null, variables));
+		assertEquals(0, evalWith("\"b\" in arr == 1", null, variables));
+		assertEquals(1, evalWith("\"a\" in arr < 2", null, variables));
+		assertEquals(1, evalWith("\"a\" in arr ~ /1/", null, variables));
+		assertEquals(1, evalWith("$2 in arr !~ /1/", "alpha beta", variables));
+		assertEquals(1, evalWith("\"a\" in arr in other", null, variables));
+		assertEquals(0, evalWith("\"b\" in arr in other", null, variables));
+		assertEquals(1, evalWith("$1 in arr == 1 && $2 in arr == 0", "alpha beta", variables));
+		assertEquals("no", evalWith("\"a\" in arr == 0 ? \"yes\" : \"no\"", null, variables));
+		// the key is still everything that binds tighter than "in"
+		assertEquals(0, evalWith("1 + \"a\" in arr", null, variables));
+		assertEquals(1, evalWith("\"al\" \"pha\" in arr", null, variables));
+		assertEquals(1, evalWith(new Awk().compileExpression("\"a\" in arr == 1", true), null, variables));
+	}
+
+	@Test
+	public void testMultiDimensionalInOperatorIsAnOperand() throws Exception {
+		// SUBSEP is "\034" by default
+		Map<String, Object> variables = new HashMap<String, Object>(arrayVariable("arr", "1\0342", "alpha\034beta"));
+		variables.putAll(arrayVariable("other", "1"));
+
+		assertEquals(2L, evalWith("2 * (1, 2) in arr", null, variables));
+		assertEquals(0L, evalWith("2 * (2, 1) in arr", null, variables));
+		assertEquals(-1L, evalWith("-(1, 2) in arr", null, variables));
+		assertEquals(0, evalWith("!(1, 2) in arr", null, variables));
+		assertEquals(3L, evalWith("($1, $2) in arr * 3", "alpha beta", variables));
+		assertEquals("51", evalWith("5 (1, 2) in arr", null, variables));
+		assertEquals(1, evalWith("(1, 2) in arr == 1", null, variables));
+		assertEquals(1, evalWith("1 == (1, 2) in arr", null, variables));
+		assertEquals(1, evalWith("(1, 2) in arr in other", null, variables));
+		assertEquals(2L, evalWith(new Awk().compileExpression("2 * (1, 2) in arr", true), null, variables));
+	}
+
+	@Test
+	public void testRightOperandOfInIsOnlyAnArray() throws Exception {
+		Awk awk = new Awk();
+
+		for (String source : new String[] {
+				"\"a\" in (arr)",
+				"\"a\" in 5",
+				"\"a\" in arr + 1",
+				"\"a\" in arr 1",
+				"$(1, 2) in arr",
+				"++(1, 2) in arr" }) {
+			assertThrows(source, ParserException.class, () -> awk.compileExpression(source));
+		}
+	}
+
+	@Test
 	public void testExpressionListWithoutInIsStillRefused() throws Exception {
 		Awk awk = new Awk();
 

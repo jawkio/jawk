@@ -20,6 +20,17 @@ released version automatically via .github/scripts/stamp-behavior-changes.sh.
 
 ## Unreleased
 
+- The `in` operator now has the precedence it has in POSIX and in gawk, in programs as in
+  `Awk.compileExpression()` and `Awk.eval()`. Its right operand is only the array, so its result
+  can be compared, matched or tested with another `in` without parentheses: `"a" in arr == 1` is
+  `("a" in arr) == 1`, and `1 in a in b` is `(1 in a) in b`. These used to fail with a
+  `SemanticException` (`Expecting an array for rhs of IN. Got an expression.`). `(i, j) in arr` is
+  now an operand as a whole, as in gawk: `2 * (1, 2) in arr` is `2 * ((1, 2) in arr)` and
+  `-(1, 2) in arr` is `-((1, 2) in arr)`, where the operator used to apply to the subscripts
+  joined with `SUBSEP`, giving `0`. The key of `expr in arr` is unchanged: `1 + "a" in arr` is
+  still `(1 + "a") in arr`. Two forms that gawk and mawk refuse are now refused with a
+  `ParserException` too: an array in parentheses, `1 in (arr)`, and `$(i, j) in arr`
+  ([#688](https://github.com/jawkio/jawk/issues/688)).
 - `Awk.compileExpression()` and `Awk.eval()` now accept the `in` operator: `$1 in arr`,
   `("a" in arr) ? 1 : 0`, `!("PATH" in ENVIRON)` and `(i, j) in arr` are evaluated as in a
   program. They used to fail with a `ParserException` (`Expecting EOF. Found: KW_IN (in)`), also

@@ -258,6 +258,186 @@ public class AwkParserTest {
 	}
 
 	@Test
+	public void testInResultIsTheLeftOperandOfWhatFollows() throws Exception {
+		AwkTestSupport.awkTest("The result of 'in' can be compared with ==")
+				.script("BEGIN { arr[\"a\"]; print (\"a\" in arr == 1) }")
+				.expectLines("1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("The result of 'in' can be compared with <")
+				.script("BEGIN { arr[\"a\"]; print (\"a\" in arr < 2) }")
+				.expectLines("1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("The result of 'in' can be matched")
+				.script("BEGIN { arr[\"a\"]; x = \"a\" in arr ~ /1/; print x }")
+				.expectLines("1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("The result of 'in' can be matched with !~")
+				.script("BEGIN { arr[\"a\"]; x = \"b\" in arr !~ /1/; print x }")
+				.expectLines("1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("The result of 'in' can be the key of another 'in'")
+				.script("BEGIN { arr[\"a\"]; other[1]; x = \"a\" in arr in other; print x, \"b\" in arr in other }")
+				.expectLines("1 0")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A comparison of the result of 'in' can be the key of another 'in'")
+				.script("BEGIN { arr[1]; x = 1 in arr < 2 in arr; print x }")
+				.expectLines("1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("Comparisons of the result of 'in' combine with && and ||")
+				.script("BEGIN { arr[1]; print (1 in arr == 1 && 2 in arr == 0), (1 in arr == 0 || 2 in arr == 1) }")
+				.expectLines("1 0")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A comparison of the result of 'in' can be the condition of ?:")
+				.script("BEGIN { arr[1]; x = 1 in arr == 0 ? \"yes\" : \"no\"; print x }")
+				.expectLines("no")
+				.runAndAssert();
+		AwkTestSupport.awkTest("print takes a comparison of the result of 'in' without parentheses")
+				.script("BEGIN { arr[1]; print 1 in arr == 1, 2 in arr != 0 }")
+				.expectLines("1 0")
+				.runAndAssert();
+		AwkTestSupport.awkTest("if and while take a comparison of the result of 'in'")
+				.script(
+						"BEGIN { arr[1]; if (1 in arr == 1) print \"yes\"; while (i++ in arr == 0) print \"loop\"; print \"done\" }")
+				.expectLines("yes", "loop", "done")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A pattern can compare the result of 'in'")
+				.script("BEGIN { arr[\"a\"] } $1 in arr == 0 { print \"not in:\", $1 }")
+				.stdin("a\nb\n")
+				.expectLines("not in: b")
+				.runAndAssert();
+		AwkTestSupport.awkTest("The array of 'in' can be a parameter")
+				.script("function f(a) { return 1 in a == 1 } BEGIN { arr[1]; print f(arr) }")
+				.expectLines("1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("The array of 'in' can be a subarray")
+				.script("BEGIN { arr[1][2]; print (2 in arr[1] == 1), (3 in arr[1] == 1) }")
+				.expectLines("1 0")
+				.runAndAssert();
+		AwkTestSupport.awkTest("for (key in array) is not affected")
+				.script(
+						"BEGIN { arr[\"a\"]; for (k in arr) print k, k in arr == 1; for (i = 0; i in arr == 0 && i < 2; i++) print i }")
+				.expectLines("a 1", "0", "1")
+				.runAndAssert();
+	}
+
+	@Test
+	public void testInTakesWhatBindsTighterAsItsKey() throws Exception {
+		AwkTestSupport.awkTest("An arithmetic expression is the key of 'in'")
+				.script("BEGIN { arr[\"a\"]; arr[3]; x = 1 + \"a\" in arr; y = 1 + 2 in arr; print x, y }")
+				.expectLines("0 1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A concatenation is the key of 'in'")
+				.script("BEGIN { arr[\"a1\"]; x = \"a\" 1 in arr; print x }")
+				.expectLines("1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A comparison is the key of 'in'")
+				.script("BEGIN { arr[0]; x = 1 == 2 in arr; print x }")
+				.expectLines("1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A match is the key of 'in'")
+				.script("BEGIN { arr[1]; x = \"a\" ~ \"a\" in arr; print x }")
+				.expectLines("1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A negation is the key of 'in'")
+				.script("BEGIN { arr[0]; x = !1 in arr; print x }")
+				.expectLines("1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("&& takes the result of 'in' as its right operand")
+				.script("BEGIN { arr[1]; x = 1 && 2 in arr; print x }")
+				.expectLines("0")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A comparison is the key of 'in', whose result is compared in turn")
+				.script("BEGIN { arr[1]; x = 2 < 1 in arr == 1; print x }")
+				.expectLines("0")
+				.runAndAssert();
+	}
+
+	@Test
+	public void testMultiDimensionalInIsAnOperandAsAWhole() throws Exception {
+		AwkTestSupport.awkTest("A multiplication takes (i, j) in array as its right operand")
+				.script("BEGIN { arr[1,2]; print (2 * (1, 2) in arr) }")
+				.expectLines("2")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A unary minus applies to (i, j) in array")
+				.script("BEGIN { arr[1,2]; x = -(1, 2) in arr; print x }")
+				.expectLines("-1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A negation applies to (i, j) in array")
+				.script("BEGIN { arr[1,2]; x = !(1, 2) in arr; print x }")
+				.expectLines("0")
+				.runAndAssert();
+		AwkTestSupport.awkTest("(i, j) in array can be concatenated")
+				.script("BEGIN { arr[1,2]; x = 5 (1, 2) in arr; y = (1, 2) in arr 3; print x, y }")
+				.expectLines("51 13")
+				.runAndAssert();
+		AwkTestSupport.awkTest("(i, j) in array can be the left operand of an arithmetic operator")
+				.script("BEGIN { arr[1,2]; x = (1, 2) in arr * 3; y = 2 * (1, 2) in arr + 1; print x, y }")
+				.expectLines("3 3")
+				.runAndAssert();
+		AwkTestSupport.awkTest("(i, j) in array can be compared")
+				.script("BEGIN { arr[1,2]; x = (1, 2) in arr == 1; y = 1 == (1, 2) in arr; print x, y }")
+				.expectLines("1 1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("(i, j) in array can be the key of another 'in'")
+				.script("BEGIN { arr[1,2]; other[1]; x = (1, 2) in arr in other; print x }")
+				.expectLines("1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("(i, j) in array can be a function argument")
+				.script(
+						"function f(a, k) { return (k, 2) in a * 2 } BEGIN { arr[1,2]; print f(arr, 1), length((1, 2) in arr) }")
+				.expectLines("2 1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("print takes an expression that starts with (i, j) in array")
+				.script("BEGIN { arr[1,2]; print (1,2) in arr * 3; print (1,2) in arr == 1, \"x\"; print (1,2) in arr 3 }")
+				.expectLines("3", "1 x", "13")
+				.runAndAssert();
+		AwkTestSupport.awkTest("print takes an expression that holds (i, j) in array")
+				.script("BEGIN { arr[1,2]; print 2 * (1,2) in arr, (1,3) in arr }")
+				.expectLines("2 0")
+				.runAndAssert();
+	}
+
+	@Test
+	public void testRightOperandOfInIsOnlyAnArray() throws Exception {
+		AwkTestSupport.awkTest("The array of 'in' cannot be in parentheses")
+				.script("BEGIN { arr[1]; x = 1 in (arr) }")
+				.expectThrow(ParserException.class)
+				.runAndAssert();
+		AwkTestSupport.awkTest("The array of 'in' cannot be a number")
+				.script("BEGIN { x = 1 in 5 }")
+				.expectThrow(ParserException.class)
+				.runAndAssert();
+		AwkTestSupport.awkTest("The array of 'in' cannot be a function call")
+				.script("function f() { } BEGIN { x = 1 in f() }")
+				.expectThrow(ParserException.class)
+				.runAndAssert();
+		AwkTestSupport.awkTest("The result of 'in' cannot be the operand of + without parentheses")
+				.script("BEGIN { arr[\"a\"]; x = \"a\" in arr + 5 }")
+				.expectThrow(ParserException.class)
+				.runAndAssert();
+		AwkTestSupport.awkTest("The result of 'in' cannot be concatenated without parentheses")
+				.script("BEGIN { arr[\"a\"]; x = \"a\" in arr 5 }")
+				.expectThrow(ParserException.class)
+				.runAndAssert();
+		AwkTestSupport.awkTest("The result of 'in' cannot be piped to getline without parentheses")
+				.script("BEGIN { arr[\"a\"]; x = \"a\" in arr | getline }")
+				.expectThrow(ParserException.class)
+				.runAndAssert();
+		AwkTestSupport.awkTest("$ cannot take a comma group, even before 'in'")
+				.script("BEGIN { arr[1,2]; x = $(1, 2) in arr }")
+				.expectThrow(ParserException.class)
+				.runAndAssert();
+		AwkTestSupport.awkTest("(i, j) in array cannot be incremented")
+				.script("BEGIN { arr[1,2]; x = ++(1, 2) in arr }")
+				.expectThrow(ParserException.class)
+				.runAndAssert();
+		AwkTestSupport.awkTest("for (key in array) cannot be continued with a comparison")
+				.script("BEGIN { arr[1]; for (k in arr == 1) print k }")
+				.expectThrow(ParserException.class)
+				.runAndAssert();
+	}
+
+	@Test
 	public void testGron() throws Exception {
 		AwkTestSupport.awkTest("gron.awk must not trigger any parser exception")
 				.script(scriptResource("/xonixx/gron.awk"))

@@ -1677,7 +1677,12 @@ public class AwkParser {
 		return result;
 	}
 
-	// IN_EXPRESSION = MATCHING_EXPRESSION [ IN_EXPRESSION ]
+	// IN_EXPRESSION = MATCHING_EXPRESSION { in IN_ARRAY_OPERAND [ COMPARISON_TAIL ] [ MATCHING_TAIL ] }
+	// The right operand of "in" is only the array, so that the result of "in"
+	// is the left operand of a comparison or a match that follows it:
+	// "a" in arr == 1 is ("a" in arr) == 1, and 1 in a in b is (1 in a) in b.
+	// The left operand is everything that binds tighter, up to a comparison or
+	// a match: 1 == 2 in arr is (1 == 2) in arr.
 	// allowInKeyword is set false while parsing the first expression within
 	// a for() statement (because it could be "for (key in arr)", and this
 	// production will consume and the for statement will never have a chance
@@ -1686,14 +1691,26 @@ public class AwkParser {
 	private AST IN_EXPRESSION(AST left, boolean allowComparison, boolean allowInKeyword, boolean allowMultidimIndices)
 			throws IOException {
 		AST result = MATCHING_EXPRESSION(left, allowComparison, allowInKeyword, allowMultidimIndices);
-		if (allowInKeyword && token == Token.KW_IN) {
+		while (allowInKeyword && token == Token.KW_IN) {
 			lexer();
-			result = new InExpressionAst(result, IN_EXPRESSION(null, allowComparison, allowInKeyword, allowMultidimIndices));
+			result = new InExpressionAst(result, IN_ARRAY_OPERAND());
+			result = COMPARISON_TAIL(result, allowComparison, allowInKeyword, allowMultidimIndices);
+			result = MATCHING_TAIL(result, allowComparison, allowInKeyword, allowMultidimIndices);
 		}
 		return result;
 	}
 
-	// MATCHING_EXPRESSION = COMPARISON_EXPRESSION [ (~,!~) MATCHING_EXPRESSION ]
+	// IN_ARRAY_OPERAND = Token.ID [ '[' ARRAY_INDEX ']' ... ]
+	// The right operand of "in": the name of an array, with subscripts when it
+	// designates a subarray
+	private AST IN_ARRAY_OPERAND() throws IOException {
+		if (token != Token.ID) {
+			throw parserException("Expecting an array after 'in'. Got " + token.name() + ": " + text);
+		}
+		return SYMBOL(true, true);
+	}
+
+	// MATCHING_EXPRESSION = COMPARISON_EXPRESSION [ MATCHING_TAIL ]
 	private AST MATCHING_EXPRESSION(
 			AST left,
 			boolean allowComparison,
@@ -1701,6 +1718,13 @@ public class AwkParser {
 			boolean allowMultidimIndices)
 			throws IOException {
 		AST result = COMPARISON_EXPRESSION(left, allowComparison, allowInKeyword, allowMultidimIndices);
+		return MATCHING_TAIL(result, allowComparison, allowInKeyword, allowMultidimIndices);
+	}
+
+	// MATCHING_TAIL = (~,!~) MATCHING_EXPRESSION
+	private AST MATCHING_TAIL(AST left, boolean allowComparison, boolean allowInKeyword, boolean allowMultidimIndices)
+			throws IOException {
+		AST result = left;
 		while (token == Token.MATCHES || token == Token.NOT_MATCHES) {
 			Token op = token;
 			String txt = text.toString();
@@ -1711,7 +1735,7 @@ public class AwkParser {
 		return result;
 	}
 
-	// COMPARISON_EXPRESSION = CONCAT_EXPRESSION [ (==,>,>=,<,<=,!=,|) COMPARISON_EXPRESSION ]
+	// COMPARISON_EXPRESSION = CONCAT_EXPRESSION [ COMPARISON_TAIL | '|' GETLINE_EXPRESSION ]
 	// allowComparison is set false when within a print/printf statement;
 	// all other times it is set true
 	private AST COMPARISON_EXPRESSION(
@@ -1721,6 +1745,16 @@ public class AwkParser {
 			boolean allowMultidimIndices)
 			throws IOException {
 		AST result = CONCAT_EXPRESSION(left, allowComparison, allowInKeyword, allowMultidimIndices);
+		if (allowComparison && token == Token.PIPE) {
+			lexer();
+			return GETLINE_EXPRESSION(result, allowComparison, allowInKeyword);
+		}
+		return COMPARISON_TAIL(result, allowComparison, allowInKeyword, allowMultidimIndices);
+	}
+
+	// COMPARISON_TAIL = (==,>,>=,<,<=,!=) COMPARISON_EXPRESSION
+	private AST COMPARISON_TAIL(AST left, boolean allowComparison, boolean allowInKeyword, boolean allowMultidimIndices)
+			throws IOException {
 		if (token == Token.EQ
 				|| token == Token.GE
 				|| token == Token.LT
@@ -1731,13 +1765,9 @@ public class AwkParser {
 			String txt = text.toString();
 			lexer();
 			AST rhs = COMPARISON_EXPRESSION(null, allowComparison, allowInKeyword, allowMultidimIndices);
-			return new ComparisonExpressionAst(result, op, txt, rhs);
-		} else if (allowComparison && token == Token.PIPE) {
-			lexer();
-			return GETLINE_EXPRESSION(result, allowComparison, allowInKeyword);
+			return new ComparisonExpressionAst(left, op, txt, rhs);
 		}
-
-		return result;
+		return left;
 	}
 
 	// CONCAT_EXPRESSION = EXPRESSION [ CONCAT_EXPRESSION ]
@@ -1880,12 +1910,19 @@ public class AwkParser {
 			// true = allow multi-dimensional array indices (i.e., commas for 1,2,3,4)
 			AST assignmentExpression = ASSIGNMENT_EXPRESSION(null, true, allowInKeyword, true);
 			lexer(Token.CLOSE_PAREN);
-			if (assignmentExpression instanceof ArrayIndexAst && !(allowInKeyword && token == Token.KW_IN)) {
-				// (expr, expr, ...) is a grouping, not an expression: it is only valid
-				// immediately before "in", as in ((i, j) in array). This also rejects
-				// nested groupings such as (1, (2, 3)), whose inner group is followed
-				// by ')' rather than "in".
-				throw parserException("A parenthesized expression list is only valid before 'in'.");
+			if (assignmentExpression instanceof ArrayIndexAst) {
+				if (!(allowInKeyword && token == Token.KW_IN)) {
+					// (expr, expr, ...) is a grouping, not an expression: it is only valid
+					// immediately before "in", as in ((i, j) in array). This also rejects
+					// nested groupings such as (1, (2, 3)), whose inner group is followed
+					// by ')' rather than "in".
+					throw parserException("A parenthesized expression list is only valid before 'in'.");
+				}
+				// (i, j) in array is an operand as a whole, like in gawk: the grouping
+				// cannot be the operand of anything else, so 2 * (i, j) in array is
+				// 2 * ((i, j) in array)
+				lexer();
+				return new InExpressionAst(assignmentExpression, IN_ARRAY_OPERAND());
 			}
 			return assignmentExpression;
 		} else if (token == Token.INTEGER) {
@@ -1924,6 +1961,14 @@ public class AwkParser {
 				}
 				if (token == Token.NOT || token == Token.MINUS || token == Token.PLUS) {
 					return new DollarExpressionAst(UNARY_FACTOR(allowComparison, allowInKeyword, allowMultidimIndices));
+				}
+				if (token == Token.OPEN_PAREN) {
+					// $(expr): the parentheses hold one expression, they cannot be the
+					// grouping of (i, j) in array, which is an operand as a whole
+					lexer();
+					AST fieldAst = ASSIGNMENT_EXPRESSION(null, true, allowInKeyword, false);
+					lexer(Token.CLOSE_PAREN);
+					return new DollarExpressionAst(fieldAst);
 				}
 				return new DollarExpressionAst(FACTOR(allowComparison, allowInKeyword, allowMultidimIndices));
 			}
@@ -2403,11 +2448,15 @@ public class AwkParser {
 			// the whole group, e.g.: print (1,2) in a
 			boolean membershipKey = !singleExpression && token == Token.KW_IN;
 			if ((singleExpression || membershipKey) && !endsPrintArgumentList(token)) {
-				AST continuedExpression = ASSIGNMENT_EXPRESSION(
-						singleExpression ? paramList.getAst1() : toMultidimIndex(paramList),
-						false,
-						true,
-						false);
+				AST firstOperand;
+				if (singleExpression) {
+					firstOperand = paramList.getAst1();
+				} else {
+					// (i, j) in array is an operand as a whole
+					lexer(); // consume "in"
+					firstOperand = new InExpressionAst(toMultidimIndex(paramList), IN_ARRAY_OPERAND());
+				}
+				AST continuedExpression = ASSIGNMENT_EXPRESSION(firstOperand, false, true, false);
 				if (token == Token.COMMA) {
 					// A single parenthesized expression followed by a comma continues the
 					// output expression list, e.g.: print (i==0), (i=="")
@@ -4183,9 +4232,6 @@ public class AwkParser {
 		@Override
 		public int populateTuples(AwkTuples tuples) {
 			pushSourceLineNumber(tuples);
-			if (!(getAst2() instanceof IDAst) && !(getAst2() instanceof ArrayReferenceAst)) {
-				throw new SemanticException("Expecting an array for rhs of IN. Got an expression.");
-			}
 
 			// The key is joined and converted with the SUBSEP and CONVFMT in
 			// effect when the operator executes, i.e. after the array operand

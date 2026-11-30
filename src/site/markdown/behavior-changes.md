@@ -57,7 +57,8 @@ released version automatically via .github/scripts/stamp-behavior-changes.sh.
   concatenates `.txt` to the result, where it read `file.txt`. A script that builds a file name
   from several parts must put it in parentheses, as in every AWK: `getline line < (dir "/" name)`.
   Arithmetic still belongs to the file name, as in gawk: `getline < "file" + 1` reads the file
-  `1` ([#705](https://github.com/jawkio/jawk/issues/705)).
+  `1` ([#705](https://github.com/jawkio/jawk/issues/705),
+  [#701](https://github.com/jawkio/jawk/issues/701)).
 - A concatenation now continues when its right operand starts with `!`, `getline` or an indirect
   call (`@name(...)`), as in gawk: `print 1 !0` prints `11`, `x = "A"; print x !x` prints `A0`,
   `print "A" getline "B"` prints `A1B` and `print "X" @f(1)` concatenates the result of the call.

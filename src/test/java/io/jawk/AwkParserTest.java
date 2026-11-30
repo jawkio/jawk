@@ -258,6 +258,131 @@ public class AwkParserTest {
 	}
 
 	@Test
+	public void testPowAfterPrintParentheses() throws Exception {
+		AwkTestSupport.awkTest("A parenthesized print argument can be the base of a power")
+				.script("BEGIN { print (2) ^ 3 }")
+				.expectLines("8")
+				.runAndAssert();
+		AwkTestSupport.awkTest("No space is needed around the parenthesized base of a power")
+				.script("BEGIN { print(2)^3 }")
+				.expectLines("8")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A power after print parentheses is right associative")
+				.script("BEGIN { print (2) ^ 3 ^ 2 }")
+				.expectLines("512")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A power after print parentheses binds tighter than a multiplication")
+				.script("BEGIN { print (2) ^ 3 * 2 }")
+				.expectLines("16")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A power after print parentheses binds tighter than an addition")
+				.script("BEGIN { print (2) ^ 3 + 1 }")
+				.expectLines("9")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A power after print parentheses can be concatenated")
+				.script("BEGIN { print (2) ^ 3 \"a\" }")
+				.expectLines("8a")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A power after print parentheses can be compared")
+				.script("BEGIN { print (2) ^ 3 == 8 }")
+				.expectLines("1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A power after print parentheses can be the condition of a ternary")
+				.script("BEGIN { print (2) ^ 3 ? \"y\" : \"n\" }")
+				.expectLines("y")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A power after print parentheses can continue the output list")
+				.script("BEGIN { print (2) ^ 3, \"x\" }")
+				.expectLines("8 x")
+				.runAndAssert();
+		AwkTestSupport.awkTest("Each parenthesized print argument can be the base of a power")
+				.script("BEGIN { print (2) ^ 3 ^ 2, (2) ^ 2 }")
+				.expectLines("512 4")
+				.runAndAssert();
+		AwkTestSupport.awkTest("The exponent after print parentheses can be parenthesized too")
+				.script("BEGIN { print (2) ^ (3) ^ 2 }")
+				.expectLines("512")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A power after print parentheses can be redirected")
+				.script("BEGIN { print (2) ^ 3 > \"/dev/stdout\" }")
+				.expectLines("8")
+				.runAndAssert();
+		AwkTestSupport.awkTest("** is a power after print parentheses too")
+				.script("BEGIN { print (2) ** 3 ** 2 }")
+				.expectLines("512")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A parenthesized field can be the base of a power")
+				.script("{ print ($1) ^ 2 }")
+				.stdin("3 4\n")
+				.expectLines("9")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A unary minus before print parentheses applies to the power")
+				.script("BEGIN { print -(2) ^ 2 }")
+				.expectLines("-4")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A concatenated parenthesized operand can be the base of a power")
+				.script("BEGIN { print (2) (3) ^ 2 }")
+				.expectLines("29")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A parenthesized group of several expressions cannot be the base of a power")
+				.script("BEGIN { print (1, 2) ^ 3 }")
+				.expectThrow(ParserException.class)
+				.runAndAssert();
+		AwkTestSupport.awkTest("A power cannot start on the line after print parentheses")
+				.script("BEGIN { print (2)\n^ 3 }")
+				.expectThrow(ParserException.class)
+				.runAndAssert();
+	}
+
+	@Test
+	public void testPowAfterPrintfParentheses() throws Exception {
+		AwkTestSupport.awkTest("A parenthesized printf format can be the base of a power")
+				.script("BEGIN { printf (2) ^ 3 }")
+				.expect("8")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A power after printf parentheses is right associative")
+				.script("BEGIN { printf (2) ^ 3 ^ 2 }")
+				.expect("512")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A power after printf parentheses binds tighter than a multiplication")
+				.script("BEGIN { printf (2) ^ 3 * 2 }")
+				.expect("16")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A power after printf parentheses is the format, followed by its arguments")
+				.script("BEGIN { printf (2) ^ 3, \"x\" }")
+				.expect("8")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A unary minus before printf parentheses applies to the power")
+				.script("BEGIN { printf -(2) ^ 2 }")
+				.expect("-4")
+				.runAndAssert();
+	}
+
+	@Test
+	public void testNoPostIncrementAfterPrintParentheses() throws Exception {
+		AwkTestSupport.awkTest("A parenthesized print argument cannot be post-incremented")
+				.script("BEGIN { i = 1; print (i)++ }")
+				.expectThrow(ParserException.class)
+				.runAndAssert();
+		AwkTestSupport.awkTest("A parenthesized print argument cannot be post-decremented")
+				.script("BEGIN { i = 1; print (i)-- }")
+				.expectThrow(ParserException.class)
+				.runAndAssert();
+		AwkTestSupport.awkTest("A parenthesized printf format cannot be post-incremented")
+				.script("BEGIN { i = 1; printf (i)++ }")
+				.expectThrow(ParserException.class)
+				.runAndAssert();
+		AwkTestSupport.awkTest("++ after print parentheses is the pre-increment of the next operand")
+				.script("BEGIN { i = 1; j = 5; print (i)++ j; print i, j }")
+				.expectLines("16", "1 6")
+				.runAndAssert();
+		AwkTestSupport.awkTest("-- after print parentheses is the pre-decrement of the next operand")
+				.script("BEGIN { i = 1; j = 5; print (i) --j; print i, j }")
+				.expectLines("14", "1 4")
+				.runAndAssert();
+	}
+
+	@Test
 	public void testGron() throws Exception {
 		AwkTestSupport.awkTest("gron.awk must not trigger any parser exception")
 				.script(scriptResource("/xonixx/gron.awk"))

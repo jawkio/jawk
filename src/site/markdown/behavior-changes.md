@@ -20,6 +20,11 @@ released version automatically via .github/scripts/stamp-behavior-changes.sh.
 
 ## Unreleased
 
+- A parenthesized expression that follows `print` or `printf` can now be the base of a power:
+  `print (2) ^ 3` prints `8`, `print (2) ^ 3 ^ 2` prints `512` and `print (2) ^ 3 * 2` prints
+  `16`, as in gawk and mawk, and likewise with `**`. These used to fail with a `ParserException`
+  (`Expecting statement terminator. Got POW: ^`)
+  ([#690](https://github.com/jawkio/jawk/issues/690)).
 - `Awk.compileExpression()` and `Awk.eval()` now accept the `in` operator: `$1 in arr`,
   `("a" in arr) ? 1 : 0`, `!("PATH" in ENVIRON)` and `(i, j) in arr` are evaluated as in a
   program. They used to fail with a `ParserException` (`Expecting EOF. Found: KW_IN (in)`), also

@@ -1777,9 +1777,13 @@ public class AwkParser {
 	}
 
 	// TERM : UNARY_FACTOR [ (*|/|%) TERM ]
+	// An operand that is already parsed (left) can only be the base of a power:
+	// it is complete, so it takes no unary operator and no increment
 	private AST TERM(AST left, boolean allowComparison, boolean allowInKeyword, boolean allowMultidimIndices)
 			throws IOException {
-		AST result = (left == null) ? UNARY_FACTOR(allowComparison, allowInKeyword, allowMultidimIndices) : left;
+		AST result = (left == null) ?
+				UNARY_FACTOR(allowComparison, allowInKeyword, allowMultidimIndices) :
+				POWER_FACTOR(left, allowComparison, allowInKeyword, allowMultidimIndices);
 		while (token == Token.MULT || token == Token.DIVIDE || token == Token.MOD) {
 			Token op = token;
 			String txt = text.toString();

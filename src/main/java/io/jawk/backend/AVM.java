@@ -1125,9 +1125,8 @@ public class AVM implements VariableManager, Closeable {
 			if (functionNames.contains(name)) {
 				throw new IllegalArgumentException("Cannot assign a scalar to a function name (" + name + ").");
 			}
-			if (isPersistentEligibleGlobal(name)) {
-				validateSeededGlobalValue(name, entry.getValue());
-			}
+			// also ARGV, ENVIRON and the other arrays that the AVM does not keep
+			validateSeededGlobalValue(name, entry.getValue());
 		}
 	}
 

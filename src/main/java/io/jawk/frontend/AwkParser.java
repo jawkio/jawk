@@ -1794,23 +1794,28 @@ public class AwkParser {
 		return result;
 	}
 
-	// UNARY_FACTOR : [ ! | - | + ] POWER_FACTOR
+	// UNARY_FACTOR : ( ! | - | + ) UNARY_FACTOR | POWER_FACTOR
+	// The operand of a unary operator can start with a unary operator itself,
+	// as in !!x and - -x. A unary operator binds less tightly than the power
+	// on its right: -2 ^ 2 is -(2 ^ 2).
 	AST UNARY_FACTOR(boolean allowComparison, boolean allowInKeyword, boolean allowMultidimIndices) throws IOException {
 		if (token == Token.NOT) {
 			lexer();
-			return new NotExpressionAst(POWER_FACTOR(null, allowComparison, allowInKeyword, allowMultidimIndices));
+			return new NotExpressionAst(UNARY_FACTOR(allowComparison, allowInKeyword, allowMultidimIndices));
 		} else if (token == Token.MINUS) {
 			lexer();
-			return new NegativeExpressionAst(POWER_FACTOR(null, allowComparison, allowInKeyword, allowMultidimIndices));
+			return new NegativeExpressionAst(UNARY_FACTOR(allowComparison, allowInKeyword, allowMultidimIndices));
 		} else if (token == Token.PLUS) {
 			lexer();
-			return new UnaryPlusExpressionAst(POWER_FACTOR(null, allowComparison, allowInKeyword, allowMultidimIndices));
+			return new UnaryPlusExpressionAst(UNARY_FACTOR(allowComparison, allowInKeyword, allowMultidimIndices));
 		} else {
 			return POWER_FACTOR(null, allowComparison, allowInKeyword, allowMultidimIndices);
 		}
 	}
 
-	// POWER_FACTOR : FACTOR_FOR_INCDEC [ ^ POWER_FACTOR ]
+	// POWER_FACTOR : FACTOR_FOR_INCDEC [ ^ UNARY_FACTOR ]
+	// The exponent can start with a unary operator, as in 2 ^ -2, and holds
+	// the powers on its right: 2 ^ 3 ^ 2 is 2 ^ (3 ^ 2), 2 ^ -2 ^ 2 is 2 ^ -(2 ^ 2).
 	private AST POWER_FACTOR(AST left, boolean allowComparison, boolean allowInKeyword, boolean allowMultidimIndices)
 			throws IOException {
 		AST result = (left == null) ? FACTOR_FOR_INCDEC(allowComparison, allowInKeyword, allowMultidimIndices) : left;
@@ -1818,7 +1823,7 @@ public class AwkParser {
 			Token op = token;
 			String txt = text.toString();
 			lexer();
-			AST rhs = POWER_FACTOR(null, allowComparison, allowInKeyword, allowMultidimIndices);
+			AST rhs = UNARY_FACTOR(allowComparison, allowInKeyword, allowMultidimIndices);
 			return new BinaryExpressionAst(result, op, txt, rhs);
 		}
 		return result;

@@ -20,6 +20,13 @@ released version automatically via .github/scripts/stamp-behavior-changes.sh.
 
 ## Unreleased
 
+- A unary operator (`-`, `+`, `!`) is now accepted in the exponent of a power and after another
+  unary operator, as in gawk and mawk: `2 ^ -2` is `0.25`, `2 ^ !0` is `2`, `!!x` is `1` when `x`
+  is true, `- -2` is `2`. A unary operator applies to the power on its right, so `2 ^ -2 ^ 2` is
+  `2 ^ -(2 ^ 2)`, and it binds tighter than any other operator, so `2 ^ -2 * 3` is
+  `(2 ^ -2) * 3`. These used to fail with a `ParserException`
+  (`Expecting an Token.ID. Got MINUS: -`), in programs as in `Awk.compileExpression()` and
+  `Awk.eval()` ([#693](https://github.com/jawkio/jawk/issues/693)).
 - A parenthesized expression that follows `print` or `printf` can now be the base of a power:
   `print (2) ^ 3` prints `8`, `print (2) ^ 3 ^ 2` prints `512` and `print (2) ^ 3 * 2` prints
   `16`, as in gawk and mawk, and likewise with `**`. These used to fail with a `ParserException`

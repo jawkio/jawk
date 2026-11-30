@@ -563,6 +563,22 @@ public class AwkParser {
 	}
 
 	/**
+	 * Builds the error for a backslash that is followed by something else than
+	 * the end of its line, outside of a string and of a regular expression, as
+	 * gawk reports it. The character after the backslash, in {@code c}, is still
+	 * on the line of the backslash, which {@code getLineNumber()} counts from 0
+	 * until its newline is read.
+	 *
+	 * @return the exception to throw, with the 1-based line of the backslash
+	 */
+	private LexerException backslashNotLastOnLine() {
+		return new LexerException(
+				"backslash not last character on line",
+				currentScriptSource.getDescription(),
+				reader.getLineNumber() + 1);
+	}
+
+	/**
 	 * Returns the 1-based line of the last consumed token, to stamp onto AST
 	 * nodes that will later emit tuple line markers for runtime error reporting.
 	 * A node built once its last token is consumed takes the line where it ends,
@@ -607,6 +623,13 @@ public class AwkParser {
 				case 'v':
 					string.append('\013');
 					break; // VT 0x0B
+				case '\n':
+					// A backslash at the end of a line continues the string on
+					// the next line, without the newline, as in gawk and mawk.
+					// The string token then belongs to the line where it ends,
+					// as a token after a continued line does.
+					tokenLine = reader.getLineNumber() + 1;
+					break;
 				// Octal notation: \N \NN \NNN
 				case '0':
 				case '1':
@@ -804,9 +827,15 @@ public class AwkParser {
 				break;
 			}
 			if (c == '\\') {
+				// A backslash outside of a string or a regular expression only
+				// continues the line: it must end it, as in gawk. A carriage
+				// return before the newline is already skipped by read(), and
+				// the end of the source ends its last line.
 				read();
 				if (c == '\n') {
 					read();
+				} else if (c >= 0) {
+					throw backslashNotLastOnLine();
 				}
 				continue;
 			}
@@ -1394,8 +1423,21 @@ public class AwkParser {
 	}
 
 	private boolean validateIncludeTerminator() throws IOException {
-		while (c == ' ' || c == '\t') {
+		while (true) {
+			while (c == ' ' || c == '\t') {
+				read();
+			}
+			if (c != '\\') {
+				break;
+			}
+			// as in lexer(), a backslash only continues the line, and the end
+			// of the source ends its last line
 			read();
+			if (c == '\n') {
+				read();
+			} else if (c >= 0) {
+				throw backslashNotLastOnLine();
+			}
 		}
 		if (c == '#') {
 			while (c >= 0 && c != '\n') {
@@ -1610,9 +1652,17 @@ public class AwkParser {
 		// multi-dimensional subscript reports errors where it starts.
 		int lineNo = currentSourceLineNumber();
 
+		// FACTOR returns the expression inside '( expr )' as is, so the group leaves
+		// no trace in the AST. A variable, an array element or a field that comes
+		// out of an argument starting with '(' can only be such a group: remember
+		// it, so that the arguments that must be a variable or an array refuse it.
+		boolean startsWithParen = token == Token.OPEN_PAREN;
+
 		// 1) Parse exactly one assignment expression.
 		// Passing `allowComparisons` will decide if ‘>’/’<’ become comparisons or redirectors.
 		AST expr = ASSIGNMENT_EXPRESSION(null, allowComparisons, /* allowMultidim= */ false);
+		boolean groupedLvalue = startsWithParen
+				&& (expr instanceof IDAst || expr instanceof ArrayReferenceAst || expr instanceof DollarExpressionAst);
 
 		// 2) If the next token is a comma, consume it and build the rest of the list.
 		// This supports both regular function calls and print/printf argument lists.
@@ -1621,11 +1671,11 @@ public class AwkParser {
 			optNewline(); // allow newline after comma (AWK style)
 
 			AST rest = EXPRESSION_LIST(allowComparisons);
-			return new FunctionCallParamListAst(lineNo, expr, rest);
+			return new FunctionCallParamListAst(lineNo, expr, rest, groupedLvalue);
 		}
 
 		// 3) No comma ⇒ this single expression is a one‐element list.
-		return new FunctionCallParamListAst(lineNo, expr, null);
+		return new FunctionCallParamListAst(lineNo, expr, null, groupedLvalue);
 	}
 
 	private AST ASSIGNMENT_EXPRESSION(AST left, boolean allowComparison, boolean allowMultidimIndices)
@@ -1634,6 +1684,9 @@ public class AwkParser {
 		// component of a multi-dimensional subscript group, the group's line is
 		// where the group starts.
 		int startLineNo = currentSourceLineNumber();
+		// An operand that is already parsed (left) is a parenthesized group, like
+		// an expression that starts with '('
+		boolean startsWithGroup = left != null || token == Token.OPEN_PAREN;
 		AST ternaryExpression = TERNARY_EXPRESSION(left, allowComparison, allowMultidimIndices);
 		AST result = ternaryExpression;
 		if (token == Token.EQUALS
@@ -1643,6 +1696,12 @@ public class AwkParser {
 				|| token == Token.DIV_EQ
 				|| token == Token.MOD_EQ
 				|| token == Token.POW_EQ) {
+			if (startsWithGroup && isLvalue(ternaryExpression)) {
+				// A variable, an array element or a field never starts with '(': the
+				// whole left-hand side is a parenthesized group, as in (x) = 2, and
+				// ( expr ) is an expression, not an lvalue
+				throw parserException("Cannot assign to a parenthesized expression");
+			}
 			Token op = token;
 			String txt = text.toString();
 			lexer();
@@ -1669,17 +1728,56 @@ public class AwkParser {
 		return result;
 	}
 
-	// TERNARY_EXPRESSION = LOGICAL_OR_EXPRESSION [ ? TERNARY_EXPRESSION : TERNARY_EXPRESSION ]
+	// TERNARY_EXPRESSION = LOGICAL_OR_EXPRESSION [ ? TERNARY_BRANCH : TERNARY_BRANCH ]
 	private AST TERNARY_EXPRESSION(AST left, boolean allowComparison, boolean allowMultidimIndices) throws IOException {
 		AST condition = LOGICAL_OR_EXPRESSION(left, allowComparison, allowMultidimIndices);
 		if (token == Token.QUESTION_MARK) {
 			lexer();
-			AST trueBlock = TERNARY_EXPRESSION(null, allowComparison, allowMultidimIndices);
+			AST trueBlock = TERNARY_BRANCH(allowComparison, allowMultidimIndices);
 			lexer(Token.COLON);
-			AST falseBlock = TERNARY_EXPRESSION(null, allowComparison, allowMultidimIndices);
+			AST falseBlock = TERNARY_BRANCH(allowComparison, allowMultidimIndices);
 			return new TernaryExpressionAst(condition, trueBlock, falseBlock);
 		}
 		return condition;
+	}
+
+	// TERNARY_BRANCH = TERNARY_EXPRESSION, or an assignment as in c ? a = 1 : b = 2
+	private AST TERNARY_BRANCH(boolean allowComparison, boolean allowMultidimIndices) throws IOException {
+		boolean startsWithGroup = token == Token.OPEN_PAREN;
+		AST branch = TERNARY_EXPRESSION(null, allowComparison, allowMultidimIndices);
+		return rightOperandAssignment(startsWithGroup, branch, allowComparison);
+	}
+
+	private static boolean isAssignmentOperator(Token candidate) {
+		return candidate == Token.EQUALS
+				|| candidate == Token.PLUS_EQ
+				|| candidate == Token.MINUS_EQ
+				|| candidate == Token.MULT_EQ
+				|| candidate == Token.DIV_EQ
+				|| candidate == Token.MOD_EQ
+				|| candidate == Token.POW_EQ;
+	}
+
+	// The right operand of a comparison, a match, && or ||, and either branch
+	// of ?:, can be an assignment, whose right-hand side is the whole rest of
+	// the expression, as in gawk: 1 && x = 2 is 1 && (x = 2), and 1 < x = 2 < 5
+	// is 1 < (x = (2 < 5)). The operand has already been parsed when the
+	// assignment operator shows up: it starts an assignment only when it is a
+	// variable, an array element or a field. Any other operand (1 + x, "a" x,
+	// !x, 1 in x...) is left as is, and the enclosing ASSIGNMENT_EXPRESSION
+	// refuses the assignment on the whole expression, like gawk and mawk do.
+	// A variable, an array element or a field never starts with '(': an operand
+	// that does is a parenthesized group, as in 1 && (x) = 2, which is not an
+	// lvalue either.
+	private AST rightOperandAssignment(boolean startsWithGroup, AST operand, boolean allowComparison) throws IOException {
+		if (startsWithGroup || !isLvalue(operand) || !isAssignmentOperator(token)) {
+			return operand;
+		}
+		Token op = token;
+		String txt = text.toString();
+		lexer();
+		AST value = ASSIGNMENT_EXPRESSION(null, allowComparison, false);
+		return new AssignmentExpressionAst(operand, op, txt, value);
 	}
 
 	// LOGICAL_OR_EXPRESSION = LOGICAL_AND_EXPRESSION [ || LOGICAL_OR_EXPRESSION ]
@@ -1690,7 +1788,9 @@ public class AwkParser {
 			Token op = token;
 			String txt = text.toString();
 			lexer();
+			boolean startsWithGroup = token == Token.OPEN_PAREN;
 			AST rhs = LOGICAL_OR_EXPRESSION(null, allowComparison, allowMultidimIndices);
+			rhs = rightOperandAssignment(startsWithGroup, rhs, allowComparison);
 			result = new LogicalExpressionAst(result, op, txt, rhs);
 		}
 		return result;
@@ -1704,7 +1804,9 @@ public class AwkParser {
 			Token op = token;
 			String txt = text.toString();
 			lexer();
+			boolean startsWithGroup = token == Token.OPEN_PAREN;
 			AST rhs = LOGICAL_AND_EXPRESSION(null, allowComparison, allowMultidimIndices);
+			rhs = rightOperandAssignment(startsWithGroup, rhs, allowComparison);
 			result = new LogicalExpressionAst(result, op, txt, rhs);
 		}
 		return result;
@@ -1724,8 +1826,8 @@ public class AwkParser {
 		while (token == Token.KW_IN) {
 			lexer();
 			result = new InExpressionAst(result, IN_ARRAY_OPERAND());
-			result = COMPARISON_TAIL(result, allowComparison, allowMultidimIndices);
-			result = MATCHING_TAIL(result, allowComparison, allowMultidimIndices);
+			result = COMPARISON_TAIL(result, allowComparison, allowMultidimIndices, false);
+			result = MATCHING_TAIL(result, allowComparison, allowMultidimIndices, false);
 		}
 		return result;
 	}
@@ -1742,18 +1844,34 @@ public class AwkParser {
 
 	// MATCHING_EXPRESSION = COMPARISON_EXPRESSION [ MATCHING_TAIL ]
 	private AST MATCHING_EXPRESSION(AST left, boolean allowComparison, boolean allowMultidimIndices) throws IOException {
+		return MATCHING_EXPRESSION(left, allowComparison, allowMultidimIndices, false);
+	}
+
+	// chained is true for the right operand of a match: the right operand of
+	// the second match of "a" ~ "b" ~ x is not taken as an assignment, since
+	// this production groups the chain as "a" ~ ("b" ~ x), where gawk reads
+	// ("a" ~ "b") ~ x
+	private AST MATCHING_EXPRESSION(AST left, boolean allowComparison, boolean allowMultidimIndices, boolean chained)
+			throws IOException {
 		AST result = COMPARISON_EXPRESSION(left, allowComparison, allowMultidimIndices);
-		return MATCHING_TAIL(result, allowComparison, allowMultidimIndices);
+		return MATCHING_TAIL(result, allowComparison, allowMultidimIndices, chained);
 	}
 
 	// MATCHING_TAIL = (~,!~) MATCHING_EXPRESSION
-	private AST MATCHING_TAIL(AST left, boolean allowComparison, boolean allowMultidimIndices) throws IOException {
+	// chained is the one of the MATCHING_EXPRESSION that this tail ends, and
+	// false after "in", whose result starts a match of its own
+	private AST MATCHING_TAIL(AST left, boolean allowComparison, boolean allowMultidimIndices, boolean chained)
+			throws IOException {
 		AST result = left;
 		while (token == Token.MATCHES || token == Token.NOT_MATCHES) {
 			Token op = token;
 			String txt = text.toString();
 			lexer();
-			AST rhs = MATCHING_EXPRESSION(null, allowComparison, allowMultidimIndices);
+			boolean startsWithGroup = token == Token.OPEN_PAREN;
+			AST rhs = MATCHING_EXPRESSION(null, allowComparison, allowMultidimIndices, true);
+			if (!chained) {
+				rhs = rightOperandAssignment(startsWithGroup, rhs, allowComparison);
+			}
 			result = new ComparisonExpressionAst(result, op, txt, rhs);
 		}
 		return result;
@@ -1763,6 +1881,14 @@ public class AwkParser {
 	// allowComparison is set false when within a print/printf statement;
 	// all other times it is set true
 	private AST COMPARISON_EXPRESSION(AST left, boolean allowComparison, boolean allowMultidimIndices)
+			throws IOException {
+		return COMPARISON_EXPRESSION(left, allowComparison, allowMultidimIndices, false);
+	}
+
+	// chained is true for the right operand of a comparison: a comparison is
+	// not associative in gawk, which refuses 1 < 2 < x = 2, so the right operand
+	// of the second comparison of a chain is not taken as an assignment
+	private AST COMPARISON_EXPRESSION(AST left, boolean allowComparison, boolean allowMultidimIndices, boolean chained)
 			throws IOException {
 		AST result = CONCAT_EXPRESSION(left, allowComparison, allowMultidimIndices);
 		while (allowComparison && token == Token.PIPE) {
@@ -1777,11 +1903,14 @@ public class AwkParser {
 					allowComparison,
 					allowMultidimIndices);
 		}
-		return COMPARISON_TAIL(result, allowComparison, allowMultidimIndices);
+		return COMPARISON_TAIL(result, allowComparison, allowMultidimIndices, chained);
 	}
 
 	// COMPARISON_TAIL = (==,>,>=,<,<=,!=) COMPARISON_EXPRESSION
-	private AST COMPARISON_TAIL(AST left, boolean allowComparison, boolean allowMultidimIndices) throws IOException {
+	// chained is the one of the COMPARISON_EXPRESSION that this tail ends, and
+	// false after "in", whose result starts a comparison of its own
+	private AST COMPARISON_TAIL(AST left, boolean allowComparison, boolean allowMultidimIndices, boolean chained)
+			throws IOException {
 		if (token == Token.EQ
 				|| token == Token.GE
 				|| token == Token.LT
@@ -1791,7 +1920,11 @@ public class AwkParser {
 			Token op = token;
 			String txt = text.toString();
 			lexer();
-			AST rhs = COMPARISON_EXPRESSION(null, allowComparison, allowMultidimIndices);
+			boolean startsWithGroup = token == Token.OPEN_PAREN;
+			AST rhs = COMPARISON_EXPRESSION(null, allowComparison, allowMultidimIndices, true);
+			if (!chained) {
+				rhs = rightOperandAssignment(startsWithGroup, rhs, allowComparison);
+			}
 			return new ComparisonExpressionAst(left, op, txt, rhs);
 		}
 		return left;
@@ -1901,16 +2034,21 @@ public class AwkParser {
 			lexer();
 		}
 
+		// ( expr ) is an expression, not an lvalue, even when expr is a variable,
+		// an array element or a field: (i)++ and ++(i) are refused, and (i)++j is
+		// (i) concatenated with ++j
+		boolean parenthesized = token == Token.OPEN_PAREN;
 		AST factorAst = FACTOR(allowComparison, allowMultidimIndices);
+		boolean lvalue = !parenthesized && isLvalue(factorAst);
 
-		if ((preInc || preDec) && !isLvalue(factorAst)) {
+		if ((preInc || preDec) && !lvalue) {
 			throw parserException("Cannot pre inc/dec a non-lvalue");
 		}
 
 		// only do post ops if:
 		// - factorAst is an lvalue
 		// - pre ops were not encountered
-		if (isLvalue(factorAst) && !preInc && !preDec) {
+		if (lvalue && !preInc && !preDec) {
 			if (token == Token.INC) {
 				postInc = true;
 				lexer();
@@ -2372,18 +2510,27 @@ public class AwkParser {
 		}
 	}
 
+	// DELETE_STATEMENT : delete SYMBOL | delete '(' Token.ID ')'
 	AST DELETE_STATEMENT() throws IOException {
-		boolean parens = c == '(';
 		expectKeyword("delete");
-		if (parens) {
-			lexer();
+		if (token != Token.OPEN_PAREN) {
+			return new DeleteStatementAst(SYMBOL(true)); // allow comparators
 		}
-		AST symbolAst = SYMBOL(true); // allow comparators
-		if (parens) {
-			lexer(Token.CLOSE_PAREN);
+		// delete (array) is a gawk extension (taken from tawk) that deletes the
+		// whole array, with or without a space after the keyword: the parentheses
+		// hold only an array name, never an array element
+		lexer();
+		if (token != Token.ID) {
+			throw parserException("Expecting an array name in delete (...). Got " + token.name() + ": " + text);
 		}
-
-		return new DeleteStatementAst(symbolAst);
+		String id = text.toString();
+		lexer();
+		if (token != Token.CLOSE_PAREN) {
+			throw parserException("delete (...) takes only an array name. Got " + token.name() + ": " + text);
+		}
+		AST arrayAst = symbolTable.addID(id);
+		lexer();
+		return new DeleteStatementAst(arrayAst);
 	}
 
 	private static final class ParsedPrintStatement {
@@ -2518,9 +2665,9 @@ public class AwkParser {
 				&& ((FunctionCallParamListAst) params).getAst2() == null) {
 			AST condExpr = ((FunctionCallParamListAst) params).getAst1();
 			lexer();
-			AST trueBlock = TERNARY_EXPRESSION(null, true, true);
+			AST trueBlock = TERNARY_BRANCH(true, true);
 			lexer(Token.COLON);
-			AST falseBlock = TERNARY_EXPRESSION(null, true, true);
+			AST falseBlock = TERNARY_BRANCH(true, true);
 			params = new FunctionCallParamListAst(new TernaryExpressionAst(condExpr, trueBlock, falseBlock), null);
 		}
 
@@ -2544,9 +2691,9 @@ public class AwkParser {
 				&& ((FunctionCallParamListAst) params).getAst2() == null) {
 			AST condExpr = ((FunctionCallParamListAst) params).getAst1();
 			lexer();
-			AST trueBlock = TERNARY_EXPRESSION(null, true, true);
+			AST trueBlock = TERNARY_BRANCH(true, true);
 			lexer(Token.COLON);
-			AST falseBlock = TERNARY_EXPRESSION(null, true, true);
+			AST falseBlock = TERNARY_BRANCH(true, true);
 			params = new FunctionCallParamListAst(new TernaryExpressionAst(condExpr, trueBlock, falseBlock), null);
 		}
 
@@ -2574,6 +2721,11 @@ public class AwkParser {
 			// reads dir. Only arithmetic belongs to the name: getline < "file" + 1
 			// reads the file "1". A name made of several parts needs parentheses.
 			AST fileExpr = EXPRESSION(null, allowComparison, false);
+			if (isAssignmentOperator(token)) {
+				// getline < f = "file" would otherwise assign to the getline
+				throw parserException(
+						"The file of a redirected getline cannot be an assignment: use parentheses, as in getline < (file = ...).");
+			}
 			return new GetlineAst(null, lvalue, fileExpr);
 		}
 		return new GetlineAst(null, lvalue, null);
@@ -2656,6 +2808,43 @@ public class AwkParser {
 		}
 	}
 
+	/**
+	 * Tells whether the first argument of a parameter list is a parenthesized
+	 * variable, array element or field, like {@code (x)} in {@code sub(/b/, "X", (x))}.
+	 *
+	 * @param params a node of an argument list, whose first AST is the argument
+	 * @return <code>true</code> if this argument is a parenthesized lvalue
+	 */
+	private static boolean isGroupedLvalue(AST params) {
+		return params instanceof FunctionCallParamListAst && ((FunctionCallParamListAst) params).isGroupedLvalue();
+	}
+
+	/**
+	 * Tells whether the first argument of a parameter list is a parenthesized
+	 * variable name, like {@code (arr)} in {@code split(s, (arr))}: it is the
+	 * value of the variable, never an array that the callee could fill.
+	 *
+	 * @param params a node of an argument list, whose first AST is the argument
+	 * @return <code>true</code> if this argument is a parenthesized variable name
+	 */
+	private static boolean isGroupedVariable(AST params) {
+		return isGroupedLvalue(params) && params.getAst1() instanceof IDAst;
+	}
+
+	/**
+	 * Pushes the value of a parenthesized variable, like {@code (arr)} in
+	 * {@code length((arr))}. Like in gawk, the group is a scalar value: the
+	 * value is checked when the script runs, so that an array fails there.
+	 *
+	 * @param argument the variable inside the parentheses
+	 * @param tuples the tuples to populate
+	 */
+	private static void populateGroupedValueTuples(AST argument, AwkTuples tuples) {
+		argument.populateTuples(tuples);
+		tuples.dup();
+		tuples.popScalar();
+	}
+
 	private void populateArrayOperandTuples(
 			AST arrayAst,
 			AwkTuples tuples,
@@ -2697,6 +2886,9 @@ public class AwkParser {
 					tuples,
 					true,
 					"Parameter position " + (parameterIndex + 1) + " must be an array or subarray.");
+		} else if (isGroupedVariable(params)) {
+			// (x) is a scalar value, even for typeof() and isarray(), as in gawk
+			populateGroupedValueTuples(params.getAst1(), tuples);
 		} else if (literalRegexpIndexes.contains(Integer.valueOf(parameterIndex))) {
 			populateRawRegexpParameterTuples(params.getAst1(), tuples);
 		} else if (introspectParameterIndexes.contains(Integer.valueOf(parameterIndex))) {
@@ -2750,8 +2942,13 @@ public class AwkParser {
 		if (parameterIndex >= maxParameterCount) {
 			// Raw-value evaluation runs the expression's side effects but merely
 			// peeks at bare variables, so an untyped variable passed as an extra
-			// argument is not autovivified into an assigned scalar.
-			populateRawValueTuples(params.getAst1(), tuples);
+			// argument is not autovivified into an assigned scalar. A
+			// parenthesized variable is a scalar value, which an array is not.
+			if (isGroupedVariable(params)) {
+				populateGroupedValueTuples(params.getAst1(), tuples);
+			} else {
+				populateRawValueTuples(params.getAst1(), tuples);
+			}
 			tuples.pop();
 			populateActualParametersUpTo(
 					tuples,
@@ -2761,12 +2958,15 @@ public class AwkParser {
 			return 0;
 		}
 		AST argument = params.getAst1();
-		if (argument instanceof IDAst && !isJrtManagedSpecialName(((IDAst) argument).id)) {
+		if (argument instanceof IDAst && !isJrtManagedSpecialName(((IDAst) argument).id) && !isGroupedVariable(params)) {
 			IDAst idAst = (IDAst) argument;
 			tuples.pushIndirectArgument(idAst.offset, idAst.isGlobal);
 		} else if (argument instanceof ArrayReferenceAst) {
 			((ArrayReferenceAst) argument).populateTargetReferenceTuples(tuples);
 			tuples.pushIndirectArrayArgument();
+		} else if (isGroupedVariable(params)) {
+			// (x) passes the value of x, as gawk does: an array fails at run time
+			populateGroupedValueTuples(argument, tuples);
 		} else {
 			argument.populateTuples(tuples);
 		}
@@ -2816,12 +3016,15 @@ public class AwkParser {
 			return 0;
 		}
 		AST argument = params.getAst1();
-		if (argument instanceof IDAst && !isJrtManagedSpecialName(((IDAst) argument).id)) {
+		if (argument instanceof IDAst && !isJrtManagedSpecialName(((IDAst) argument).id) && !isGroupedVariable(params)) {
 			IDAst idAst = (IDAst) argument;
 			tuples.pushIndirectArgument(idAst.offset, idAst.isGlobal);
 		} else if (argument instanceof ArrayReferenceAst) {
 			((ArrayReferenceAst) argument).populateTargetReferenceTuples(tuples);
 			tuples.pushIndirectArrayArgument();
+		} else if (isGroupedVariable(params)) {
+			// (x) passes the value of x, as gawk does: an array fails at run time
+			populateGroupedValueTuples(argument, tuples);
 		} else {
 			argument.populateTuples(tuples);
 		}
@@ -4938,9 +5141,15 @@ public class AwkParser {
 						params.getAst1() :
 						params;
 				int ast1Result;
-				if (argument instanceof IDAst && !isJrtManagedSpecialName(((IDAst) argument).id)) {
+				if (argument instanceof IDAst
+						&& !isJrtManagedSpecialName(((IDAst) argument).id)
+						&& !isGroupedVariable(params)) {
 					IDAst idAst = (IDAst) argument;
 					tuples.pushIndirectArgument(idAst.offset, idAst.isGlobal);
+					ast1Result = 1;
+				} else if (isGroupedVariable(params)) {
+					// length((arr)) is the length of a value, which an array is not
+					populateGroupedValueTuples(argument, tuples);
 					ast1Result = 1;
 				} else {
 					ast1Result = argument.populateTuples(tuples);
@@ -4990,6 +5199,12 @@ public class AwkParser {
 			}
 			if (numargs != 2 && numargs != 3) {
 				throw new SemanticException("sub requires 2 or 3 arguments, not " + numargs);
+			}
+
+			if (numargs == 3 && isGroupedLvalue(getAst1().getAst2().getAst2())) {
+				// (x), (a[1]) and ($1) are values, which sub cannot change
+				throw new SemanticException(
+						"sub's 3rd argument must be either an id, an array reference, or an input field reference");
 			}
 
 			populateRawRegexpParameterTuples(getAst1().getAst1(), tuples);
@@ -5048,7 +5263,9 @@ public class AwkParser {
 				throw new SemanticException("split needs at least 2 arguments");
 			}
 			AST ptr = getAst1().getAst2().getAst1();
-			if (!(ptr instanceof IDAst) && !(ptr instanceof ArrayReferenceAst)) {
+			// (arr) is the value of arr, not an array. Like gawk, (arr[1]) is still
+			// accepted: it evaluates to the subarray arr[1].
+			if ((!(ptr instanceof IDAst) && !(ptr instanceof ArrayReferenceAst)) || isGroupedVariable(getAst1().getAst2())) {
 				throw new SemanticException("split needs an array or subarray reference as its 2nd argument");
 			}
 			if (ptr instanceof IDAst) {
@@ -5095,12 +5312,32 @@ public class AwkParser {
 
 	private final class FunctionCallParamListAst extends AST {
 
+		private final boolean groupedLvalue;
+
 		private FunctionCallParamListAst(AST expr, AST rest) {
 			super(expr, rest);
+			this.groupedLvalue = false;
 		}
 
 		private FunctionCallParamListAst(int lineNo, AST expr, AST rest) {
+			this(lineNo, expr, rest, false);
+		}
+
+		private FunctionCallParamListAst(int lineNo, AST expr, AST rest, boolean groupedLvalue) {
 			super(lineNo, expr, rest);
+			this.groupedLvalue = groupedLvalue;
+		}
+
+		/**
+		 * Whether the first argument of this list is a parenthesized variable,
+		 * array element or field, as in {@code (x)}, {@code ((a[1]))} or
+		 * {@code ($1)}: its AST is the one of the variable, but it is a value,
+		 * neither a variable that can be changed nor an array.
+		 *
+		 * @return <code>true</code> if the argument is a parenthesized lvalue
+		 */
+		private boolean isGroupedLvalue() {
+			return groupedLvalue;
 		}
 
 		@Override
@@ -5866,7 +6103,12 @@ public class AwkParser {
 					introspectIndexes.add(Integer.valueOf(idx));
 				}
 				for (int idx : reqArrayIdxs) {
-					AST paramAst = getParamAst((FunctionCallParamListAst) getAst1(), idx).getAst1();
+					AST paramNode = getParamAst((FunctionCallParamListAst) getAst1(), idx);
+					AST paramAst = paramNode.getAst1();
+					if (isGroupedVariable(paramNode)) {
+						// (arr) is passed as a value, which the extension refuses at run time
+						continue;
+					}
 					if (paramAst instanceof IDAst) {
 						IDAst idAst = (IDAst) paramAst;
 						if (idAst.isScalar()) {

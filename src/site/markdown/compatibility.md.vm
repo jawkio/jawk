@@ -308,6 +308,14 @@ not reproduce is gawk's exact timing: gawk computes the subscript before attempt
 Jawk after, which is only observable when the subscript expression itself inspects or assigns
 ERRNO.
 
+The file of `getline < file` and `getline var < file` is an operand that takes the arithmetic
+operators only, as in gawk: a concatenation, a comparison, a match, `in`, `&&`, `||` and `?:`
+that follow it apply to the result of the getline. `while (getline line < f > 0)` is
+`while ((getline line < f) > 0)`, and a file that is a concatenation needs parentheses:
+`getline line < (dir "/" name)`. Without them, `getline line < dir "/" name` reads from `dir`. An
+arithmetic operator belongs to the file (`getline line < "file" + 1` reads from the file named
+`1`), where mawk applies it to the result of the getline.
+
 ${esc.h}${esc.h}${esc.h} Range patterns
 
 Range patterns (`begpat, endpat`) evaluate their two conditions lazily, as POSIX requires: the start condition is evaluated only while outside the range, and the end condition only once the range has started — including on the very record that starts it, so a range can begin and end on the same record. Conditions with side effects, such as `a++ == 2, a++ == 5`, therefore behave exactly as in gawk and One True Awk: each condition's side effects run only on the records where that condition is actually tested.

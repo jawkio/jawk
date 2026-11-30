@@ -27,6 +27,31 @@ released version automatically via .github/scripts/stamp-behavior-changes.sh.
   without parentheses, `getline line < dir "/" name`, now reads from `dir`, and
   `while (getline line < file > 0)` now ends
   ([#702](https://github.com/jawkio/jawk/issues/702)).
+- `delete (arr)` deletes the whole array whether or not a space or a tab follows `delete`, as in
+  gawk. It used to work only with `(` right after the keyword: `delete (arr)` failed with a
+  `ParserException` (`Expecting an Token.ID. Got OPEN_PAREN`). The parentheses now take only an
+  array name: `delete(arr[1])`, which used to delete the element, is now refused with a
+  `ParserException`, as in gawk and mawk; write `delete arr[1]` instead
+  ([#700](https://github.com/jawkio/jawk/issues/700)).
+- An assignment can now be the right operand of a comparison, of `~` and `!~`, of `&&` and of
+  `||`, and either branch of `?:`, as in gawk and mawk: `1 && x = 2` is `1 && (x = 2)`,
+  `1 < x = 2 < 5` is `1 < (x = (2 < 5))`, and `c ? a = 1 : b = 2` assigns `a` or `b`. Only a
+  variable, an array element or a field can be assigned there, and the value assigned is the
+  whole rest of the expression. These forms used to fail with a `SemanticException` (`Cannot
+  perform an assignment on: LogicalExpressionAst`) or a `ParserException` (`Expecting COLON`).
+  An assignment after an arithmetic operator, a concatenation, a unary operator or `in`
+  (`1 + x = 2`, `"a" x = 2`, `!x = 2`, `1 in x = 2`), or after a chain of comparisons
+  (`1 < 2 < x = 2`), is still refused ([#699](https://github.com/jawkio/jawk/issues/699)).
+- A parenthesized variable is now a value, as in gawk, where a variable or an array is required,
+  so Jawk refuses scripts it used to accept. `sub()` and `gsub()` refuse a parenthesized target
+  when the script is compiled, as they refuse `x "c"`: `sub(/b/, "X", (x))`, `((x))`, `(a[1])`
+  and `($1)` used to change `x`, `a[1]` or `$1`. `split(s, (arr))` is refused when the script is
+  compiled, and `patsplit(s, (arr))`, `length((arr))`, `asort((arr))`, `typeof((arr))`,
+  `isarray((arr))` and `f((arr))`, even as an extra argument, fail when they run if `arr` is an
+  array, or is filled as one: they used to split into, sort, measure, describe or pass the array.
+  `f((x))` still passes the value of a scalar `x`, and an untyped `x` becomes an unassigned scalar
+  there and in `typeof((x))`, like in gawk. `(arr[1])` is still accepted as the subarray `arr[1]`,
+  and `gensub(/b/, "X", 1, (x))` still works ([#698](https://github.com/jawkio/jawk/issues/698)).
 - `getline` is now grouped as in gawk. `command | getline [var]` is an operand, so a comparison,
   an arithmetic operator or a concatenation can follow it: `while (cmd | getline line > 0)` now
   parses, as do `cmd | getline x == 1`, `cmd | getline x + 1` and `cmd | getline x "a"`. These
@@ -39,7 +64,8 @@ released version automatically via .github/scripts/stamp-behavior-changes.sh.
   concatenates `.txt` to the result, where it read `file.txt`. A script that builds a file name
   from several parts must put it in parentheses, as in every AWK: `getline line < (dir "/" name)`.
   Arithmetic still belongs to the file name, as in gawk: `getline < "file" + 1` reads the file
-  `1` ([#705](https://github.com/jawkio/jawk/issues/705)).
+  `1` ([#705](https://github.com/jawkio/jawk/issues/705),
+  [#701](https://github.com/jawkio/jawk/issues/701)).
 - A concatenation now continues when its right operand starts with `!`, `getline` or an indirect
   call (`@name(...)`), as in gawk: `print 1 !0` prints `11`, `x = "A"; print x !x` prints `A0`,
   `print "A" getline "B"` prints `A1B` and `print "X" @f(1)` concatenates the result of the call.

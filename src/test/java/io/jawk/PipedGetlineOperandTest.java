@@ -109,8 +109,9 @@ public class PipedGetlineOperandTest {
 		AwkTestSupport.awkTest("an operand after cmd | getline [var] is concatenated with its result")
 				.script(
 						"BEGIN { x = \"Z\"; a = \"echo 1\" | getline y x; b = \"echo 2\" | getline \"a\";"
-								+ " c = \"echo 3\" | getline 1 2; d = \"echo 4\" | getline v ++z;" + " print a, b, c, d, y, $0, v, z }")
-				.expectLines("1Z 1a 112 11 1 3 4 1")
+								+ " c = \"echo 3\" | getline 1 2; d = \"echo 4\" | getline v ++z;"
+								+ " e = \"echo 5\" | getline !w; print a, b, c, d, e, y, $0, v, z, \"[\" w \"]\" }")
+				.expectLines("1Z 1a 112 11 11 1 5 4 1 []")
 				.runAndAssert();
 	}
 

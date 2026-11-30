@@ -1711,7 +1711,8 @@ public class AwkParser {
 		return result;
 	}
 
-	// COMPARISON_EXPRESSION = CONCAT_EXPRESSION [ (==,>,>=,<,<=,!=,|) COMPARISON_EXPRESSION ]
+	// COMPARISON_EXPRESSION = CONCAT_EXPRESSION { | GETLINE_EXPRESSION, continued as the first
+	// operand of a CONCAT_EXPRESSION } [ (==,>,>=,<,<=,!=) COMPARISON_EXPRESSION ]
 	// allowComparison is set false when within a print/printf statement;
 	// all other times it is set true
 	private AST COMPARISON_EXPRESSION(
@@ -1721,6 +1722,14 @@ public class AwkParser {
 			boolean allowMultidimIndices)
 			throws IOException {
 		AST result = CONCAT_EXPRESSION(left, allowComparison, allowInKeyword, allowMultidimIndices);
+		while (allowComparison && token == Token.PIPE) {
+			lexer();
+			// "command | getline [var]" is an operand, like in gawk: any binary
+			// operator, or another operand to concatenate, can follow it
+			AST getline = GETLINE_EXPRESSION(result, allowComparison, allowInKeyword);
+			AST operand = POWER_FACTOR(getline, allowComparison, allowInKeyword, allowMultidimIndices);
+			result = CONCAT_EXPRESSION(operand, allowComparison, allowInKeyword, allowMultidimIndices);
+		}
 		if (token == Token.EQ
 				|| token == Token.GE
 				|| token == Token.LT
@@ -1732,9 +1741,6 @@ public class AwkParser {
 			lexer();
 			AST rhs = COMPARISON_EXPRESSION(null, allowComparison, allowInKeyword, allowMultidimIndices);
 			return new ComparisonExpressionAst(result, op, txt, rhs);
-		} else if (allowComparison && token == Token.PIPE) {
-			lexer();
-			return GETLINE_EXPRESSION(result, allowComparison, allowInKeyword);
 		}
 
 		return result;
@@ -2483,7 +2489,8 @@ public class AwkParser {
 	AST GETLINE_EXPRESSION(AST pipeExpr, boolean allowComparison, boolean allowInKeyword) throws IOException {
 		expectKeyword("getline");
 		AST lvalue = LVALUE(allowComparison, allowInKeyword);
-		if (token == Token.LT) {
+		// after "command | getline [var]", "<" is a comparison, not a redirection
+		if (pipeExpr == null && token == Token.LT) {
 			lexer();
 			AST assignmentExpr = ASSIGNMENT_EXPRESSION(null, allowComparison, allowInKeyword, false); // do Token.NOT allow
 																																																// multidim

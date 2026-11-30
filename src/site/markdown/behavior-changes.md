@@ -20,6 +20,13 @@ released version automatically via .github/scripts/stamp-behavior-changes.sh.
 
 ## Unreleased
 
+- `command | getline` and `command | getline var` are now operands, as in gawk: a comparison, an
+  arithmetic operator or another operand to concatenate can follow them and applies to the result
+  of the getline, so `while ("cmd" | getline line > 0)` reads every line of `cmd`. These forms used
+  to fail with a `ParserException` (`Expecting CLOSE_PAREN. Found: GT (>)`). In particular,
+  `command | getline var < expr` now compares the result of the getline with `expr`, where it used
+  to take `expr` as a file name and ignore it: `"echo hi" | getline y < 1` gives `0` instead of `1`
+  ([#701](https://github.com/jawkio/jawk/issues/701)).
 - `Awk.compileExpression()` and `Awk.eval()` now accept the `in` operator: `$1 in arr`,
   `("a" in arr) ? 1 : 0`, `!("PATH" in ENVIRON)` and `(i, j) in arr` are evaluated as in a
   program. They used to fail with a `ParserException` (`Expecting EOF. Found: KW_IN (in)`), also

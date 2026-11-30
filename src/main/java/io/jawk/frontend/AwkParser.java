@@ -2430,18 +2430,27 @@ public class AwkParser {
 		}
 	}
 
+	// DELETE_STATEMENT : delete SYMBOL | delete '(' Token.ID ')'
 	AST DELETE_STATEMENT() throws IOException {
-		boolean parens = c == '(';
 		expectKeyword("delete");
-		if (parens) {
-			lexer();
+		if (token != Token.OPEN_PAREN) {
+			return new DeleteStatementAst(SYMBOL(true, true)); // allow comparators
 		}
-		AST symbolAst = SYMBOL(true, true); // allow comparators
-		if (parens) {
-			lexer(Token.CLOSE_PAREN);
+		// delete (array) is a gawk extension (taken from tawk) that deletes the
+		// whole array, with or without a space after the keyword: the parentheses
+		// hold only an array name, never an array element
+		lexer();
+		if (token != Token.ID) {
+			throw parserException("Expecting an array name in delete (...). Got " + token.name() + ": " + text);
 		}
-
-		return new DeleteStatementAst(symbolAst);
+		String id = text.toString();
+		lexer();
+		if (token != Token.CLOSE_PAREN) {
+			throw parserException("delete (...) takes only an array name. Got " + token.name() + ": " + text);
+		}
+		AST arrayAst = symbolTable.addID(id);
+		lexer();
+		return new DeleteStatementAst(arrayAst);
 	}
 
 	private static final class ParsedPrintStatement {

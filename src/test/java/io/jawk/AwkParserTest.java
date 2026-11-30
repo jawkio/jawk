@@ -1546,4 +1546,92 @@ public class AwkParserTest {
 					.runAndAssert();
 		}
 	}
+
+	@Test
+	public void testDeleteParenthesizedArrayName() throws Exception {
+		AwkTestSupport.awkTest("delete(a) deletes the whole array")
+				.script("BEGIN { a[1] = 5; delete(a); print length(a) }")
+				.expectLines("0")
+				.runAndAssert();
+		AwkTestSupport.awkTest("delete (a) with a space deletes the whole array")
+				.script("BEGIN { a[1] = 5; delete (a); print length(a) }")
+				.expectLines("0")
+				.runAndAssert();
+		AwkTestSupport.awkTest("delete<TAB>(a) deletes the whole array")
+				.script("BEGIN { a[1] = 5; delete\t(a); print length(a) }")
+				.expectLines("0")
+				.runAndAssert();
+		AwkTestSupport.awkTest("delete (a) as the body of an if")
+				.script("BEGIN { a[1] = 5; if (1) delete (a); print length(a) }")
+				.expectLines("0")
+				.runAndAssert();
+		AwkTestSupport.awkTest("delete (arr) on an array parameter")
+				.script("function f(arr) { delete (arr) } BEGIN { a[1] = 5; f(a); print length(a) }")
+				.expectLines("0")
+				.runAndAssert();
+		AwkTestSupport.awkTest("delete (a) as the increment of a for loop")
+				.script("BEGIN { a[1] = 5; for (i = 0; i < 1; delete (a)) i++; print length(a) }")
+				.expectLines("0")
+				.runAndAssert();
+	}
+
+	@Test
+	public void testDeleteParenthesesTakeOnlyAnArrayName() throws Exception {
+		AwkTestSupport.awkTest("delete(a[1]) is refused")
+				.script("BEGIN { a[1] = 5; a[2] = 6; delete(a[1]); print length(a) }")
+				.expectThrow(ParserException.class)
+				.runAndAssert();
+		AwkTestSupport.awkTest("delete (a[1]) is refused")
+				.script("BEGIN { a[1] = 5; a[2] = 6; delete (a[1]); print length(a) }")
+				.expectThrow(ParserException.class)
+				.runAndAssert();
+		AwkTestSupport.awkTest("delete(a[1]) is refused as the increment of a for loop")
+				.script("BEGIN { a[1] = 5; for (i = 0; i < 1; delete(a[1])) i++; print length(a) }")
+				.expectThrow(ParserException.class)
+				.runAndAssert();
+		AwkTestSupport.awkTest("delete ((a)) is refused")
+				.script("BEGIN { a[1] = 5; delete ((a)); print length(a) }")
+				.expectThrow(ParserException.class)
+				.runAndAssert();
+		AwkTestSupport.awkTest("delete (a)[1] is refused")
+				.script("BEGIN { a[1] = 5; delete (a)[1]; print length(a) }")
+				.expectThrow(ParserException.class)
+				.runAndAssert();
+		AwkTestSupport.awkTest("delete (f(a)) is refused")
+				.script("function f(x) { return x } BEGIN { a[1] = 5; delete (f(a)); print length(a) }")
+				.expectThrow(ParserException.class)
+				.runAndAssert();
+		AwkTestSupport.awkTest("delete () is refused")
+				.script("BEGIN { a[1] = 5; delete (); print length(a) }")
+				.expectThrow(ParserException.class)
+				.runAndAssert();
+	}
+
+	@Test
+	public void testDeleteWithoutParentheses() throws Exception {
+		AwkTestSupport.awkTest("delete a deletes the whole array")
+				.script("BEGIN { a[1] = 5; delete a; print length(a) }")
+				.expectLines("0")
+				.runAndAssert();
+		AwkTestSupport.awkTest("delete a[1] deletes one element")
+				.script("BEGIN { a[1] = 5; a[2] = 6; delete a[1]; print length(a) }")
+				.expectLines("1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("delete a[(1)] deletes one element")
+				.script("BEGIN { a[1] = 5; a[2] = 6; delete a[(1)]; print length(a) }")
+				.expectLines("1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("delete a[1,2] deletes one element")
+				.script("BEGIN { a[1,2] = 5; a[2] = 6; delete a[1,2]; print length(a) }")
+				.expectLines("1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("delete a as the increment of a for loop")
+				.script("BEGIN { a[1] = 5; for (i = 0; i < 1; delete a) i++; print length(a) }")
+				.expectLines("0")
+				.runAndAssert();
+		AwkTestSupport.awkTest("delete a[1] as the increment of a for loop")
+				.script("BEGIN { a[1] = 5; a[2] = 6; for (i = 0; i < 1; delete a[1]) i++; print length(a) }")
+				.expectLines("1")
+				.runAndAssert();
+	}
 }

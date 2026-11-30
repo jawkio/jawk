@@ -33,6 +33,12 @@ released version automatically via .github/scripts/stamp-behavior-changes.sh.
   continues the line there). A backslash immediately followed by the end of the line, also with
   a carriage return before the newline, still continues the line, and line numbers are unchanged
   ([#703](https://github.com/jawkio/jawk/issues/703)).
+- `delete (arr)` deletes the whole array whether or not a space or a tab follows `delete`, as in
+  gawk. It used to work only with `(` right after the keyword: `delete (arr)` failed with a
+  `ParserException` (`Expecting an Token.ID. Got OPEN_PAREN`). The parentheses now take only an
+  array name: `delete(arr[1])`, which used to delete the element, is now refused with a
+  `ParserException`, as in gawk and mawk; write `delete arr[1]` instead
+  ([#700](https://github.com/jawkio/jawk/issues/700)).
 - An assignment can now be the right operand of a comparison, of `~` and `!~`, of `&&` and of
   `||`, and either branch of `?:`, as in gawk and mawk: `1 && x = 2` is `1 && (x = 2)`,
   `1 < x = 2 < 5` is `1 < (x = (2 < 5))`, and `c ? a = 1 : b = 2` assigns `a` or `b`. Only a

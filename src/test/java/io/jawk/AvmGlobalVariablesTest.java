@@ -30,6 +30,7 @@ import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -375,6 +376,84 @@ public class AvmGlobalVariablesTest {
 	}
 
 	@Test
+	public void settingsVariableNamedLikeAFunctionIsRefusedOnAReusedAvmToo() throws Exception {
+		AwkSettings settings = new AwkSettings();
+		settings.putVariable("payload", Long.valueOf(1L));
+		Awk awk = new Awk(settings);
+		String withFunction = "function payload() { return 1 } BEGIN { print payload() }";
+
+		try (AVM avm = awk.createAvm()) {
+			assertEquals("1\n", run(avm, awk, "BEGIN { x = 1; print payload }"));
+			// refused on an AVM that has globals, as on a new one, and on a retry
+			for (int i = 0; i < 2; i++) {
+				AwkRuntimeException refused = assertThrows(AwkRuntimeException.class, () -> run(avm, awk, withFunction));
+				assertTrue(refused.getCause() instanceof IllegalArgumentException);
+				assertTrue(refused.getMessage().contains("payload"));
+			}
+		}
+		try (AVM avm = awk.createAvm()) {
+			for (int i = 0; i < 2; i++) {
+				AwkRuntimeException refused = assertThrows(AwkRuntimeException.class, () -> run(avm, awk, withFunction));
+				assertTrue(refused.getCause() instanceof IllegalArgumentException);
+			}
+		}
+	}
+
+	@Test
+	public void clearGlobalsDropsThePerCallVariablesOfTheLastRun() throws Exception {
+		AwkExpression unset = AWK.compileExpression("x == \"\"");
+
+		try (AVM avm = AWK.createAvm()) {
+			assertEquals(0, avm.eval(unset, record("a"), variable("x", "set")));
+			assertEquals("set", String.valueOf(avm.getVariable("x")));
+			avm.clearGlobals();
+			assertNull(avm.getVariable("x"));
+			// also for an evaluation on the runtime as it stands
+			assertEquals(1, avm.eval(unset));
+		}
+	}
+
+	@Test
+	public void snapshotTakenDuringARunHoldsTheGlobalsOfTheRunningScript() throws Exception {
+		AwkProgram counting = AWK.compile("{ count++ }");
+		final List<Object> counts = new ArrayList<Object>();
+
+		try (AVM avm = AWK.createAvm()) {
+			// the globals have the layout of another script: the program runs on a frame
+			retainNameAndTemp(avm);
+			avm.setAwkSink(new AppendableAwkSink(new StringBuilder(), Locale.US));
+			avm.execute(counting, duringRun(() -> counts.add(avm.snapshotPersistentMemory().get("count")), "a", "b", "c"));
+			assertEquals(4, counts.size());
+			assertNull(counts.get(0));
+			assertEquals(1L, JRT.toLong(counts.get(1)));
+			assertEquals(3L, JRT.toLong(counts.get(3)));
+			assertEquals(3L, JRT.toLong(avm.snapshotPersistentMemory().get("count")));
+		}
+	}
+
+	@Test
+	public void assignVariableDuringARunKeepsTheTypeOfAnArrayThatTheScriptDoesNotDeclare() throws Exception {
+		AwkProgram counting = AWK.compile("{ count++ }");
+		final List<Throwable> refusals = new ArrayList<Throwable>();
+
+		try (AVM avm = AWK.createAvm()) {
+			AssocArray temp = retainNameAndTemp(avm);
+			avm.setAwkSink(new AppendableAwkSink(new StringBuilder(), Locale.US));
+			avm.execute(counting, duringRun(() -> {
+				try {
+					avm.assignVariable("temp", "scalar");
+				} catch (IllegalArgumentException e) {
+					refusals.add(e);
+				}
+				avm.assignVariable("name", "db");
+			}, "a"));
+			assertEquals(2, refusals.size());
+			assertSame(temp, avm.getVariable("temp"));
+			assertEquals("db", String.valueOf(avm.getVariable("name")));
+		}
+	}
+
+	@Test
 	public void declaredGlobalNamesOutliveTheEvaluation() throws Exception {
 		AwkExpression label = AWK.compileExpression(LABEL);
 
@@ -585,6 +664,41 @@ public class AvmGlobalVariablesTest {
 
 	private static InputSource record(String text) {
 		return records(text);
+	}
+
+	/**
+	 * Returns an input source that runs the given action each time the script
+	 * asks for a record, that is, while the script is running.
+	 *
+	 * @param action what to do while the script runs
+	 * @param texts the records
+	 * @return the input source
+	 */
+	private static InputSource duringRun(final Runnable action, String... texts) {
+		final InputSource source = records(texts);
+		return new InputSource() {
+
+			@Override
+			public boolean nextRecord() throws IOException {
+				action.run();
+				return source.nextRecord();
+			}
+
+			@Override
+			public String getRecordText() {
+				return source.getRecordText();
+			}
+
+			@Override
+			public List<String> getFields() {
+				return source.getFields();
+			}
+
+			@Override
+			public boolean isFromFilenameList() {
+				return false;
+			}
+		};
 	}
 
 	private static InputSource records(String... texts) {

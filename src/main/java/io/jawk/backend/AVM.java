@@ -637,6 +637,9 @@ public class AVM implements VariableManager, Closeable {
 		runtimeStack.clearGlobals();
 		boundFrameBinding = null;
 		uninstallGlobalLayout();
+		// the per-call variables of the last run went with its globals
+		pendingVariableOverrides = null;
+		executionInitialVariables = baseInitialVariables;
 	}
 
 	/**
@@ -658,7 +661,20 @@ public class AVM implements VariableManager, Closeable {
 	 * @return serializable snapshot of the user-defined globals
 	 */
 	public Map<String, Object> snapshotPersistentMemory() {
-		return new LinkedHashMap<>(collectPersistentGlobalValues());
+		Map<String, Object> snapshot = new LinkedHashMap<>(collectPersistentGlobalValues());
+		GlobalBinding binding = boundFrameBinding;
+		if (binding != null && runtimeStack.isGlobalFrameBound()) {
+			// Taken from the script that is running (by an extension, an input
+			// source): its globals are on its frame until the end of the run
+			Object[] frame = runtimeStack.getNumGlobals();
+			for (int i = 0; i < binding.names.length; i++) {
+				Object value = frame[binding.offsets[i]];
+				if (value != null || snapshot.containsKey(binding.names[i])) {
+					snapshot.put(binding.names[i], value);
+				}
+			}
+		}
+		return snapshot;
 	}
 
 	/**
@@ -1087,13 +1103,17 @@ public class AVM implements VariableManager, Closeable {
 	private void assignInitialValues(Object[] slots) {
 		for (Map.Entry<String, Object> entry : baseInitialVariables.entrySet()) {
 			String name = entry.getKey();
+			// refused whether the AVM has globals or not: see
+			// applyExecutionInitialVariablesToGlobalSlots()
+			if (functionNames.contains(name)) {
+				throw new IllegalArgumentException("Cannot assign a scalar to a function name (" + name + ").");
+			}
 			Integer offset = globalVariableOffsets.get(name);
 			if (offset == null || !isPersistentEligibleGlobal(name)) {
 				continue;
 			}
 			Object current = slots[offset.intValue()];
 			if (current == null || current instanceof UninitializedObject) {
-				validateSeededGlobalName(name);
 				Object value = normalizeExternalVariableValue(entry.getValue());
 				validateSeededGlobalValue(name, value);
 				slots[offset.intValue()] = value;
@@ -1297,19 +1317,6 @@ public class AVM implements VariableManager, Closeable {
 			return !settings.isPosix();
 		}
 		return true;
-	}
-
-	/**
-	 * Validates that a seeded global name is compatible with the compiled
-	 * metadata of the current program before any value normalization can mutate a
-	 * caller-provided object graph.
-	 *
-	 * @param name variable name to validate
-	 */
-	private void validateSeededGlobalName(String name) {
-		if (functionNames.contains(name)) {
-			throw new IllegalArgumentException("Cannot assign a value to a function name (" + name + ").");
-		}
 	}
 
 	/**
@@ -4362,10 +4369,7 @@ public class AVM implements VariableManager, Closeable {
 				// No layout is installed, but the AVM keeps this global (the last
 				// script ran on a frame of its own, or a snapshot was restored): the
 				// assignment changes it, as it does while its layout is installed.
-				if (runtimeStack.getGlobalVariable(name) instanceof Map && !(normalized instanceof Map)) {
-					throw new IllegalArgumentException("Cannot assign a scalar to a non-scalar variable (" + name + ").");
-				}
-				runtimeStack.setGlobalVariable(name, normalized);
+				assignRetainedGlobal(name, normalized);
 				return;
 			}
 			baseInitialVariables.put(name, normalized);
@@ -4400,10 +4404,24 @@ public class AVM implements VariableManager, Closeable {
 			}
 			runtimeStack.setFilelistVariable(offsetObj.intValue(), normalized);
 		} else if (runtimeStack.hasGlobalVariable(name)) {
-			runtimeStack.setGlobalVariable(name, normalized);
+			assignRetainedGlobal(name, normalized);
 		}
 		// names without a compiled slot are still symbols: keep SYMTAB current
 		updateSymtabEntry(name, normalized);
+	}
+
+	/**
+	 * Assigns, by name, a global that the AVM keeps and that the installed
+	 * script, if any, does not declare. An array keeps its type.
+	 *
+	 * @param name name of the global
+	 * @param value its new value, already normalized
+	 */
+	private void assignRetainedGlobal(String name, Object value) {
+		if (runtimeStack.getGlobalVariable(name) instanceof Map && !(value instanceof Map)) {
+			throw new IllegalArgumentException("Cannot assign a scalar to a non-scalar variable (" + name + ").");
+		}
+		runtimeStack.setGlobalVariable(name, value);
 	}
 
 	/**

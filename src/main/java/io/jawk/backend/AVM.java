@@ -1035,6 +1035,9 @@ public class AVM implements VariableManager, Closeable {
 		try {
 			bindGlobals(globalBindingOf(tuples));
 		} catch (RuntimeException re) {
+			// the per-call variables of a refused run are not those of the next one
+			pendingVariableOverrides = null;
+			executionInitialVariables = baseInitialVariables;
 			// a variable that the script refuses is a failure of the script, at
 			// its first line, as when it was assigned by the first tuple
 			if (re instanceof AwkSandboxException) {
@@ -3632,7 +3635,9 @@ public class AVM implements VariableManager, Closeable {
 		// the globals kept from the previous scripts that this script has no slot
 		// for are symbols too
 		for (String name : runtimeStack.getGlobalNames()) {
+			// not the name that this script gives to a function
 			if (isPersistentEligibleGlobal(name)
+					&& !functionNames.contains(name)
 					&& (globalVariableOffsets == null || !globalVariableOffsets.containsKey(name))) {
 				symtab.put(name, runtimeStack.getGlobalVariable(name));
 			}
@@ -3666,7 +3671,7 @@ public class AVM implements VariableManager, Closeable {
 			if (active && !isMetaTableName(name) && offset != null) {
 				return runtimeStack.getVariable(offset.intValue(), true);
 			}
-			if (active && !isMetaTableName(name) && isRetainedGlobal(name)) {
+			if (active && !isMetaTableName(name) && isRetainedGlobal(name) && !functionNames.contains(name)) {
 				return runtimeStack.getGlobalVariable(name);
 			}
 			return entries.get(key);

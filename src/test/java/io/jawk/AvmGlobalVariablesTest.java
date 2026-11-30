@@ -623,6 +623,43 @@ public class AvmGlobalVariablesTest {
 	}
 
 	@Test
+	public void refusedOverridesAreNotThoseOfTheNextEvaluation() throws Exception {
+		AwkExpression asArray = AWK.compileExpression("x[1]");
+		AwkExpression asScalar = AWK.compileExpression("\"[\" x \"]\"");
+
+		try (AVM avm = AWK.createAvm()) {
+			assertThrows(AwkRuntimeException.class, () -> avm.eval(asArray, record("r"), variable("x", "bad")));
+			// an evaluation on the runtime as it stands does not get the refused variable
+			assertEquals("[]", avm.eval(asScalar));
+		}
+	}
+
+	@Test
+	public void scriptCannotAssignAScalarToAKeptArray() throws Exception {
+		try (AVM avm = AWK.createAvm()) {
+			retainNameAndTemp(avm);
+			// the interpreter refuses it, in an expression as in a program
+			assertThrows(AwkRuntimeException.class, () -> eval(avm, "(temp = 1)", ""));
+			assertThrows(AwkRuntimeException.class, () -> eval(avm, "temp++", ""));
+			assertThrows(AwkRuntimeException.class, () -> run(avm, AWK, "BEGIN { temp = 5 }"));
+			assertEquals("2:40", eval(avm, "length(temp) \":\" temp[\"cpu\"]", ""));
+		}
+	}
+
+	@Test
+	public void keptGlobalNamedLikeAFunctionOfTheScriptIsNotInItsSymtab() throws Exception {
+		try (AVM avm = AWK.createAvm()) {
+			assertEquals("", run(avm, AWK, "BEGIN { f = 1 }"));
+			assertEquals("0 7\n", run(avm, AWK, "function f() { return 7 } BEGIN { print (\"f\" in SYMTAB), f() }"));
+			assertThrows(
+					AwkRuntimeException.class,
+					() -> run(avm, AWK, "function f() { return 7 } BEGIN { SYMTAB[\"f\"] = 2 }"));
+			// the global is still there for the scripts that use it as a variable
+			assertEquals("1\n", run(avm, AWK, "BEGIN { print f }"));
+		}
+	}
+
+	@Test
 	public void declaredGlobalNamesOutliveTheEvaluation() throws Exception {
 		AwkExpression label = AWK.compileExpression(LABEL);
 

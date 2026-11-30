@@ -100,7 +100,7 @@ try (AVM avm = awk.createAvm()) {
 
 - A script reads the globals by name, also through `SYMTAB`. A name that it uses and that no run has set is uninitialized, as in any AWK script.
 - What a script assigns stays: `count++` or `(seen[$1] = 1)` is visible to the next evaluation and to the next execution, also when the script exits or fails after the assignment.
-- A variable of `AwkSettings.putVariable()` is the initial value of the global of the same name: it is assigned when a script uses that global while it has no value. It does not replace what a script has assigned since.
+- A variable of `AwkSettings.putVariable()` is the initial value of the global of the same name: it is assigned the first time a script uses that global, and again after `clearGlobals()`. It does not replace what a script has assigned since, a blank included.
 - The per-call overrides of `eval(expression, source, overrides)` and `execute(program, source, arguments, overrides)` are assigned before the run, and stay like any other assignment.
 - The special variables (`NR`, `NF`, `FS`, `RSTART`, ...) start from their defaults at each `execute(...)` and each `eval(expression, source)`. `ARGV`, `ARGC`, `ENVIRON`, `SYMTAB` and `FUNCTAB` are not kept either.
 - The globals are not copied from one script to the next. A script that runs again goes on with its own slots; another script only binds the variables that it uses, so the cost of an evaluation does not depend on how many globals the program left. An array is the same object for the program, for every expression, and for `getVariable(...)`.

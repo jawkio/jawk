@@ -532,8 +532,8 @@ public class AVM implements VariableManager, Closeable {
 	 * </p>
 	 * <ul>
 	 * <li>A settings-level variable is the initial value of the global of the
-	 * same name: it is assigned when a script uses that global while it has no
-	 * value.</li>
+	 * same name: it is assigned the first time a script uses that global, and
+	 * again after {@link #clearGlobals()}.</li>
 	 * <li>The overrides are assigned before the execution, and stay like any
 	 * other assignment.</li>
 	 * </ul>

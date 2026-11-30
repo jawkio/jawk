@@ -31,11 +31,13 @@ released version automatically via .github/scripts/stamp-behavior-changes.sh.
   - `executePersistingGlobals()` and `clearPersistentGlobals()` are deprecated: they do the same
     as `execute()` and `clearGlobals()`.
   - A settings-level variable (`AwkSettings.putVariable()`) is the initial value of a global: it
-    is assigned when a script uses that global while it has no value.
+    is assigned the first time a script uses that global, and after `clearGlobals()`.
     `executePersistingGlobals()` used to assign it again before each execution, in place of what
     the previous one had left. A restored snapshot (`restorePersistentMemory()`) still does not
     replace it, as `-v` wins over `--persist`.
   - A per-call override is assigned before the run and stays like any other assignment.
+  - A `name=value` operand for a variable that the program does not use is kept too, also by
+    `--persist`: a later run reads it. It used to be dropped.
   - `prepareForEval()` followed by several `eval(expression)` now accepts expressions that use
     different variables. The second one used to fail with `AVM globals are already initialized
     for a different eval layout`.

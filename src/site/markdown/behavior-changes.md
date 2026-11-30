@@ -20,6 +20,15 @@ released version automatically via .github/scripts/stamp-behavior-changes.sh.
 
 ## Unreleased
 
+- A parenthesized variable is now a value, as in gawk, where a variable or an array is required,
+  so Jawk refuses scripts it used to accept. `sub()` and `gsub()` refuse a parenthesized target
+  when the script is compiled, as they refuse `x "c"`: `sub(/b/, "X", (x))`, `((x))`, `(a[1])`
+  and `($1)` used to change `x`, `a[1]` or `$1`. `split(s, (arr))` is refused when the script is
+  compiled, and `patsplit(s, (arr))`, `length((arr))`, `asort((arr))` and `f((arr))` fail when
+  they run if `arr` is an array, or is filled as one: they used to split into, sort, measure or
+  pass the array. `f((x))` still passes the value of a scalar `x`, and an untyped `x` becomes an
+  unassigned scalar there, like in gawk. `(arr[1])` is still accepted as the subarray `arr[1]`,
+  and `gensub(/b/, "X", 1, (x))` still works ([#698](https://github.com/jawkio/jawk/issues/698)).
 - `Awk.compileExpression()` and `Awk.eval()` now accept the `in` operator: `$1 in arr`,
   `("a" in arr) ? 1 : 0`, `!("PATH" in ENVIRON)` and `(i, j) in arr` are evaluated as in a
   program. They used to fail with a `ParserException` (`Expecting EOF. Found: KW_IN (in)`), also

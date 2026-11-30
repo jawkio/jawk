@@ -681,6 +681,42 @@ public class AvmGlobalVariablesTest {
 	}
 
 	@Test
+	public void overridesOfAnEvaluationWhoseRecordCannotBeReadAreNotKept() throws Exception {
+		AwkExpression unset = AWK.compileExpression("\"[\" x \"]\"");
+		InputSource failing = new InputSource() {
+
+			@Override
+			public boolean nextRecord() throws IOException {
+				throw new IOException("boom");
+			}
+
+			@Override
+			public String getRecordText() {
+				return null;
+			}
+
+			@Override
+			public List<String> getFields() {
+				return null;
+			}
+
+			@Override
+			public boolean isFromFilenameList() {
+				return false;
+			}
+		};
+
+		try (AVM avm = AWK.createAvm()) {
+			IOException failure = assertThrows(IOException.class, () -> avm.eval(unset, failing, variable("x", "X")));
+			assertEquals("boom", failure.getMessage());
+			// the evaluation did not run: its variable is not the one of the next
+			assertNull(avm.getVariable("x"));
+			assertEquals("[]", avm.eval(unset));
+			assertEquals("[]", avm.eval(unset, record("")));
+		}
+	}
+
+	@Test
 	public void declaredGlobalNamesOutliveTheEvaluation() throws Exception {
 		AwkExpression label = AWK.compileExpression(LABEL);
 

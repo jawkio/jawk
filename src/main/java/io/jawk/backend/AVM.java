@@ -448,6 +448,10 @@ public class AVM implements VariableManager, Closeable {
 		} finally {
 			scriptRunning = false;
 			releaseGlobals();
+			if (pendingVariableOverrides != null) {
+				// the run failed before it could assign them
+				discardVariableOverrides();
+			}
 		}
 		return operandStackSize == 0 ? null : JRT.toJavaScalar(pop());
 	}
@@ -572,6 +576,10 @@ public class AVM implements VariableManager, Closeable {
 		} finally {
 			scriptRunning = false;
 			releaseGlobals();
+			if (pendingVariableOverrides != null) {
+				// the run failed before it could assign them
+				discardVariableOverrides();
+			}
 		}
 	}
 
@@ -848,6 +856,7 @@ public class AVM implements VariableManager, Closeable {
 		ensureNoScriptIsRunning();
 		// the input source is asked for a record: it must not start a run either
 		scriptRunning = true;
+		boolean ready = false;
 		try {
 			resetTransientRuntimeState(runtimeArguments, variableOverrides);
 			rebindResolvedInputSource(resolvedSource);
@@ -857,9 +866,15 @@ public class AVM implements VariableManager, Closeable {
 			if (!executionSpecialVariables.isEmpty()) {
 				jrt.applySpecialVariables(executionSpecialVariables);
 			}
-			return jrt.consumeInputForEval(resolvedInputSource);
+			boolean prepared = jrt.consumeInputForEval(resolvedInputSource);
+			ready = true;
+			return prepared;
 		} finally {
 			scriptRunning = false;
+			if (!ready) {
+				// the evaluation that these variables came with will not run
+				discardVariableOverrides();
+			}
 		}
 	}
 
@@ -1035,9 +1050,7 @@ public class AVM implements VariableManager, Closeable {
 		try {
 			bindGlobals(globalBindingOf(tuples));
 		} catch (RuntimeException re) {
-			// the per-call variables of a refused run are not those of the next one
-			pendingVariableOverrides = null;
-			executionInitialVariables = baseInitialVariables;
+			discardVariableOverrides();
 			// a variable that the script refuses is a failure of the script, at
 			// its first line, as when it was assigned by the first tuple
 			if (re instanceof AwkSandboxException) {
@@ -1081,6 +1094,16 @@ public class AVM implements VariableManager, Closeable {
 		installedGlobalLayout = binding.layout;
 		assignInitialValues(slots);
 		applyExecutionInitialVariablesToGlobalSlots(true);
+	}
+
+	/**
+	 * Forgets the per-call variables of a run that did not get to assign
+	 * them (it was refused, or failed before): they are not those of the next
+	 * run.
+	 */
+	private void discardVariableOverrides() {
+		pendingVariableOverrides = null;
+		executionInitialVariables = baseInitialVariables;
 	}
 
 	/**

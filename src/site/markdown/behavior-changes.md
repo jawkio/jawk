@@ -20,6 +20,19 @@ released version automatically via .github/scripts/stamp-behavior-changes.sh.
 
 ## Unreleased
 
+- `getline` is now grouped as in gawk. `command | getline [var]` is an operand, so a comparison,
+  an arithmetic operator or a concatenation can follow it: `while (cmd | getline line > 0)` now
+  parses, as do `cmd | getline x == 1`, `cmd | getline x + 1` and `cmd | getline x "a"`. These
+  used to fail with a `ParserException` and needed parentheses, `while ((cmd | getline line) > 0)`.
+  A `<` after `command | getline var` is now a comparison; it used to be read as a redirection
+  that was ignored. The file name of `getline [var] < file` now ends before a concatenation, a
+  comparison, `~`, `in`, `&&`, `||` and `?:`, where it used to take the whole expression that
+  follows: `getline line < file > 0` now reads `file` and compares the result with `0`, where it
+  read the file named by `file > 0`, and `getline < "file" ".txt"` now reads `file` and
+  concatenates `.txt` to the result, where it read `file.txt`. A script that builds a file name
+  from several parts must put it in parentheses, as in every AWK: `getline line < (dir "/" name)`.
+  Arithmetic still belongs to the file name, as in gawk: `getline < "file" + 1` reads the file
+  `1` ([#705](https://github.com/jawkio/jawk/issues/705)).
 - A concatenation now continues when its right operand starts with `!`, `getline` or an indirect
   call (`@name(...)`), as in gawk: `print 1 !0` prints `11`, `x = "A"; print x !x` prints `A0`,
   `print "A" getline "B"` prints `A1B` and `print "X" @f(1)` concatenates the result of the call.

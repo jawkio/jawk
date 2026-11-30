@@ -2485,9 +2485,32 @@ public class AwkParser {
 		AST lvalue = LVALUE(allowComparison, allowInKeyword);
 		if (token == Token.LT) {
 			lexer();
-			AST assignmentExpr = ASSIGNMENT_EXPRESSION(null, allowComparison, allowInKeyword, false); // do Token.NOT allow
-																																																// multidim
-			// indices expressions
+			AST assignmentExpr;
+			if (pipeExpr == null) {
+				// The file of "getline [var] < file" is an operand that takes the
+				// arithmetic operators only (gawk's input_redir: '<' simp_exp).
+				// It stops before a concatenation, a comparison, a match, "in",
+				// "&&", "||", "?:" and an assignment, which apply to the result of
+				// the getline: the callers pick them up, each at its own level of
+				// the precedence chain, because none of them can follow EXPRESSION
+				// as part of it. So "getline line < file > 0" is
+				// "(getline line < file) > 0", and "getline line < dir name" is
+				// "(getline line < dir) name".
+				assignmentExpr = EXPRESSION(null, allowComparison, allowInKeyword, false);
+				if (token == Token.EQUALS
+						|| token == Token.PLUS_EQ
+						|| token == Token.MINUS_EQ
+						|| token == Token.MULT_EQ
+						|| token == Token.DIV_EQ
+						|| token == Token.MOD_EQ
+						|| token == Token.POW_EQ) {
+					throw parserException(
+							"The file of a redirected getline cannot be an assignment: use parentheses, as in getline < (file = ...).");
+				}
+			} else {
+				// do NOT allow multidim indices expressions
+				assignmentExpr = ASSIGNMENT_EXPRESSION(null, allowComparison, allowInKeyword, false);
+			}
 			return pipeExpr == null ?
 					new GetlineAst(null, lvalue, assignmentExpr) :
 					new GetlineAst(pipeExpr, lvalue, assignmentExpr);

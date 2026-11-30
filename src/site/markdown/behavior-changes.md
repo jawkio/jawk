@@ -20,6 +20,17 @@ released version automatically via .github/scripts/stamp-behavior-changes.sh.
 
 ## Unreleased
 
+- The file of `getline < file` and `getline var < file` no longer takes the rest of the
+  expression. As in gawk, it now stops before a concatenation, a comparison, a match, `in`, `&&`,
+  `||` and `?:`, which apply to the result of the getline: `while (getline line < file > 0)` is
+  `while ((getline line < file) > 0)` and reads the file to its end, where it used to read from a
+  file named `1` or `0` and to loop forever. A file written as a concatenation without parentheses
+  is therefore read differently: `getline line < dir "/" name` now reads from `dir` and
+  concatenates the result of the getline with `"/" name`, where it used to read from
+  `dir "/" name`. Write `getline line < (dir "/" name)`, as gawk and mawk require. An arithmetic
+  operator is still part of the file, as in gawk (`getline line < "file" + 1` reads from `1`), and
+  an assignment as the file (`getline line < f = "file"`) is now a syntax error without
+  parentheses, as in gawk and mawk ([#702](https://github.com/jawkio/jawk/issues/702)).
 - `Awk.compileExpression()` and `Awk.eval()` now accept the `in` operator: `$1 in arr`,
   `("a" in arr) ? 1 : 0`, `!("PATH" in ENVIRON)` and `(i, j) in arr` are evaluated as in a
   program. They used to fail with a `ParserException` (`Expecting EOF. Found: KW_IN (in)`), also

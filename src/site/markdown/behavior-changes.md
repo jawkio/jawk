@@ -20,6 +20,15 @@ released version automatically via .github/scripts/stamp-behavior-changes.sh.
 
 ## Unreleased
 
+- A concatenation now continues when its right operand starts with `!`, `getline` or an indirect
+  call (`@name(...)`), as in gawk: `print 1 !0` prints `11`, `x = "A"; print x !x` prints `A0`,
+  `print "A" getline "B"` prints `A1B` and `print "X" @f(1)` concatenates the result of the call.
+  These used to fail with a `ParserException` (`Expecting statement terminator. Got NOT: !`). In a
+  pattern, there was no error: `$1 !$2 { print "match" }` was silently read as two rules, `$1`,
+  which printed the record, then `!$2 { print "match" }`. It is now one rule, whose pattern is
+  the concatenation of `$1` and `!$2`. `!~` and `!=` are unchanged, and `-` and `+` after an
+  operand are still binary operators (`print 1 -1` prints `0`)
+  ([#695](https://github.com/jawkio/jawk/issues/695)).
 - `Awk.compileExpression()` and `Awk.eval()` now accept the `in` operator: `$1 in arr`,
   `("a" in arr) ? 1 : 0`, `!("PATH" in ENVIRON)` and `(i, j) in arr` are evaluated as in a
   program. They used to fail with a `ParserException` (`Expecting EOF. Found: KW_IN (in)`), also

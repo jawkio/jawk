@@ -1741,6 +1741,13 @@ public class AwkParser {
 	}
 
 	// CONCAT_EXPRESSION = EXPRESSION [ CONCAT_EXPRESSION ]
+	// There is no concatenation operator: an expression is concatenated with the
+	// one that follows when the next token starts an operand. The tokens that
+	// start an operand are listed below, except those that are another operator
+	// after an operand: '-' and '+' are binary (1 -1 is 0), and '/' is a division,
+	// not the start of a regular expression. '!' is not ambiguous, as "!~" and
+	// "!=" are single tokens: 1 !0 is the concatenation of 1 and !0. A strongly
+	// typed regular expression (@/re/) is left out too, as gawk refuses it there.
 	private AST CONCAT_EXPRESSION(AST left, boolean allowComparison, boolean allowInKeyword, boolean allowMultidimIndices)
 			throws IOException {
 		AST result = EXPRESSION(left, allowComparison, allowInKeyword, allowMultidimIndices);
@@ -1754,7 +1761,10 @@ public class AwkParser {
 				|| token == Token.STRING
 				|| token == Token.DOLLAR
 				|| token == Token.BUILTIN_FUNC_NAME
-				|| token == Token.EXTENSION) {
+				|| token == Token.EXTENSION
+				|| token == Token.NOT
+				|| token == Token.KW_GETLINE
+				|| token == Token.INDIRECT) {
 			return new ConcatExpressionAst(
 					result,
 					CONCAT_EXPRESSION(null, allowComparison, allowInKeyword, allowMultidimIndices));

@@ -36,8 +36,9 @@ public class LexerException extends IOException {
 	 *
 	 * @param msg Failure message
 	 * @param sourceDescription Human-readable source description
-	 * @param lineNumber 0-based or parser-reported line number where the error
-	 *        occurred
+	 * @param lineNumber 1-based line of the offending character, counted in its
+	 *        own source: the last line of the source when the error is detected
+	 *        at its end
 	 */
 	public LexerException(String msg, String sourceDescription, int lineNumber) {
 		super(msg + " (" + sourceDescription + ":" + lineNumber + ")");

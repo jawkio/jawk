@@ -20,6 +20,12 @@ released version automatically via .github/scripts/stamp-behavior-changes.sh.
 
 ## Unreleased
 
+- A `LexerException` now reports the line of the offending character, as gawk does: an invalid
+  character, a lone `&` or a misplaced `::` on line 2 used to be reported on line 1, unless the
+  error was found on the newline that ends the line (as for a string that runs to the end of its
+  line). An error at the end of a source that does not end with a newline (an unterminated string,
+  or a missing `}`) is reported on its last line whatever the JDK, where it used to be one line
+  lower on JDK 15 and earlier ([#716](https://github.com/jawkio/jawk/issues/716)).
 - A unary operator (`-`, `+`, `!`) is now accepted in the exponent of a power and after another
   unary operator, as in gawk and mawk: `2 ^ -2` is `0.25`, `2 ^ !0` is `2`, `!!x` is `1` when `x`
   is true, `- -2` is `2`. A unary operator applies to the power on its right, so `2 ^ -2 ^ 2` is

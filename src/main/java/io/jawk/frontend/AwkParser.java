@@ -1934,10 +1934,7 @@ public class AwkParser {
 			// result, be it ^, an arithmetic operator, a concatenation, another
 			// "| getline" or a comparison, as in: while (cmd | getline line > 0)
 			AST getline = GETLINE_EXPRESSION(result, allowComparison);
-			result = CONCAT_EXPRESSION(
-					POWER_FACTOR(getline, allowComparison, allowMultidimIndices),
-					allowComparison,
-					allowMultidimIndices);
+			result = CONCAT_EXPRESSION(getline, allowComparison, allowMultidimIndices);
 		}
 		return COMPARISON_TAIL(result, allowComparison, allowMultidimIndices, chained);
 	}
@@ -2009,8 +2006,12 @@ public class AwkParser {
 	}
 
 	// TERM : UNARY_FACTOR [ (*|/|%) TERM ]
+	// An operand that is already parsed (left) can only be the base of a power:
+	// it is complete, so it takes no unary operator and no increment
 	private AST TERM(AST left, boolean allowComparison, boolean allowMultidimIndices) throws IOException {
-		AST result = (left == null) ? UNARY_FACTOR(allowComparison, allowMultidimIndices) : left;
+		AST result = (left == null) ?
+				UNARY_FACTOR(allowComparison, allowMultidimIndices) :
+				POWER_FACTOR(left, allowComparison, allowMultidimIndices);
 		while (token == Token.MULT || token == Token.DIVIDE || token == Token.MOD) {
 			Token op = token;
 			String txt = text.toString();
@@ -2021,30 +2022,35 @@ public class AwkParser {
 		return result;
 	}
 
-	// UNARY_FACTOR : [ ! | - | + ] POWER_FACTOR
+	// UNARY_FACTOR : ( ! | - | + ) UNARY_FACTOR | POWER_FACTOR
+	// The operand of a unary operator can start with a unary operator itself,
+	// as in !!x and - -x. A unary operator binds less tightly than the power
+	// on its right: -2 ^ 2 is -(2 ^ 2).
 	AST UNARY_FACTOR(boolean allowComparison, boolean allowMultidimIndices) throws IOException {
 		if (token == Token.NOT) {
 			lexer();
-			return new NotExpressionAst(POWER_FACTOR(null, allowComparison, allowMultidimIndices));
+			return new NotExpressionAst(UNARY_FACTOR(allowComparison, allowMultidimIndices));
 		} else if (token == Token.MINUS) {
 			lexer();
-			return new NegativeExpressionAst(POWER_FACTOR(null, allowComparison, allowMultidimIndices));
+			return new NegativeExpressionAst(UNARY_FACTOR(allowComparison, allowMultidimIndices));
 		} else if (token == Token.PLUS) {
 			lexer();
-			return new UnaryPlusExpressionAst(POWER_FACTOR(null, allowComparison, allowMultidimIndices));
+			return new UnaryPlusExpressionAst(UNARY_FACTOR(allowComparison, allowMultidimIndices));
 		} else {
 			return POWER_FACTOR(null, allowComparison, allowMultidimIndices);
 		}
 	}
 
-	// POWER_FACTOR : FACTOR_FOR_INCDEC [ ^ POWER_FACTOR ]
+	// POWER_FACTOR : FACTOR_FOR_INCDEC [ ^ UNARY_FACTOR ]
+	// The exponent can start with a unary operator, as in 2 ^ -2, and holds
+	// the powers on its right: 2 ^ 3 ^ 2 is 2 ^ (3 ^ 2), 2 ^ -2 ^ 2 is 2 ^ -(2 ^ 2).
 	private AST POWER_FACTOR(AST left, boolean allowComparison, boolean allowMultidimIndices) throws IOException {
 		AST result = (left == null) ? FACTOR_FOR_INCDEC(allowComparison, allowMultidimIndices) : left;
 		if (token == Token.POW) {
 			Token op = token;
 			String txt = text.toString();
 			lexer();
-			AST rhs = POWER_FACTOR(null, allowComparison, allowMultidimIndices);
+			AST rhs = UNARY_FACTOR(allowComparison, allowMultidimIndices);
 			return new BinaryExpressionAst(result, op, txt, rhs);
 		}
 		return result;
@@ -2662,10 +2668,7 @@ public class AwkParser {
 					// (i, j) in array is an operand as a whole, which can be raised to a
 					// power: print (1,2) in a ^ 2
 					lexer(); // consume "in"
-					firstOperand = POWER_FACTOR(
-							new InExpressionAst(toMultidimIndex(paramList), IN_ARRAY_OPERAND()),
-							false,
-							false);
+					firstOperand = new InExpressionAst(toMultidimIndex(paramList), IN_ARRAY_OPERAND());
 				}
 				AST continuedExpression = ASSIGNMENT_EXPRESSION(firstOperand, false, false);
 				if (token == Token.COMMA) {

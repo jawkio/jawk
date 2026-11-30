@@ -396,6 +396,83 @@ public class AwkParserTest {
 	}
 
 	@Test
+	public void testPowAfterPrintParentheses() throws Exception {
+		AwkTestSupport.awkTest("A parenthesized print argument can be the base of a power")
+				.script("BEGIN { print (2) ^ 3 }")
+				.expectLines("8")
+				.runAndAssert();
+		AwkTestSupport.awkTest("No space is needed around the parenthesized base of a power")
+				.script("BEGIN { print(2)^3 }")
+				.expectLines("8")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A power after print parentheses is right associative")
+				.script("BEGIN { print (2) ^ 3 ^ 2 }")
+				.expectLines("512")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A power after print parentheses binds tighter than a multiplication")
+				.script("BEGIN { print (2) ^ 3 * 2 }")
+				.expectLines("16")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A power after print parentheses binds tighter than an addition")
+				.script("BEGIN { print (2) ^ 3 + 1 }")
+				.expectLines("9")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A power after print parentheses can be concatenated")
+				.script("BEGIN { print (2) ^ 3 \"a\" }")
+				.expectLines("8a")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A power after print parentheses can be compared")
+				.script("BEGIN { print (2) ^ 3 == 8 }")
+				.expectLines("1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A power after print parentheses can be the condition of a ternary")
+				.script("BEGIN { print (2) ^ 3 ? \"y\" : \"n\" }")
+				.expectLines("y")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A power after print parentheses can continue the output list")
+				.script("BEGIN { print (2) ^ 3, \"x\" }")
+				.expectLines("8 x")
+				.runAndAssert();
+		AwkTestSupport.awkTest("Each parenthesized print argument can be the base of a power")
+				.script("BEGIN { print (2) ^ 3 ^ 2, (2) ^ 2 }")
+				.expectLines("512 4")
+				.runAndAssert();
+		AwkTestSupport.awkTest("The exponent after print parentheses can be parenthesized too")
+				.script("BEGIN { print (2) ^ (3) ^ 2 }")
+				.expectLines("512")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A power after print parentheses can be redirected")
+				.script("BEGIN { print (2) ^ 3 > \"/dev/stdout\" }")
+				.expectLines("8")
+				.runAndAssert();
+		AwkTestSupport.awkTest("** is a power after print parentheses too")
+				.script("BEGIN { print (2) ** 3 ** 2 }")
+				.expectLines("512")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A parenthesized field can be the base of a power")
+				.script("{ print ($1) ^ 2 }")
+				.stdin("3 4\n")
+				.expectLines("9")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A unary minus before print parentheses applies to the power")
+				.script("BEGIN { print -(2) ^ 2 }")
+				.expectLines("-4")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A concatenated parenthesized operand can be the base of a power")
+				.script("BEGIN { print (2) (3) ^ 2 }")
+				.expectLines("29")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A parenthesized group of several expressions cannot be the base of a power")
+				.script("BEGIN { print (1, 2) ^ 3 }")
+				.expectThrow(ParserException.class)
+				.runAndAssert();
+		AwkTestSupport.awkTest("A power cannot start on the line after print parentheses")
+				.script("BEGIN { print (2)\n^ 3 }")
+				.expectThrow(ParserException.class)
+				.runAndAssert();
+	}
+
+	@Test
 	public void testInResultIsTheLeftOperandOfWhatFollows() throws Exception {
 		AwkTestSupport.awkTest("The result of 'in' can be compared with ==")
 				.script("BEGIN { arr[\"a\"]; print (\"a\" in arr == 1) }")
@@ -581,6 +658,30 @@ public class AwkParserTest {
 	}
 
 	@Test
+	public void testPowAfterPrintfParentheses() throws Exception {
+		AwkTestSupport.awkTest("A parenthesized printf format can be the base of a power")
+				.script("BEGIN { printf (2) ^ 3 }")
+				.expect("8")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A power after printf parentheses is right associative")
+				.script("BEGIN { printf (2) ^ 3 ^ 2 }")
+				.expect("512")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A power after printf parentheses binds tighter than a multiplication")
+				.script("BEGIN { printf (2) ^ 3 * 2 }")
+				.expect("16")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A power after printf parentheses is the format, followed by its arguments")
+				.script("BEGIN { printf (2) ^ 3, \"x\" }")
+				.expect("8")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A unary minus before printf parentheses applies to the power")
+				.script("BEGIN { printf -(2) ^ 2 }")
+				.expect("-4")
+				.runAndAssert();
+	}
+
+	@Test
 	public void testInIsAnOperatorInTheFirstClauseOfFor() throws Exception {
 		AwkTestSupport.awkTest("The first clause of for can be a membership test")
 				.script("BEGIN { arr[1]; for (1 in arr; k < 3; k++) print k }")
@@ -637,6 +738,30 @@ public class AwkParserTest {
 		AwkTestSupport.awkTest("The other clauses of for still take 'in'")
 				.script("BEGIN { arr[1]; for (i = 0; i in arr == 0 && i < 2; i += 1 in arr) print i }")
 				.expectLines("0")
+				.runAndAssert();
+	}
+
+	@Test
+	public void testNoPostIncrementAfterPrintParentheses() throws Exception {
+		AwkTestSupport.awkTest("A parenthesized print argument cannot be post-incremented")
+				.script("BEGIN { i = 1; print (i)++ }")
+				.expectThrow(ParserException.class)
+				.runAndAssert();
+		AwkTestSupport.awkTest("A parenthesized print argument cannot be post-decremented")
+				.script("BEGIN { i = 1; print (i)-- }")
+				.expectThrow(ParserException.class)
+				.runAndAssert();
+		AwkTestSupport.awkTest("A parenthesized printf format cannot be post-incremented")
+				.script("BEGIN { i = 1; printf (i)++ }")
+				.expectThrow(ParserException.class)
+				.runAndAssert();
+		AwkTestSupport.awkTest("++ after print parentheses is the pre-increment of the next operand")
+				.script("BEGIN { i = 1; j = 5; print (i)++ j; print i, j }")
+				.expectLines("16", "1 6")
+				.runAndAssert();
+		AwkTestSupport.awkTest("-- after print parentheses is the pre-decrement of the next operand")
+				.script("BEGIN { i = 1; j = 5; print (i) --j; print i, j }")
+				.expectLines("14", "1 4")
 				.runAndAssert();
 	}
 
@@ -720,6 +845,251 @@ public class AwkParserTest {
 	public void testPow() throws Exception {
 		assertEquals("^ (pow) operator must be supported", 256L, AWK.eval("2^8 "));
 		assertEquals("** (pow) operator must be supported", 256L, AWK.eval("2**8 "));
+	}
+
+	@Test
+	public void testUnaryOperatorInExponent() throws Exception {
+		AwkTestSupport.awkTest("An exponent can be negative")
+				.script("BEGIN { print 2 ^ -2 }")
+				.expectLines("0.25")
+				.runAndAssert();
+		AwkTestSupport.awkTest("No space is needed around a negative exponent")
+				.script("BEGIN { print 2^-2 }")
+				.expectLines("0.25")
+				.runAndAssert();
+		AwkTestSupport.awkTest("An exponent can have a unary plus")
+				.script("BEGIN { print 2 ^ +2 }")
+				.expectLines("4")
+				.runAndAssert();
+		AwkTestSupport.awkTest("An exponent can be a negation")
+				.script("BEGIN { print 2 ^ !0, 2 ^ !1 }")
+				.expectLines("2 1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("** accepts a negative exponent too")
+				.script("BEGIN { print 2 ** -2 }")
+				.expectLines("0.25")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A unary minus on the base applies to the power, whatever the exponent")
+				.script("BEGIN { print -2 ^ -2, -2 ^ 2 }")
+				.expectLines("-0.25 -4")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A unary minus in an exponent applies to the power on its right")
+				.script("BEGIN { print 2 ^ -2 ^ 2 }")
+				.expectLines("0.0625")
+				.runAndAssert();
+		AwkTestSupport.awkTest("Powers with unary operators are right associative")
+				.script("BEGIN { print 2 ^ 2 ^ -1, 2 ^ -2 ^ -2 }")
+				.expectLines("1.41421 0.840896")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A negative exponent ends before a multiplication, a division or a modulo")
+				.script("BEGIN { print 2 ^ -2 * 3, 2 ^ -2 / 2, 10 % 2 ^ -1 }")
+				.expectLines("0.75 0.125 0")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A negative exponent ends before an addition or a subtraction")
+				.script("BEGIN { print 2 ^ -2 + 3, 2 ^ -1 -1, 1 - 2 ^ -1 }")
+				.expectLines("3.25 -0.5 0.5")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A negative exponent ends before a concatenation")
+				.script("BEGIN { print 2 ^ -2 \"a\", 2 ^ -2 3 }")
+				.expectLines("0.25a 0.253")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A negation in an exponent ends before a comparison")
+				.script("BEGIN { print 2 ^ !x == 2 }")
+				.expectLines("1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A negation in an exponent ends before an addition and before 'in'")
+				.script("BEGIN { a[2]; print 2 ^ !0 + 1, 2 ^ !0 in a }")
+				.expectLines("3 1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A power with a negative exponent can be the condition of a ternary")
+				.script("BEGIN { print 2 ^ -2 ? \"y\" : \"n\" }")
+				.expectLines("y")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A negative exponent can be a variable, an array element or a function call")
+				.script("BEGIN { x = 3; a[1] = 2; print 2 ^ -x, 2 ^ -a[1], 2 ^ -length(\"ab\") }")
+				.expectLines("0.125 0.25 0.25")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A negative exponent can be a field")
+				.script("{ print $1 ^ -$2, 2 ^ -$1 ^ $2 }")
+				.stdin("2 3\n")
+				.expectLines("0.125 0.00390625")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A negative exponent can be parenthesized or a string")
+				.script("BEGIN { print 2 ^ -(1 + 1), 2 ^ -\"3x\", 2 ^ +\"3x\" }")
+				.expectLines("0.25 0.125 8")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A negative exponent can be post-incremented")
+				.script("BEGIN { x = 3; print 2 ^ -x++; print x }")
+				.expectLines("0.125", "4")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A negative exponent can be pre-incremented or pre-decremented")
+				.script("BEGIN { x = 3; print 2 ^ -++x, 2 ^ - --x; print x }")
+				.expectLines("0.0625 0.125", "3")
+				.runAndAssert();
+		AwkTestSupport.awkTest("An exponent can have several unary operators")
+				.script("BEGIN { print 2 ^ - -2, 2 ^ -+2, 2 ^ -!0, 2 ^ !-1, 2 ^ !!1 }")
+				.expectLines("4 0.25 0.5 1 2")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A negative exponent is accepted after print parentheses")
+				.script("BEGIN { print (2) ^ -2 }")
+				.expectLines("0.25")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A negative exponent is accepted after printf parentheses")
+				.script("BEGIN { printf (2) ^ -2 ^ 2 }")
+				.expect("0.0625")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A negative exponent is accepted in a condition, an assignment and a function")
+				.script(
+						"function f(a) { return a ^ -1 }\n"
+								+ "BEGIN { x = 2 ^ -2; if (2 ^ -1 == 0.5) print \"ok\", x, f(2), f(2 ^ -1) }")
+				.expectLines("ok 0.25 0.5 2")
+				.runAndAssert();
+		AwkTestSupport.awkTest("The right-hand side of ^= can have unary operators")
+				.script("BEGIN { x = 2; x ^= -2; y = 2; y ^= -2 ^ -1; z = 2; z ^= !0; print x, y, z }")
+				.expectLines("0.25 0.707107 2")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A power with a negative exponent can be redirected")
+				.script("BEGIN { print 2 ^ -1 > \"/dev/stdout\" }")
+				.expectLines("0.5")
+				.runAndAssert();
+		assertEquals(
+				"A negative exponent must be accepted in an expression",
+				0.25,
+				((Number) AWK.eval("2 ^ -2")).doubleValue(),
+				0.0);
+		assertEquals(
+				"A negated exponent must be accepted in an expression",
+				2.0,
+				((Number) AWK.eval("2 ^ !0")).doubleValue(),
+				0.0);
+	}
+
+	@Test
+	public void testInvalidExponent() throws Exception {
+		AwkTestSupport.awkTest("An exponent cannot be missing before another power")
+				.script("BEGIN { print 2 ^ ^ 2 }")
+				.expectThrow(ParserException.class)
+				.runAndAssert();
+		AwkTestSupport.awkTest("An exponent cannot be a multiplication operator")
+				.script("BEGIN { print 2 ^ * 2 }")
+				.expectThrow(ParserException.class)
+				.runAndAssert();
+		AwkTestSupport.awkTest("A unary minus in an exponent needs an operand")
+				.script("BEGIN { print 2 ^ - }")
+				.expectThrow(ParserException.class)
+				.runAndAssert();
+		AwkTestSupport.awkTest("An exponent cannot start on the next line")
+				.script("BEGIN { print 2 ^\n-2 }")
+				.expectThrow(ParserException.class)
+				.runAndAssert();
+		AwkTestSupport.awkTest("A power with a negative exponent cannot be assigned")
+				.script("BEGIN { print 2 ^ -x = 5 }")
+				.expectThrow(RuntimeException.class)
+				.runAndAssert();
+	}
+
+	@Test
+	public void testNestedUnaryOperators() throws Exception {
+		AwkTestSupport.awkTest("A negation can be negated")
+				.script("BEGIN { x = 5; print !!x, !!!x, !!0, !!\"\", !!\"a\" }")
+				.expectLines("1 0 0 0 1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A unary minus can follow a unary minus")
+				.script("BEGIN { x = 5; print - -2, - - -1, - -x }")
+				.expectLines("2 -1 5")
+				.runAndAssert();
+		AwkTestSupport.awkTest("Unary minus and unary plus can be combined")
+				.script("BEGIN { print -+2, + +1, -+-1 }")
+				.expectLines("-2 1 1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A negation and a unary minus or plus can be combined")
+				.script("BEGIN { x = 5; print !-1, -!0, !-x, !+x, +!x }")
+				.expectLines("0 -1 0 0 0")
+				.runAndAssert();
+		AwkTestSupport.awkTest("Several unary operators apply to the power on their right")
+				.script("BEGIN { x = 2; print - -2 ^ 2, !-x ^ 2, !!x ^ 2 }")
+				.expectLines("4 0 1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("Several unary operators can follow a binary operator")
+				.script("BEGIN { print 3 * - -2, 3 * -!0, 3 * !!5, 6 / - -2, 7 % - -4, 1 - - -1, 1 + -+1 }")
+				.expectLines("6 -3 3 3 3 0 0")
+				.runAndAssert();
+		AwkTestSupport.awkTest("Several unary operators bind tighter than a comparison")
+				.script("BEGIN { print !!5 == 5, !!5 < 2, - -2 == 2 }")
+				.expectLines("0 1 1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("Several unary operators bind tighter than an addition and a concatenation")
+				.script("BEGIN { print !!5 + 1, !!5 \"a\", - -2 \"a\" }")
+				.expectLines("2 1a 2a")
+				.runAndAssert();
+		AwkTestSupport.awkTest("Several unary operators bind tighter than 'in'")
+				.script("BEGIN { a[1]; a[2]; print !!5 in a, - -2 in a }")
+				.expectLines("1 1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A double negation can be a condition")
+				.script("BEGIN { x = 5; if (!!x) print \"t\"; print !!x ? \"y\" : \"n\" }")
+				.expectLines("t", "y")
+				.runAndAssert();
+		AwkTestSupport.awkTest("Several unary operators can apply to an increment")
+				.script("BEGIN { x = 1; print - --x, - -x++, !!x++, !!++x; print x }")
+				.expectLines("0 0 1 1", "3")
+				.runAndAssert();
+		AwkTestSupport.awkTest("-- is still a decrement, not two unary minus")
+				.script("BEGIN { x = 1; print x--x; print x }")
+				.expectLines("10", "0")
+				.runAndAssert();
+		AwkTestSupport.awkTest("Several unary operators can apply to a field")
+				.script("{ print !!$1, - -$2, -!$2 }")
+				.stdin("3 4\n")
+				.expectLines("1 4 0")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A field number can have several unary operators")
+				.script("{ print $!!5, $- -2, $-!1 }")
+				.stdin("3 4\n")
+				.expectLines("3 4 3 4")
+				.runAndAssert();
+		AwkTestSupport.awkTest("Several unary operators can apply to a regular expression")
+				.script("{ print !!/a/, - -/a/, !!/b/ }")
+				.stdin("a\n")
+				.expectLines("1 1 0")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A double negation can be a pattern")
+				.script("!!$1 { print \"selected\", $1 }")
+				.stdin("0\n7\n")
+				.expectLines("selected 7")
+				.runAndAssert();
+		AwkTestSupport.awkTest("Several unary operators can apply to a string, a function call or a group")
+				.script("BEGIN { print - -\"3x\", !-\"3x\", !!length(\"ab\"), - -length(\"ab\"), !!(1 > 2) }")
+				.expectLines("3 0 1 2 0")
+				.runAndAssert();
+		AwkTestSupport.awkTest("Several unary operators are accepted in arguments, subscripts and loops")
+				.script(
+						"function g(a) { return !!a }\n" + "BEGIN { a[- -1] = \"x\"; a[!!7] = \"y\"; while (!!i < 1) { i++; n++ }\n"
+								+ "print g(7), g(0), g(- -7), a[1], n, substr(\"hello\", - -2, !!9 + 1) }")
+				.expectLines("1 0 1 y 1 el")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A concatenated operand can start with several unary operators")
+				.script("BEGIN { x = \"A\"; print 1 !!0, \"a\" !!5, x !!x, 2 ^ !0 !0 }")
+				.expectLines("10 a1 A1 21")
+				.runAndAssert();
+		AwkTestSupport.awkTest("Unary operators need an operand")
+				.script("BEGIN { print !! }")
+				.expectThrow(ParserException.class)
+				.runAndAssert();
+		AwkTestSupport.awkTest("A negated expression cannot be assigned")
+				.script("BEGIN { print - -x = 5 }")
+				.expectThrow(RuntimeException.class)
+				.runAndAssert();
+		assertEquals(
+				"A double negation must be accepted in an expression",
+				1.0,
+				((Number) AWK.eval("!!5")).doubleValue(),
+				0.0);
+		assertEquals(
+				"A double unary minus must be accepted in an expression",
+				2.0,
+				((Number) AWK.eval("- -2")).doubleValue(),
+				0.0);
 	}
 
 	@Test

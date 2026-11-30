@@ -30,6 +30,7 @@ import java.util.Deque;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import io.jawk.intermediate.GlobalVariableLayout;
 import io.jawk.intermediate.UninitializedObject;
 
 /**
@@ -43,6 +44,11 @@ class RuntimeStack {
 	private Object[] globals = null;
 	private List<String> globalNamesByOffset = Collections.emptyList();
 	private Map<String, Integer> globalOffsetsByName = Collections.emptyMap();
+	/** Compiled layout of {@link #globals}; {@code null} when they were bound by name. */
+	private GlobalVariableLayout globalLayout = null;
+	/** Cleared globals array of the last compiled layout, kept for the next run of the same layout. */
+	private Object[] reusableGlobals = null;
+	private GlobalVariableLayout reusableGlobalLayout = null;
 	private Object[] locals = null;
 	private Deque<Object[]> localsStack = new ArrayDeque<Object[]>();
 	private Deque<Integer> returnIndexes = new ArrayDeque<Integer>();
@@ -66,7 +72,15 @@ class RuntimeStack {
 	}
 
 	void clearGlobals() {
+		if (globals != null && globalLayout != null) {
+			// Keep the array for the next run of the same compiled layout, without
+			// retaining the values of this run.
+			Arrays.fill(globals, null);
+			reusableGlobals = globals;
+			reusableGlobalLayout = globalLayout;
+		}
 		globals = null;
+		globalLayout = null;
 		globalNamesByOffset = Collections.emptyList();
 		globalOffsetsByName = Collections.emptyMap();
 	}
@@ -79,12 +93,18 @@ class RuntimeStack {
 	}
 
 	/** Must be one of the first methods executed. */
-	void setNumGlobals(long l, Map<String, Integer> offsetsByName) {
-		globals = new Object[(int) l];
-		for (int i = 0; i < l; i++) {
-			globals[i] = null;
+	void setNumGlobals(GlobalVariableLayout layout) {
+		if (reusableGlobalLayout == layout) {
+			// Same compiled layout as the previous run: its array is already cleared.
+			globals = reusableGlobals;
+		} else {
+			globals = new Object[layout.size()];
 		}
-		setGlobalLayoutMetadata((int) l, offsetsByName);
+		reusableGlobals = null;
+		reusableGlobalLayout = null;
+		globalLayout = layout;
+		globalNamesByOffset = layout.getNamesByOffset();
+		globalOffsetsByName = layout.getOffsetsByName();
 		// must accept multiple executions
 		// expandFrameIfNecessary(num_globals);
 	}
@@ -108,6 +128,7 @@ class RuntimeStack {
 		for (int i = 0; i < globals.length; i++) {
 			globals[i] = null;
 		}
+		globalLayout = null;
 		setGlobalLayoutMetadata(namesByOffset);
 	}
 
@@ -220,19 +241,6 @@ class RuntimeStack {
 		}
 		returnValue = null;
 		return retval;
-	}
-
-	private void setGlobalLayoutMetadata(int numGlobals, Map<String, Integer> offsetsByName) {
-		List<String> namesByOffset = new ArrayList<String>(Collections.nCopies(numGlobals, (String) null));
-		if (offsetsByName != null) {
-			for (Map.Entry<String, Integer> entry : offsetsByName.entrySet()) {
-				int offset = entry.getValue().intValue();
-				if (offset >= 0 && offset < numGlobals) {
-					namesByOffset.set(offset, entry.getKey());
-				}
-			}
-		}
-		setGlobalLayoutMetadata(namesByOffset);
 	}
 
 	private void setGlobalLayoutMetadata(List<String> namesByOffset) {

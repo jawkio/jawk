@@ -43,8 +43,20 @@
 		}).join(', ');
 	}
 
+	/*
+	 * The parameters of a result, with the number of threads when it is not
+	 * one: a run with -t 16 measures another workload than a run with -t 1.
+	 */
+	function runLabel(result) {
+		var label = paramsLabel(result.params);
+		if (result.threads && result.threads !== 1) {
+			label += (label ? ', ' : '') + 'threads=' + result.threads;
+		}
+		return label;
+	}
+
 	function resultKey(result) {
-		return result.benchmark + '|' + paramsLabel(result.params) + '|' + result.mode;
+		return result.benchmark + '|' + runLabel(result) + '|' + result.mode;
 	}
 
 	function summarize(result) {
@@ -103,7 +115,7 @@
 			if (!row) {
 				row = {
 					benchmark: result.benchmark,
-					params: paramsLabel(result.params),
+					params: runLabel(result),
 					mode: result.mode,
 					current: null,
 					baseline: null,
@@ -248,6 +260,26 @@
 			return environment && environment.javaVersion ? environment.javaVersion.trim() : '';
 		}
 
+		// true once the environments of the displayed releases were requested
+		$ctrl.environmentsLoaded = false;
+
+		$ctrl.environmentUnknown = function() {
+			return $ctrl.environmentsLoaded && !!$ctrl.baselineRelease &&
+				(!$ctrl.environment || !$ctrl.baselineEnvironment);
+		};
+
+		// the releases whose environment is missing, e.g. "7.3.00" or "7.4.00 and 7.3.00"
+		$ctrl.missingEnvironments = function() {
+			var missing = [];
+			if (!$ctrl.environment && $ctrl.selectedRelease) {
+				missing.push($ctrl.selectedRelease.version);
+			}
+			if (!$ctrl.baselineEnvironment && $ctrl.baselineRelease) {
+				missing.push($ctrl.baselineRelease.version);
+			}
+			return missing.join(' and ');
+		};
+
 		$ctrl.environmentsDiffer = function() {
 			var current = $ctrl.environment;
 			var baseline = $ctrl.baselineEnvironment;
@@ -299,6 +331,7 @@
 			$ctrl.environment = null;
 			$ctrl.baselineEnvironment = null;
 			$ctrl.environments = [];
+			$ctrl.environmentsLoaded = false;
 
 			$q.all([
 				loadJson(release.jmh),
@@ -349,6 +382,7 @@
 				}
 				$ctrl.environment = environments[0];
 				$ctrl.baselineEnvironment = environments[1];
+				$ctrl.environmentsLoaded = true;
 				if (environments[0]) {
 					$ctrl.environments.push({ release: release, environment: environments[0] });
 				}

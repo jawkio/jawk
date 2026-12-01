@@ -48,6 +48,11 @@
       JVMs (see below): differences may come from the environment rather than from Jawk.
     </div>
 
+    <div class="alert alert-warning" ng-if="$ctrl.environmentUnknown()">
+      The benchmark environment of {{$ctrl.missingEnvironments()}} is not published or could not be loaded: the page
+      cannot tell whether both releases were measured on the same kind of system and JVM.
+    </div>
+
     <div class="alert alert-info" ng-if="$ctrl.releaseLoading">
       Loading benchmark results...
     </div>
@@ -99,7 +104,7 @@
             <td>{{(row.current || row.baseline).unit}}</td>
             <td class="benchmark-number" ng-if="$ctrl.hasAllocation">{{row.current.allocation | number:0}}</td>
             <td class="benchmark-number" ng-if="$ctrl.hasAllocation && $ctrl.baselineRelease">{{row.baseline.allocation | number:0}}</td>
-            <td class="benchmark-number">{{row.current.forks}}</td>
+            <td class="benchmark-number">{{(row.current || row.baseline).forks}}</td>
           </tr>
         </tbody>
       </table>

@@ -1,5 +1,14 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
+	Jawk
+	Copyright (C) 2006 - 2026 MetricsHub
+
+	This program is free software: you can redistribute it and/or modify
+	it under the terms of the GNU Lesser General Public License as
+	published by the Free Software Foundation, either version 3 of the
+	License, or (at your option) any later version.
+-->
+<!--
 	Builds the JMH benchmarks of src/jmh against a RELEASED version of Jawk,
 	taken from Maven Central (or from the local repository), instead of the
 	sources of this checkout:

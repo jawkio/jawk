@@ -45,6 +45,11 @@ import org.openjdk.jmh.annotations.Warmup;
  * Microbenchmarks for compiled expression evaluation through the
  * {@link AVM#prepareForEval(String)} and {@link AVM#eval(AwkExpression)} path
  * used by embedding callers.
+ * <p>
+ * The record is prepared once per trial, so these benchmarks measure the
+ * tuples of each expression alone. {@link AVMRecordEvalBenchmark} measures
+ * the evaluation on a new record, as a host that evaluates each row does.
+ * </p>
  */
 @BenchmarkMode(Mode.AverageTime)
 @OutputTimeUnit(TimeUnit.NANOSECONDS)

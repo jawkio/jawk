@@ -23,6 +23,7 @@ package io.jawk.intermediate;
  */
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotSame;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThrows;
@@ -46,6 +47,7 @@ import org.junit.Test;
 import io.jawk.Awk;
 import io.jawk.AwkExpression;
 import io.jawk.AwkProgram;
+import io.jawk.util.AwkSettings;
 
 /**
  * Tests for {@link GlobalVariableLayout} and its caching by {@link AwkTuples}.
@@ -101,9 +103,9 @@ public class GlobalVariableLayoutTest {
 		AwkExpression expression = new Awk().compileExpression("(total = total + $1) count");
 		int numGlobals = numGlobals(expression);
 
-		GlobalVariableLayout layout = expression.getGlobalVariableLayout(numGlobals);
+		GlobalVariableLayout layout = expression.getGlobalVariableLayout();
 
-		assertSame(layout, expression.getGlobalVariableLayout(numGlobals));
+		assertSame(layout, expression.getGlobalVariableLayout());
 		assertEquals(numGlobals, layout.size());
 		for (Map.Entry<String, Integer> entry : expression.getGlobalVariableOffsetMap().entrySet()) {
 			assertEquals(entry.getKey(), layout.getNamesByOffset().get(entry.getValue()));
@@ -116,11 +118,10 @@ public class GlobalVariableLayoutTest {
 	@Test
 	public void compiledProgramBuildsItsLayoutOnce() throws Exception {
 		AwkProgram program = new Awk().compile("{ total += $1 } END { print total }");
-		int numGlobals = numGlobals(program);
 
-		GlobalVariableLayout layout = program.getGlobalVariableLayout(numGlobals);
+		GlobalVariableLayout layout = program.getGlobalVariableLayout();
 
-		assertSame(layout, program.getGlobalVariableLayout(numGlobals));
+		assertSame(layout, program.getGlobalVariableLayout());
 		assertTrue(layout.getOffsetsByName().containsKey("total"));
 	}
 
@@ -131,13 +132,12 @@ public class GlobalVariableLayoutTest {
 		try {
 			for (int round = 0; round < 50; round++) {
 				AwkExpression expression = new Awk().compileExpression("total + count");
-				int numGlobals = numGlobals(expression);
 				CountDownLatch start = new CountDownLatch(1);
 				List<Future<GlobalVariableLayout>> results = new ArrayList<Future<GlobalVariableLayout>>();
 				for (int i = 0; i < threads; i++) {
 					results.add(executor.submit(() -> {
 						start.await();
-						return expression.getGlobalVariableLayout(numGlobals);
+						return expression.getGlobalVariableLayout();
 					}));
 				}
 				start.countDown();
@@ -152,35 +152,127 @@ public class GlobalVariableLayoutTest {
 	}
 
 	@Test
-	public void layoutIsRebuiltForAnotherNumberOfGlobals() throws Exception {
-		AwkExpression expression = new Awk().compileExpression("total + 1");
-		int numGlobals = numGlobals(expression);
-		GlobalVariableLayout layout = expression.getGlobalVariableLayout(numGlobals);
-
-		GlobalVariableLayout larger = expression.getGlobalVariableLayout(numGlobals + 1);
-
-		assertNotSame(layout, larger);
-		assertEquals(numGlobals + 1, larger.size());
-	}
-
-	@Test
 	public void unfrozenTuplesDoNotCacheTheirLayout() {
 		AwkTuples tuples = new AwkTuples();
 		tuples.addGlobalVariableNameToOffsetMapping("a", 0, false);
-		GlobalVariableLayout before = tuples.getGlobalVariableLayout(2);
+		GlobalVariableLayout before = tuples.getGlobalVariableLayout();
 		tuples.addGlobalVariableNameToOffsetMapping("b", 1, false);
 
-		GlobalVariableLayout after = tuples.getGlobalVariableLayout(2);
+		GlobalVariableLayout after = tuples.getGlobalVariableLayout();
 
-		assertEquals(Arrays.asList("a", null), before.getNamesByOffset());
+		assertEquals(Collections.singletonList("a"), before.getNamesByOffset());
 		assertEquals(Arrays.asList("a", "b"), after.getNamesByOffset());
+	}
+
+	@Test
+	public void frozenTuplesWithoutNumberOfGlobalsHaveTheLayoutOfTheirOffsets() {
+		AwkTuples tuples = new AwkTuples();
+		tuples.addGlobalVariableNameToOffsetMapping("ENVIRON", 0, true);
+		tuples.addGlobalVariableNameToOffsetMapping("far", 3, false);
+		tuples.freezeMetadata();
+
+		GlobalVariableLayout layout = tuples.getGlobalVariableLayout();
+
+		assertSame(layout, tuples.getGlobalVariableLayout());
+		assertEquals(Arrays.asList("ENVIRON", null, null, "far"), layout.getNamesByOffset());
+		assertEquals(Collections.singletonList("far"), userGlobalNames(layout));
+		assertEquals(Collections.singletonList(0), runtimeGlobalOffsets(layout));
+	}
+
+	@Test
+	public void expressionWithoutVariableHasLayoutWithoutUserGlobal() throws Exception {
+		AwkExpression expression = new Awk().compileExpression("$1 + 1");
+
+		GlobalVariableLayout layout = expression.getGlobalVariableLayout();
+
+		assertSame(layout, expression.getGlobalVariableLayout());
+		assertEquals(0, layout.getUserGlobalCount());
+		assertEquals(expression.getGlobalVariableOffsetMap(), layout.getOffsetsByName());
+	}
+
+	@Test
+	public void ofTellsUserDefinedGlobalsFromRuntimeGlobals() {
+		Map<String, Integer> offsets = new LinkedHashMap<String, Integer>();
+		offsets.put("total", 4);
+		offsets.put("ARGV", 0);
+		offsets.put("ENVIRON", 1);
+		offsets.put("count", 2);
+		offsets.put("SYMTAB", 5);
+
+		GlobalVariableLayout layout = GlobalVariableLayout.of(7, offsets);
+
+		// in offset order; the slots 3 and 6, without a name, are of neither kind
+		assertEquals(Arrays.asList("count", "total"), userGlobalNames(layout));
+		assertEquals(2, layout.getUserGlobalOffset(0));
+		assertEquals(4, layout.getUserGlobalOffset(1));
+		assertEquals(Arrays.asList(0, 1, 5), runtimeGlobalOffsets(layout));
+	}
+
+	@Test
+	public void gawkOnlySpecialVariablesAreUserDefinedInPosixMode() {
+		Map<String, Integer> offsets = new LinkedHashMap<String, Integer>();
+		offsets.put("ERRNO", 0);
+		offsets.put("ARGIND", 1);
+		offsets.put("ARGC", 2);
+
+		GlobalVariableLayout gawk = GlobalVariableLayout.of(3, offsets, false);
+		GlobalVariableLayout posix = GlobalVariableLayout.of(3, offsets, true);
+
+		assertEquals(0, gawk.getUserGlobalCount());
+		assertEquals(Arrays.asList(0, 1, 2), runtimeGlobalOffsets(gawk));
+		assertEquals(Arrays.asList("ERRNO", "ARGIND"), userGlobalNames(posix));
+		assertEquals(Collections.singletonList(2), runtimeGlobalOffsets(posix));
+	}
+
+	@Test
+	public void isUserDefinedGlobalLeavesOutSpecialAndRuntimeVariables() {
+		assertTrue(GlobalVariableLayout.isUserDefinedGlobal("total", false));
+		assertTrue(GlobalVariableLayout.isUserDefinedGlobal("total", true));
+		assertFalse(GlobalVariableLayout.isUserDefinedGlobal(null, false));
+		for (String name : Arrays
+				.asList("NR", "FS", "ARGV", "ARGC", "ENVIRON", "RSTART", "RLENGTH", "IGNORECASE", "SYMTAB", "FUNCTAB")) {
+			assertFalse(name, GlobalVariableLayout.isUserDefinedGlobal(name, false));
+			assertFalse(name, GlobalVariableLayout.isUserDefinedGlobal(name, true));
+		}
+		assertFalse(GlobalVariableLayout.isUserDefinedGlobal("ERRNO", false));
+		assertTrue(GlobalVariableLayout.isUserDefinedGlobal("ERRNO", true));
+		assertFalse(GlobalVariableLayout.isUserDefinedGlobal("ARGIND", false));
+		assertTrue(GlobalVariableLayout.isUserDefinedGlobal("ARGIND", true));
+	}
+
+	@Test
+	public void compiledProgramKnowsItsUserDefinedGlobals() throws Exception {
+		AwkProgram program = new Awk().compile("{ total += $1; n = ARGC } END { print total, ENVIRON[\"HOME\"] }");
+
+		GlobalVariableLayout layout = program.getGlobalVariableLayout();
+
+		List<String> userGlobals = userGlobalNames(layout);
+		assertTrue(userGlobals.contains("total"));
+		assertTrue(userGlobals.contains("n"));
+		assertFalse(userGlobals.contains("ENVIRON"));
+		assertFalse(userGlobals.contains("ARGC"));
+		for (int i = 0; i < layout.getUserGlobalCount(); i++) {
+			assertEquals(
+					Integer.valueOf(layout.getUserGlobalOffset(i)),
+					layout.getOffsetsByName().get(layout.getUserGlobalName(i)));
+		}
+		assertTrue(runtimeGlobalOffsets(layout).contains(layout.getOffsetsByName().get("ENVIRON")));
+	}
+
+	@Test
+	public void programCompiledInPosixModeHasErrnoAsUserDefinedGlobal() throws Exception {
+		AwkSettings settings = new AwkSettings();
+		settings.setPosix(true);
+		AwkProgram posix = new Awk(settings).compile("BEGIN { ERRNO = 1 }");
+
+		assertEquals(Collections.singletonList("ERRNO"), userGlobalNames(posix.getGlobalVariableLayout()));
+		assertFalse(userGlobalNames(new Awk().compile("BEGIN { ERRNO = 1 }").getGlobalVariableLayout()).contains("ERRNO"));
 	}
 
 	@Test
 	public void deserializedProgramRebuildsItsLayout() throws Exception {
 		AwkProgram program = new Awk().compile("{ total += $1 } END { print total }");
-		int numGlobals = numGlobals(program);
-		GlobalVariableLayout layout = program.getGlobalVariableLayout(numGlobals);
+		GlobalVariableLayout layout = program.getGlobalVariableLayout();
 
 		ByteArrayOutputStream bytes = new ByteArrayOutputStream();
 		try (ObjectOutputStream out = new ObjectOutputStream(bytes)) {
@@ -191,11 +283,29 @@ public class GlobalVariableLayoutTest {
 			reloaded = (AwkProgram) in.readObject();
 		}
 
-		GlobalVariableLayout reloadedLayout = reloaded.getGlobalVariableLayout(numGlobals);
+		GlobalVariableLayout reloadedLayout = reloaded.getGlobalVariableLayout();
 		assertNotSame(layout, reloadedLayout);
-		assertSame(reloadedLayout, reloaded.getGlobalVariableLayout(numGlobals));
+		assertSame(reloadedLayout, reloaded.getGlobalVariableLayout());
 		assertEquals(layout.getNamesByOffset(), reloadedLayout.getNamesByOffset());
 		assertEquals(layout.getOffsetsByName(), reloadedLayout.getOffsetsByName());
+		assertEquals(userGlobalNames(layout), userGlobalNames(reloadedLayout));
+		assertEquals(runtimeGlobalOffsets(layout), runtimeGlobalOffsets(reloadedLayout));
+	}
+
+	private static List<String> userGlobalNames(GlobalVariableLayout layout) {
+		List<String> names = new ArrayList<String>();
+		for (int i = 0; i < layout.getUserGlobalCount(); i++) {
+			names.add(layout.getUserGlobalName(i));
+		}
+		return names;
+	}
+
+	private static List<Integer> runtimeGlobalOffsets(GlobalVariableLayout layout) {
+		List<Integer> offsets = new ArrayList<Integer>();
+		for (int i = 0; i < layout.getRuntimeGlobalCount(); i++) {
+			offsets.add(layout.getRuntimeGlobalOffset(i));
+		}
+		return offsets;
 	}
 
 	private static int numGlobals(AwkTuples tuples) {

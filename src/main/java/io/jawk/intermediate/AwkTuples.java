@@ -3034,19 +3034,24 @@ public class AwkTuples implements Serializable {
 	}
 
 	/**
-	 * Builds the global layout from the {@code SET_NUM_GLOBALS} tuple of this
-	 * stream and the offset map.
+	 * Builds the global layout of this stream from its offset map and its
+	 * {@code SET_NUM_GLOBALS} tuple. A stream that has none (an expression that
+	 * uses no variable) has the globals of its offset map.
 	 *
-	 * @return the layout, or {@code null} when this stream does not set its
-	 *         number of globals
+	 * @return the layout
 	 */
 	private GlobalVariableLayout buildGlobalVariableLayout() {
+		int numGlobals = globalVarOffsetMap.size();
+		for (Integer offset : globalVarOffsetMap.values()) {
+			numGlobals = Math.max(numGlobals, offset.intValue() + 1);
+		}
 		for (Tuple tuple : queue) {
 			if (tuple.getOpcode() == Opcode.SET_NUM_GLOBALS) {
-				return GlobalVariableLayout.of((int) ((Tuple.CountTuple) tuple).getCount(), globalVarOffsetMap);
+				numGlobals = Math.max(numGlobals, (int) ((Tuple.CountTuple) tuple).getCount());
+				break;
 			}
 		}
-		return null;
+		return GlobalVariableLayout.of(numGlobals, globalVarOffsetMap, posix);
 	}
 
 	/**
@@ -3064,24 +3069,22 @@ public class AwkTuples implements Serializable {
 	}
 
 	/**
-	 * Returns the layout of the {@code numGlobals} global variables of this
-	 * tuple stream. Frozen tuples return the same immutable instance to every
-	 * caller, on any thread: it is built once, when the metadata is frozen.
-	 * Tuples that are not frozen yet, and a {@code numGlobals} that is not the
-	 * one of this stream, get a new layout on each call.
+	 * Returns the layout of the global variables of this tuple stream: their
+	 * offsets, and which of them are user-defined. Frozen tuples return the
+	 * same immutable instance to every caller, on any thread: it is built
+	 * once, at the end of the compilation, when the metadata is frozen. Tuples
+	 * that are not frozen yet get a new layout on each call.
 	 * <p>
 	 * This is runtime plumbing between the tuple stream and the interpreter,
 	 * not an API for embedders.
 	 * </p>
 	 *
-	 * @param numGlobals number of global slots, as given by the
-	 *        {@code SET_NUM_GLOBALS} tuple of this stream
 	 * @return the immutable global layout
 	 */
-	public GlobalVariableLayout getGlobalVariableLayout(int numGlobals) {
+	public GlobalVariableLayout getGlobalVariableLayout() {
 		GlobalVariableLayout layout = globalVariableLayout;
-		if (layout == null || layout.size() != numGlobals) {
-			layout = GlobalVariableLayout.of(numGlobals, globalVarOffsetMap);
+		if (layout == null) {
+			layout = buildGlobalVariableLayout();
 		}
 		return layout;
 	}

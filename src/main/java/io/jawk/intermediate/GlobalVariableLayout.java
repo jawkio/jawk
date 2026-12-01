@@ -23,19 +23,31 @@ package io.jawk.intermediate;
  */
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
+import io.jawk.jrt.JRT;
 
 /**
  * Immutable layout of the global variables of a compiled tuple stream: the
- * name stored at each global offset, and the offset of each name.
+ * name stored at each global offset, the offset of each name, and which of
+ * these globals are user-defined.
  * <p>
- * A layout is built once per compiled program or expression (see
- * {@link AwkTuples#getGlobalVariableLayout(int)}) and shared, read-only, by
- * every runtime that executes it, on any thread.
+ * A layout is built once per compiled program or expression, at the end of
+ * its compilation (see {@link AwkTuples#getGlobalVariableLayout()}), and
+ * shared, read-only, by every runtime that executes it, on any thread.
+ * </p>
+ * <p>
+ * The globals of a script are of two kinds. Its <em>user-defined</em> globals
+ * are the variables of the script: a runtime that is reused keeps them, by
+ * name, from one script to the next. The <em>runtime</em> globals are those
+ * that the runtime sets up for each run ({@code ARGV}, {@code ENVIRON},
+ * {@code SYMTAB}...): they start anew each time.
  * </p>
  * <p>
  * This class is runtime plumbing between the tuple stream and the
@@ -45,12 +57,54 @@ import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
  */
 public final class GlobalVariableLayout {
 
+	/**
+	 * Globals that the runtime sets up for each run, even though they have a
+	 * global slot like the variables of the script.
+	 */
+	private static final Set<String> RUNTIME_GLOBALS = Collections.unmodifiableSet(
+			new HashSet<String>(
+					Arrays.asList("ARGV", "ARGC", "ENVIRON", "RSTART", "RLENGTH", "IGNORECASE", "SYMTAB", "FUNCTAB")));
+
 	private final List<String> namesByOffset;
 	private final Map<String, Integer> offsetsByName;
+	private final String[] userGlobalNames;
+	private final int[] userGlobalOffsets;
+	private final int[] runtimeGlobalOffsets;
 
-	private GlobalVariableLayout(List<String> namesByOffset, Map<String, Integer> offsetsByName) {
+	private GlobalVariableLayout(List<String> namesByOffset, Map<String, Integer> offsetsByName, String[] userGlobalNames,
+			int[] userGlobalOffsets, int[] runtimeGlobalOffsets) {
 		this.namesByOffset = namesByOffset;
 		this.offsetsByName = offsetsByName;
+		this.userGlobalNames = userGlobalNames;
+		this.userGlobalOffsets = userGlobalOffsets;
+		this.runtimeGlobalOffsets = runtimeGlobalOffsets;
+	}
+
+	/**
+	 * Returns whether a global of the given name is a user-defined one: a
+	 * variable of the script, as opposed to the special variables, and to the
+	 * globals that the runtime sets up for each run ({@code ARGV},
+	 * {@code ENVIRON}, {@code SYMTAB}...).
+	 *
+	 * @param name global variable name (may be {@code null})
+	 * @param posix whether the script is in POSIX mode, in which the gawk-only
+	 *        {@code ERRNO} and {@code ARGIND} are ordinary variables
+	 * @return {@code true} for a user-defined global
+	 */
+	public static boolean isUserDefinedGlobal(String name, boolean posix) {
+		return name != null && !JRT.isJrtManagedSpecialVariable(name, posix) && !RUNTIME_GLOBALS.contains(name);
+	}
+
+	/**
+	 * Builds the layout of {@code numGlobals} global slots of a script that is
+	 * not in POSIX mode. See {@link #of(int, Map, boolean)}.
+	 *
+	 * @param numGlobals number of global slots
+	 * @param offsetsByName offset of each named global (may be {@code null})
+	 * @return the immutable layout
+	 */
+	public static GlobalVariableLayout of(int numGlobals, Map<String, Integer> offsetsByName) {
+		return of(numGlobals, offsetsByName, false);
 	}
 
 	/**
@@ -60,9 +114,11 @@ public final class GlobalVariableLayout {
 	 *
 	 * @param numGlobals number of global slots
 	 * @param offsetsByName offset of each named global (may be {@code null})
+	 * @param posix whether the script was compiled in POSIX mode (see
+	 *        {@link #isUserDefinedGlobal(String, boolean)})
 	 * @return the immutable layout
 	 */
-	public static GlobalVariableLayout of(int numGlobals, Map<String, Integer> offsetsByName) {
+	public static GlobalVariableLayout of(int numGlobals, Map<String, Integer> offsetsByName, boolean posix) {
 		List<String> names = new ArrayList<String>(Collections.nCopies(numGlobals, (String) null));
 		if (offsetsByName != null) {
 			for (Map.Entry<String, Integer> entry : offsetsByName.entrySet()) {
@@ -73,13 +129,30 @@ public final class GlobalVariableLayout {
 			}
 		}
 		Map<String, Integer> offsets = new LinkedHashMap<String, Integer>();
+		String[] userNames = new String[numGlobals];
+		int[] userOffsets = new int[numGlobals];
+		int[] runtimeOffsets = new int[numGlobals];
+		int userCount = 0;
+		int runtimeCount = 0;
 		for (int i = 0; i < numGlobals; i++) {
 			String name = names.get(i);
-			if (name != null) {
-				offsets.put(name, Integer.valueOf(i));
+			if (name == null) {
+				continue;
+			}
+			offsets.put(name, Integer.valueOf(i));
+			if (isUserDefinedGlobal(name, posix)) {
+				userNames[userCount] = name;
+				userOffsets[userCount++] = i;
+			} else {
+				runtimeOffsets[runtimeCount++] = i;
 			}
 		}
-		return new GlobalVariableLayout(Collections.unmodifiableList(names), Collections.unmodifiableMap(offsets));
+		return new GlobalVariableLayout(
+				Collections.unmodifiableList(names),
+				Collections.unmodifiableMap(offsets),
+				Arrays.copyOf(userNames, userCount),
+				Arrays.copyOf(userOffsets, userCount),
+				Arrays.copyOf(runtimeOffsets, runtimeCount));
 	}
 
 	/**
@@ -89,6 +162,58 @@ public final class GlobalVariableLayout {
 	 */
 	public int size() {
 		return namesByOffset.size();
+	}
+
+	/**
+	 * Returns the number of user-defined globals of this layout.
+	 *
+	 * @return number of user-defined globals
+	 */
+	public int getUserGlobalCount() {
+		return userGlobalNames.length;
+	}
+
+	/**
+	 * Returns the name of a user-defined global.
+	 *
+	 * @param index index of the user-defined global, in offset order, from 0
+	 *        to {@link #getUserGlobalCount()} excluded
+	 * @return its name
+	 */
+	public String getUserGlobalName(int index) {
+		return userGlobalNames[index];
+	}
+
+	/**
+	 * Returns the offset of a user-defined global.
+	 *
+	 * @param index index of the user-defined global, in offset order, from 0
+	 *        to {@link #getUserGlobalCount()} excluded
+	 * @return its offset in the globals
+	 */
+	public int getUserGlobalOffset(int index) {
+		return userGlobalOffsets[index];
+	}
+
+	/**
+	 * Returns the number of named globals of this layout that the runtime
+	 * sets up for each run.
+	 *
+	 * @return number of runtime globals
+	 */
+	public int getRuntimeGlobalCount() {
+		return runtimeGlobalOffsets.length;
+	}
+
+	/**
+	 * Returns the offset of a global that the runtime sets up for each run.
+	 *
+	 * @param index index of the runtime global, in offset order, from 0 to
+	 *        {@link #getRuntimeGlobalCount()} excluded
+	 * @return its offset in the globals
+	 */
+	public int getRuntimeGlobalOffset(int index) {
+		return runtimeGlobalOffsets[index];
 	}
 
 	/**

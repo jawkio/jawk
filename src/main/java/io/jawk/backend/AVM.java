@@ -151,8 +151,13 @@ public class AVM implements VariableManager, Closeable {
 
 	private static final int INITIAL_OPERAND_STACK_CAPACITY = 64;
 
-	/** Interpreter executing tuples on each thread (see {@link #current()}). */
-	private static final ThreadLocal<AVM> CURRENT = new ThreadLocal<AVM>();
+	/**
+	 * Interpreter executing tuples on each thread (see {@link #current()}), in
+	 * a one-slot holder that stays bound to the thread: a run only writes the
+	 * slot, so it neither allocates nor updates the thread's map. An Object[]
+	 * (not an AVM[]) so that a pooled thread does not pin Jawk's class loader.
+	 */
+	private static final ThreadLocal<Object[]> CURRENT = ThreadLocal.withInitial(() -> new Object[1]);
 
 	/**
 	 * Returns the interpreter executing a program or an expression on the
@@ -168,7 +173,7 @@ public class AVM implements VariableManager, Closeable {
 	 *         expression is executing on this thread
 	 */
 	public static AVM current() {
-		return CURRENT.get();
+		return (AVM) CURRENT.get()[0];
 	}
 
 	// stack methods
@@ -1369,17 +1374,15 @@ public class AVM implements VariableManager, Closeable {
 	 * size is at the JIT's HugeMethodLimit.
 	 */
 	private void runTuples(PositionTracker position) throws ExitException, IOException {
-		AVM previous = CURRENT.get();
-		CURRENT.set(this);
+		Object[] current = CURRENT.get();
+		Object previous = current[0];
+		current[0] = this;
 		try {
 			executeTuples(position);
 		} finally {
-			if (previous == null) {
-				// do not keep the interpreter reachable from a pooled thread
-				CURRENT.remove();
-			} else {
-				CURRENT.set(previous);
-			}
+			// null after the outermost run: a pooled thread does not keep the
+			// interpreter reachable
+			current[0] = previous;
 		}
 	}
 

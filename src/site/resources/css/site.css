@@ -718,6 +718,10 @@ body.dark {
 	white-space: nowrap;
 }
 
+.benchmark-unit {
+	white-space: nowrap;
+}
+
 .benchmark-role {
 	font-weight: normal;
 }

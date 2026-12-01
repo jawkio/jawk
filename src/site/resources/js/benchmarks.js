@@ -88,8 +88,13 @@
 			row.verdict = current ? 'new' : 'removed';
 			return;
 		}
-		if (current.unit !== baseline.unit || current.score === null || baseline.score === null || !baseline.score) {
+		if (current.unit !== baseline.unit) {
 			row.verdict = 'incomparable';
+			return;
+		}
+		if (current.score === null || baseline.score === null || !baseline.score) {
+			// JMH writes "NaN" when it could not compute a score
+			row.verdict = 'noScore';
 			return;
 		}
 		row.change = current.score / baseline.score - 1;
@@ -209,8 +214,19 @@
 			if (row.verdict === 'incomparable') {
 				return 'units differ';
 			}
+			if (row.verdict === 'noScore') {
+				return 'no score';
+			}
 			percent = row.change * 100;
 			return (percent > 0 ? '+' : '') + percent.toFixed(1) + '%';
+		};
+
+		// the unit of a row, "us/op \u2192 ns/op" when the baseline used another one
+		$ctrl.unitLabel = function(row) {
+			if (row.current && row.baseline && row.current.unit !== row.baseline.unit) {
+				return row.baseline.unit + ' \u2192 ' + row.current.unit;
+			}
+			return (row.current || row.baseline).unit;
 		};
 
 		$ctrl.changeClass = function(row) {
@@ -241,6 +257,8 @@
 				return 'Not measured in the baseline release';
 			case 'removed':
 				return 'Not measured in the selected release';
+			case 'noScore':
+				return 'One of the two releases has no score (or a zero score) for this benchmark';
 			default:
 				return 'The two releases report this benchmark in different units';
 			}
@@ -279,18 +297,27 @@
 		// true once the environments of the displayed releases were requested
 		$ctrl.environmentsLoaded = false;
 
+		/*
+		 * Whether an environment tells on what the release was measured: the
+		 * release workflow publishes a record with environmentCaptureError, and
+		 * no system or Java details, when it could not capture them.
+		 */
+		function known(environment) {
+			return !!environment && !environment.environmentCaptureError;
+		}
+
 		$ctrl.environmentUnknown = function() {
 			return $ctrl.environmentsLoaded && !!$ctrl.baselineRelease &&
-				(!$ctrl.environment || !$ctrl.baselineEnvironment);
+				(!known($ctrl.environment) || !known($ctrl.baselineEnvironment));
 		};
 
 		// the releases whose environment is missing, e.g. "7.3.00" or "7.4.00 and 7.3.00"
 		$ctrl.missingEnvironments = function() {
 			var missing = [];
-			if (!$ctrl.environment && $ctrl.selectedRelease) {
+			if (!known($ctrl.environment) && $ctrl.selectedRelease) {
 				missing.push($ctrl.selectedRelease.version);
 			}
-			if (!$ctrl.baselineEnvironment && $ctrl.baselineRelease) {
+			if (!known($ctrl.baselineEnvironment) && $ctrl.baselineRelease) {
 				missing.push($ctrl.baselineRelease.version);
 			}
 			return missing.join(' and ');
@@ -299,7 +326,7 @@
 		$ctrl.environmentsDiffer = function() {
 			var current = $ctrl.environment;
 			var baseline = $ctrl.baselineEnvironment;
-			if (!current || !baseline) {
+			if (!known(current) || !known(baseline)) {
 				return false;
 			}
 			return $ctrl.systemLabel(current) !== $ctrl.systemLabel(baseline) ||
@@ -366,7 +393,7 @@
 					$ctrl.rows.forEach(function(row) {
 						if (row.verdict === 'new' || row.verdict === 'removed') {
 							summary.oneRelease++;
-						} else if (row.verdict === 'incomparable' || row.verdict === 'unknown') {
+						} else if (row.verdict === 'incomparable' || row.verdict === 'noScore' || row.verdict === 'unknown') {
 							summary.notComparable++;
 						} else {
 							summary[row.verdict]++;

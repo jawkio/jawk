@@ -49,7 +49,7 @@
     </div>
 
     <div class="alert alert-warning" ng-if="$ctrl.environmentUnknown()">
-      The benchmark environment of {{$ctrl.missingEnvironments()}} is not published or could not be loaded: the page
+      The benchmark environment of {{$ctrl.missingEnvironments()}} was not captured, is not published, or could not be loaded: the page
       cannot tell whether both releases were measured on the same kind of system and JVM.
     </div>
 
@@ -66,7 +66,7 @@
       <span class="text-success">{{$ctrl.summary.better}} better</span>,
       <span class="text-danger">{{$ctrl.summary.worse}} worse</span>,
       {{$ctrl.summary.same}} within the error margins<span ng-if="$ctrl.summary.notComparable">,
-      {{$ctrl.summary.notComparable}} that cannot be compared (different units, or no error margin)</span><span
+      {{$ctrl.summary.notComparable}} that cannot be compared (different units, no score, or no error margin)</span><span
       ng-if="$ctrl.summary.oneRelease">, {{$ctrl.summary.oneRelease}} measured in only one of the two releases</span>.
     </p>
 
@@ -100,18 +100,18 @@
             <td><code ng-if="row.params">{{row.params}}</code></td>
             <td>{{row.mode}}</td>
             <td class="benchmark-number" ng-if="$ctrl.baselineRelease">
-              <span ng-if="row.baseline">{{row.baseline.score | number:3}}<span class="text-muted" ng-if="row.baseline.error !== null"> &plusmn; {{row.baseline.error | number:3}}</span></span>
+              <span ng-if="row.baseline"><span ng-if="row.baseline.score === null" class="text-muted">n/a</span><span ng-if="row.baseline.score !== null">{{row.baseline.score | number:3}}<span class="text-muted" ng-if="row.baseline.error !== null"> &plusmn; {{row.baseline.error | number:3}}</span></span></span>
             </td>
             <td class="benchmark-number" ng-if="$ctrl.baselineRelease && $ctrl.hasAllocation">{{row.baseline.allocation | number:0}}</td>
             <td class="benchmark-number">
-              <span ng-if="row.current">{{row.current.score | number:3}}<span class="text-muted" ng-if="row.current.error !== null"> &plusmn; {{row.current.error | number:3}}</span></span>
+              <span ng-if="row.current"><span ng-if="row.current.score === null" class="text-muted">n/a</span><span ng-if="row.current.score !== null">{{row.current.score | number:3}}<span class="text-muted" ng-if="row.current.error !== null"> &plusmn; {{row.current.error | number:3}}</span></span></span>
             </td>
             <td class="benchmark-number" ng-if="$ctrl.hasAllocation">{{row.current.allocation | number:0}}</td>
             <td class="benchmark-number benchmark-change" ng-if="$ctrl.baselineRelease" title="{{$ctrl.changeTitle(row)}}"
               ng-class="$ctrl.changeClass(row)">
               {{$ctrl.changeLabel(row)}}
             </td>
-            <td>{{(row.current || row.baseline).unit}}</td>
+            <td class="benchmark-unit">{{$ctrl.unitLabel(row)}}</td>
             <td class="benchmark-number">{{(row.current || row.baseline).forks}}</td>
           </tr>
         </tbody>

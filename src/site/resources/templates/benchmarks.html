@@ -44,8 +44,8 @@
     </div>
 
     <div class="alert alert-warning" ng-if="$ctrl.environmentsDiffer()">
-      {{$ctrl.selectedRelease.version}} and {{$ctrl.baselineRelease.version}} were measured on different systems or
-      JVMs (see below): differences may come from the environment rather than from Jawk.
+      {{$ctrl.selectedRelease.version}} and {{$ctrl.baselineRelease.version}} were measured on different systems, JVMs
+      or JMH arguments (see below): differences may come from the environment rather than from Jawk.
     </div>
 
     <div class="alert alert-warning" ng-if="$ctrl.environmentUnknown()">

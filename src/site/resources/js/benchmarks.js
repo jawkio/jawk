@@ -329,8 +329,10 @@
 			if (!known(current) || !known(baseline)) {
 				return false;
 			}
+			// the JMH arguments of the run (e.g. -f 1 -i 1, or JVM options) change the scores too
 			return $ctrl.systemLabel(current) !== $ctrl.systemLabel(baseline) ||
-				javaIdentity(current) !== javaIdentity(baseline);
+				javaIdentity(current) !== javaIdentity(baseline) ||
+				(current.jmhArgs || '').trim() !== (baseline.jmhArgs || '').trim();
 		};
 
 		function loadJson(url) {

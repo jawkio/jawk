@@ -22,6 +22,7 @@ package io.jawk.intermediate;
  * ╲╱╲╱╲╱╲╱╲╱╲╱╲╱╲╱╲╱╲╱╲╱╲╱╲╱╲╱╲╱╲╱╲╱╲╱╲╱╲╱
  */
 
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -30,6 +31,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.WeakHashMap;
 import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 import io.jawk.jrt.JRT;
 
@@ -65,11 +67,20 @@ public final class GlobalVariableLayout {
 			new HashSet<String>(
 					Arrays.asList("ARGV", "ARGC", "ENVIRON", "RSTART", "RLENGTH", "IGNORECASE", "SYMTAB", "FUNCTAB")));
 
+	/**
+	 * The layouts in use, so that the scripts that have the same globals share
+	 * one layout: a runtime then tells with one comparison of references that
+	 * a script can run on the globals that another one laid out. A layout that
+	 * no compiled script refers to any longer is dropped.
+	 */
+	private static final Map<GlobalVariableLayout, WeakReference<GlobalVariableLayout>> SHARED = new WeakHashMap<GlobalVariableLayout, WeakReference<GlobalVariableLayout>>();
+
 	private final List<String> namesByOffset;
 	private final Map<String, Integer> offsetsByName;
 	private final String[] userGlobalNames;
 	private final int[] userGlobalOffsets;
 	private final int[] runtimeGlobalOffsets;
+	private final int hash;
 
 	private GlobalVariableLayout(List<String> namesByOffset, Map<String, Integer> offsetsByName, String[] userGlobalNames,
 			int[] userGlobalOffsets, int[] runtimeGlobalOffsets) {
@@ -78,6 +89,7 @@ public final class GlobalVariableLayout {
 		this.userGlobalNames = userGlobalNames;
 		this.userGlobalOffsets = userGlobalOffsets;
 		this.runtimeGlobalOffsets = runtimeGlobalOffsets;
+		this.hash = 31 * namesByOffset.hashCode() + Arrays.hashCode(userGlobalOffsets);
 	}
 
 	/**
@@ -111,6 +123,10 @@ public final class GlobalVariableLayout {
 	 * Builds the layout of {@code numGlobals} global slots from a
 	 * name-to-offset map. Offsets outside {@code [0, numGlobals)} are ignored,
 	 * and a slot that no name maps to has a {@code null} name.
+	 * <p>
+	 * Equal layouts (see {@link #equals(Object)}) are one and the same object,
+	 * as long as one of them is in use.
+	 * </p>
 	 *
 	 * @param numGlobals number of global slots
 	 * @param offsetsByName offset of each named global (may be {@code null})
@@ -147,12 +163,59 @@ public final class GlobalVariableLayout {
 				runtimeOffsets[runtimeCount++] = i;
 			}
 		}
-		return new GlobalVariableLayout(
-				Collections.unmodifiableList(names),
-				Collections.unmodifiableMap(offsets),
-				Arrays.copyOf(userNames, userCount),
-				Arrays.copyOf(userOffsets, userCount),
-				Arrays.copyOf(runtimeOffsets, runtimeCount));
+		return shared(
+				new GlobalVariableLayout(
+						Collections.unmodifiableList(names),
+						Collections.unmodifiableMap(offsets),
+						Arrays.copyOf(userNames, userCount),
+						Arrays.copyOf(userOffsets, userCount),
+						Arrays.copyOf(runtimeOffsets, runtimeCount)));
+	}
+
+	/**
+	 * Returns the layout that the scripts of the same globals share.
+	 *
+	 * @param layout a layout that was just built
+	 * @return the equal layout already in use, or else the given one
+	 */
+	private static GlobalVariableLayout shared(GlobalVariableLayout layout) {
+		synchronized (SHARED) {
+			WeakReference<GlobalVariableLayout> reference = SHARED.get(layout);
+			GlobalVariableLayout existing = reference == null ? null : reference.get();
+			if (existing != null) {
+				return existing;
+			}
+			SHARED.put(layout, new WeakReference<GlobalVariableLayout>(layout));
+			return layout;
+		}
+	}
+
+	/**
+	 * Two layouts are equal when they have the same name at each offset, and
+	 * the same user-defined globals. A script can then run on globals that
+	 * the other one laid out, as they are: the expressions that only read
+	 * fields, for instance, all have the same layout.
+	 *
+	 * @param other object to compare with
+	 * @return {@code true} for a layout of the same slots
+	 */
+	@Override
+	public boolean equals(Object other) {
+		if (this == other) {
+			return true;
+		}
+		if (!(other instanceof GlobalVariableLayout)) {
+			return false;
+		}
+		GlobalVariableLayout that = (GlobalVariableLayout) other;
+		return hash == that.hash
+				&& namesByOffset.equals(that.namesByOffset)
+				&& Arrays.equals(userGlobalOffsets, that.userGlobalOffsets);
+	}
+
+	@Override
+	public int hashCode() {
+		return hash;
 	}
 
 	/**

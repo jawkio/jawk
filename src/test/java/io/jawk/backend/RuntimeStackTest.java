@@ -123,8 +123,8 @@ public class RuntimeStackTest {
 		Object[] first = stack.getNumGlobals();
 		stack.clearGlobals();
 
-		// An equal layout that is not the same instance is another layout.
-		stack.setNumGlobals(layout("a", "b"));
+		// Equal layouts are one object: a layout of other names is another one.
+		stack.setNumGlobals(layout("a", "c"));
 		Object[] second = stack.getNumGlobals();
 		stack.clearGlobals();
 		stack.setNumGlobals(layout);

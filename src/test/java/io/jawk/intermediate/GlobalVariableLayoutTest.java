@@ -24,6 +24,7 @@ package io.jawk.intermediate;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNotSame;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThrows;
@@ -241,6 +242,59 @@ public class GlobalVariableLayoutTest {
 	}
 
 	@Test
+	public void layoutsOfTheSameSlotsAreEqualAndShared() {
+		Map<String, Integer> offsets = new LinkedHashMap<String, Integer>();
+		offsets.put("ENVIRON", 0);
+		offsets.put("total", 1);
+		Map<String, Integer> sameOffsets = new LinkedHashMap<String, Integer>();
+		sameOffsets.put("total", 1);
+		sameOffsets.put("ENVIRON", 0);
+
+		GlobalVariableLayout layout = GlobalVariableLayout.of(2, offsets);
+		GlobalVariableLayout same = GlobalVariableLayout.of(2, sameOffsets);
+
+		assertSame(layout, same);
+		assertEquals(layout, same);
+		assertEquals(layout.hashCode(), same.hashCode());
+	}
+
+	@Test
+	public void layoutsOfOtherSlotsAreNotEqual() {
+		Map<String, Integer> offsets = new LinkedHashMap<String, Integer>();
+		offsets.put("ERRNO", 0);
+		offsets.put("total", 1);
+		GlobalVariableLayout layout = GlobalVariableLayout.of(2, offsets);
+
+		// another size, another name, another offset, another mode
+		assertNotEquals(layout, GlobalVariableLayout.of(3, offsets));
+		assertNotEquals(layout, GlobalVariableLayout.of(2, Collections.singletonMap("total", 1)));
+		Map<String, Integer> swapped = new LinkedHashMap<String, Integer>();
+		swapped.put("ERRNO", 1);
+		swapped.put("total", 0);
+		assertNotEquals(layout, GlobalVariableLayout.of(2, swapped));
+		// ERRNO is a user-defined global in POSIX mode only
+		assertNotEquals(layout, GlobalVariableLayout.of(2, offsets, true));
+		assertNotEquals(layout, "layout");
+		assertNotEquals(layout, null);
+	}
+
+	@Test
+	public void compiledExpressionsWithTheSameGlobalsShareTheirLayout() throws Exception {
+		Awk awk = new Awk();
+		GlobalVariableLayout fieldOnly = awk.compileExpression("$1").getGlobalVariableLayout();
+
+		assertSame(fieldOnly, awk.compileExpression("$2 / $3 * 100").getGlobalVariableLayout());
+		assertSame(fieldOnly, new Awk().compileExpression("1 + 2").getGlobalVariableLayout());
+		assertNotEquals(fieldOnly, awk.compileExpression("$1 * factor").getGlobalVariableLayout());
+		assertNotEquals(
+				awk.compileExpression("$1 * factor").getGlobalVariableLayout(),
+				awk.compileExpression("$1 * ratio").getGlobalVariableLayout());
+		assertSame(
+				awk.compileExpression("$1 * factor").getGlobalVariableLayout(),
+				awk.compileExpression("factor \" \" $2").getGlobalVariableLayout());
+	}
+
+	@Test
 	public void compiledProgramKnowsItsUserDefinedGlobals() throws Exception {
 		AwkProgram program = new Awk().compile("{ total += $1; n = ARGC } END { print total, ENVIRON[\"HOME\"] }");
 
@@ -284,7 +338,9 @@ public class GlobalVariableLayoutTest {
 		}
 
 		GlobalVariableLayout reloadedLayout = reloaded.getGlobalVariableLayout();
-		assertNotSame(layout, reloadedLayout);
+		assertNotSame(program, reloaded);
+		// rebuilt, and shared with the program that has the same globals
+		assertSame(layout, reloadedLayout);
 		assertSame(reloadedLayout, reloaded.getGlobalVariableLayout());
 		assertEquals(layout.getNamesByOffset(), reloadedLayout.getNamesByOffset());
 		assertEquals(layout.getOffsetsByName(), reloadedLayout.getOffsetsByName());

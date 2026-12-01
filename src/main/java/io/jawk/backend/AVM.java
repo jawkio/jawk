@@ -234,7 +234,7 @@ public class AVM implements VariableManager, Closeable {
 	 * The names of the per-call variables that the next run still has to
 	 * assign, {@code null} when there are none.
 	 */
-	private List<String> pendingVariableOverrides;
+	private Map<String, Object> pendingVariableOverrides;
 	/**
 	 * The global names of the last script, once its layout is uninstalled
 	 * (see {@link #uninstallGlobalLayout()}).
@@ -999,7 +999,7 @@ public class AVM implements VariableManager, Closeable {
 	}
 
 	private void bindGlobals(GlobalVariableLayout layout) {
-		List<String> overrides = pendingVariableOverrides;
+		Map<String, Object> overrides = pendingVariableOverrides;
 		pendingVariableOverrides = null;
 		// before anything is assigned: a refused call leaves no variable behind
 		validateSettingsVariables();
@@ -1052,6 +1052,9 @@ public class AVM implements VariableManager, Closeable {
 	 * one of its arrays, whether the AVM has globals or not.
 	 */
 	private void validateSettingsVariables() {
+		if (baseInitialVariables.isEmpty()) {
+			return;
+		}
 		for (Map.Entry<String, Object> entry : baseInitialVariables.entrySet()) {
 			String name = entry.getKey();
 			if (functionNames.contains(name)) {
@@ -1066,23 +1069,25 @@ public class AVM implements VariableManager, Closeable {
 	 * Checks the per-call variables against the script about to run, before any
 	 * of them is assigned.
 	 *
-	 * @param overrides names of the per-call variables, or {@code null}
+	 * @param overrides the per-call variables, or {@code null}
 	 */
-	private void validateVariableOverrides(List<String> overrides) {
+	private void validateVariableOverrides(Map<String, Object> overrides) {
 		if (overrides == null) {
 			return;
 		}
-		for (String name : overrides) {
+		for (Map.Entry<String, Object> entry : overrides.entrySet()) {
+			String name = entry.getKey();
 			if (functionNames.contains(name)) {
 				throw new IllegalArgumentException("Cannot assign a scalar to a function name (" + name + ").");
 			}
-			Object value = executionInitialVariables.get(name);
+			Object value = entry.getValue();
+			if (value instanceof Map) {
+				continue;
+			}
 			// also ARGV, ENVIRON and the other arrays that the AVM does not keep
 			validateSeededGlobalValue(name, value);
 			// also for a kept array that the script does not declare
-			if (isPersistentEligibleGlobal(name)
-					&& runtimeStack.getGlobalVariable(name) instanceof Map
-					&& !(value instanceof Map)) {
+			if (isPersistentEligibleGlobal(name) && runtimeStack.getGlobalVariable(name) instanceof Map) {
 				throw new IllegalArgumentException("Cannot assign a scalar to a non-scalar variable (" + name + ").");
 			}
 		}
@@ -1092,17 +1097,18 @@ public class AVM implements VariableManager, Closeable {
 	 * Assigns the per-call variables, by name, to the globals that this AVM
 	 * keeps: they stay, like any assignment of a script.
 	 *
-	 * @param overrides names of the per-call variables, or {@code null}
+	 * @param overrides the per-call variables, or {@code null}
 	 * @param declaredToo {@code false} to leave out the variables that the
 	 *        script declares, when they were already assigned to its slots
 	 */
-	private void retainVariableOverrides(List<String> overrides, boolean declaredToo) {
+	private void retainVariableOverrides(Map<String, Object> overrides, boolean declaredToo) {
 		if (overrides == null) {
 			return;
 		}
-		for (String name : overrides) {
+		for (Map.Entry<String, Object> entry : overrides.entrySet()) {
+			String name = entry.getKey();
 			if (isPersistentEligibleGlobal(name) && (declaredToo || !globalVariableOffsets.containsKey(name))) {
-				runtimeStack.retainGlobalVariable(name, executionInitialVariables.get(name));
+				runtimeStack.retainGlobalVariable(name, entry.getValue());
 			}
 		}
 	}
@@ -1115,6 +1121,9 @@ public class AVM implements VariableManager, Closeable {
 	 * @param slots the globals of the script, in its layout
 	 */
 	private void assignInitialValues(Object[] slots) {
+		if (baseInitialVariables.isEmpty()) {
+			return;
+		}
 		for (Map.Entry<String, Object> entry : baseInitialVariables.entrySet()) {
 			String name = entry.getKey();
 			Integer offset = globalVariableOffsets.get(name);
@@ -1194,6 +1203,9 @@ public class AVM implements VariableManager, Closeable {
 	 *        be skipped by this application pass
 	 */
 	private void applyExecutionInitialVariablesToGlobalSlots(boolean skipPersistentEligibleGlobals) {
+		if (executionInitialVariables.isEmpty()) {
+			return;
+		}
 		for (Map.Entry<String, Object> entry : executionInitialVariables.entrySet()) {
 			String key = entry.getKey();
 			if (skipPersistentEligibleGlobals && isPersistentEligibleGlobal(key)) {
@@ -1236,13 +1248,19 @@ public class AVM implements VariableManager, Closeable {
 			executionInitialVariables = baseInitialVariables;
 			executionSpecialVariables = baseSpecialVariables;
 		} else {
-			pendingVariableOverrides = new ArrayList<>(variableOverrides.keySet());
-			executionInitialVariables = new HashMap<>(baseInitialVariables);
 			// Normalized here, like base variables in assignVariable(), so that a
 			// variable the script never references (read by an extension through
 			// getVariable()) is a copy with numeric strings too
+			Map<String, Object> overrides = new HashMap<>();
 			for (Map.Entry<String, Object> entry : variableOverrides.entrySet()) {
-				executionInitialVariables.put(entry.getKey(), normalizeExternalVariableValue(entry.getValue()));
+				overrides.put(entry.getKey(), normalizeExternalVariableValue(entry.getValue()));
+			}
+			pendingVariableOverrides = overrides;
+			if (baseInitialVariables.isEmpty()) {
+				executionInitialVariables = overrides;
+			} else {
+				executionInitialVariables = new HashMap<>(baseInitialVariables);
+				executionInitialVariables.putAll(overrides);
 			}
 
 			Map<String, Object> specialOverrides = JRT.copySpecialVariables(variableOverrides);
@@ -4395,6 +4413,10 @@ public class AVM implements VariableManager, Closeable {
 			baseInitialVariables.put(name, normalized);
 			if (executionInitialVariables != baseInitialVariables) {
 				// the view of the last run, which had per-call variables, is a copy
+				if (executionInitialVariables == pendingVariableOverrides) {
+					// not one of the per-call variables that the next run assigns
+					executionInitialVariables = new HashMap<>(executionInitialVariables);
+				}
 				executionInitialVariables.put(name, normalized);
 			}
 			if (isManagedSpecialVariable(name)) {

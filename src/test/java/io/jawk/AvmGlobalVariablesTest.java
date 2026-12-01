@@ -623,6 +623,47 @@ public class AvmGlobalVariablesTest {
 	}
 
 	@Test
+	public void variableAssignedWhileTheRecordIsReadIsNotAPerCallVariable() throws Exception {
+		AwkExpression onlyX = AWK.compileExpression("x");
+		AwkExpression both = AWK.compileExpression("x y");
+
+		try (AVM avm = AWK.createAvm()) {
+			// assigned by the input source, between the per-call variables and the
+			// run: a settings-level variable, the initial value of a global
+			Object value = avm.eval(
+					onlyX,
+					duringRun(() -> avm.assignVariable("y", "Y"), "record"),
+					Collections.<String, Object>singletonMap("x", "X"));
+
+			assertEquals("X", String.valueOf(value));
+			// x stays, as a per-call variable does; y is no global yet
+			assertEquals("X", String.valueOf(avm.snapshotPersistentMemory().get("x")));
+			assertFalse(avm.snapshotPersistentMemory().containsKey("y"));
+			assertEquals("XY", eval(avm, "x y", "record"));
+			assertEquals("XY", String.valueOf(avm.eval(both, record("record"))));
+		}
+	}
+
+	@Test
+	public void expressionsWithTheSameGlobalsAlternateOnTheSameGlobals() throws Exception {
+		AwkExpression first = AWK.compileExpression("$1");
+		AwkExpression second = AWK.compileExpression("$2 * 2");
+		AwkExpression counting = AWK.compileExpression("(n = n + 1) \":\" $1");
+
+		// the expressions that only read fields have one layout: they run on the
+		// same globals, without a frame of their own
+		assertSame(first.getGlobalVariableLayout(), second.getGlobalVariableLayout());
+		try (AVM avm = AWK.createAvm()) {
+			for (int i = 1; i <= 3; i++) {
+				assertEquals("a", avm.eval(first, record("a 2")));
+				assertEquals(4L, ((Number) avm.eval(second, record("a 2"))).longValue());
+				// another layout in between: its global is kept all along
+				assertEquals(i + ":a", avm.eval(counting, record("a 2")));
+			}
+		}
+	}
+
+	@Test
 	public void refusedOverridesAreNotThoseOfTheNextEvaluation() throws Exception {
 		AwkExpression asArray = AWK.compileExpression("x[1]");
 		AwkExpression asScalar = AWK.compileExpression("\"[\" x \"]\"");

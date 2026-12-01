@@ -35,7 +35,7 @@ mvn -Pbenchmark -DskipTests package
 java -jar target/jawk-<VERSION>-benchmarks.jar JRTCompare2Benchmark
 ```
 
-The expression-evaluation path of an embedding host is covered by:
+The expression path of an embedding host (compilation and evaluation) is covered by:
 
 | Class | What it measures |
 |---|---|
@@ -44,6 +44,7 @@ The expression-evaluation path of an embedding host is covered by:
 | `AVMGlobalsBenchmark` | Expressions with different variables alternating on one `AVM`, with and without clearing the globals, and expressions that read the scalar and the array a program left (with 0 or 200 other globals) |
 | `AVMExtensionBenchmark` | An extension function call, and an extension that throws to mean "no value", with 0 or 60 frames on the caller's stack |
 | `AVMStrictNumbersBenchmark` | Strict numbers: an accepted value, and a refused `N/A` with 0 or 60 frames on the caller's stack |
+| `AwkCompileBenchmark` | Compilation of expressions (small, mixed, constant-folded) and scripts (one line, a report of a few dozen lines), with and without the tuple optimizer |
 | `AwkExpressionShapeBenchmark` | The cost of `isConstant()`, `getConstantValue()` and `getFieldIndex()` on a constant, a field and an arithmetic expression |
 
 Each benchmark has a `@State(Scope.Thread)`: add `-t 16` to measure 16 threads, each with its own `AVM`.
@@ -52,8 +53,9 @@ The JMH options print the usual help with `-h`. The most useful ones are a patte
 names), `-f`, `-wi`, `-i` (forks, warmup and measurement iterations), `-prof gc` (allocation per operation, in
 `gc.alloc.rate.norm`), and `-rf json -rff <file>` (write the results to a JSON file).
 
-The default settings of the benchmarks (2 forks, 2 warmup and 3 measurement iterations of 500 ms) are meant for a quick
-pass. Before drawing conclusions from a difference of less than about 20%, run again with more forks and iterations,
+The default settings of most benchmarks (2 forks, 2 warmup and 3 measurement iterations of 500 ms) are meant for a quick
+pass; `AwkCompileBenchmark` uses 5 warmup and 5 measurement iterations of 1 s, because compilation takes longer to
+settle. Before drawing conclusions from a difference of less than about 20%, run again with more forks and iterations,
 e.g. `-f 3 -wi 5 -i 5`, and check that the error intervals do not overlap.
 
 ### Published results and comparison between releases

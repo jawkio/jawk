@@ -709,9 +709,60 @@ body.dark {
 .benchmark-number {
 	text-align: right;
 	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+
+.benchmark-table .benchmark-group {
+	text-align: center;
+	border-bottom: 1px solid currentColor;
+	white-space: nowrap;
+}
+
+.benchmark-unit {
+	white-space: nowrap;
+}
+
+.benchmark-role {
+	font-weight: normal;
+}
+
+/* The skin makes table cells inherit the color and background of their row,
+   which hides the Bootstrap text-* and bg-* classes of a cell: restore them
+   with the skin's own (light and dark) colors. */
+body.sentry-site .benchmark-table > tbody > tr > td.text-success {
+	color: var(--success-fg);
+}
+
+body.sentry-site .benchmark-table > tbody > tr > td.text-danger {
+	color: var(--danger-fg);
+}
+
+body.sentry-site .benchmark-table > tbody > tr > td.bg-success {
+	background-color: var(--success-bg);
+}
+
+body.sentry-site .benchmark-table > tbody > tr > td.bg-danger {
+	background-color: var(--danger-bg);
+}
+
+.benchmark-change.bg-success,
+.benchmark-change.bg-danger {
+	font-weight: bold;
+}
+
+.benchmark-summary {
+	margin: 1rem 0;
+}
+
+.benchmark-environments {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 2rem;
 }
 
 .benchmark-environment {
+	flex: 1 1 24rem;
+	min-width: 0;
 	margin-top: 1rem;
 }
 

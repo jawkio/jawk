@@ -1,0 +1,128 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+	Jawk
+	Copyright (C) 2006 - 2026 MetricsHub
+
+	This program is free software: you can redistribute it and/or modify
+	it under the terms of the GNU Lesser General Public License as
+	published by the Free Software Foundation, either version 3 of the
+	License, or (at your option) any later version.
+-->
+<!--
+	Builds the JMH benchmarks of src/jmh against a RELEASED version of Jawk,
+	taken from Maven Central (or from the local repository), instead of the
+	sources of this checkout:
+
+		mvn -f src/jmh/pom.xml -Djawk.version=7.3.00 package
+		java -jar target/jmh-7.3.00/jawk-7.3.00-benchmarks.jar
+
+	The benchmarks of the current sources are built by the "benchmark" profile
+	of the main pom (mvn -Pbenchmark -DskipTests package). Both builds compile
+	the same benchmark sources with the same JMH version, so their results can
+	be compared. See "Benchmarks" in CONTRIBUTING.md.
+
+	A benchmark that uses API the selected version does not have fails to
+	compile: leave it out with a comma-separated list of source patterns, e.g.
+	for 7.3.00:
+
+		-Djmh.excludes=**/AVMStrictNumbersBenchmark.java,**/AwkExpressionShapeBenchmark.java
+
+	This pom is not a module of the main build: it is only used with -f.
+-->
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+	<modelVersion>4.0.0</modelVersion>
+
+	<groupId>io.jawk</groupId>
+	<artifactId>jawk-jmh</artifactId>
+	<version>0-SNAPSHOT</version>
+	<packaging>jar</packaging>
+
+	<name>Jawk JMH benchmarks against a released version</name>
+
+	<properties>
+		<project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+		<maven.compiler.release>8</maven.compiler.release>
+		<!-- Keep in sync with jmh.version in the main pom, so that both builds
+		     run the benchmarks with the same harness -->
+		<jmh.version>1.37</jmh.version>
+		<!-- jawk.version has no default: pass -Djawk.version=<released version> -->
+		<!-- Comma-separated source patterns to leave out, for the benchmarks that
+		     use API the selected version does not have -->
+		<jmh.excludes></jmh.excludes>
+	</properties>
+
+	<dependencies>
+		<dependency>
+			<groupId>io.jawk</groupId>
+			<artifactId>jawk</artifactId>
+			<version>${jawk.version}</version>
+		</dependency>
+		<dependency>
+			<groupId>org.openjdk.jmh</groupId>
+			<artifactId>jmh-core</artifactId>
+			<version>${jmh.version}</version>
+		</dependency>
+		<dependency>
+			<groupId>org.openjdk.jmh</groupId>
+			<artifactId>jmh-generator-annprocess</artifactId>
+			<version>${jmh.version}</version>
+			<scope>provided</scope>
+		</dependency>
+	</dependencies>
+
+	<build>
+		<!-- Under the target directory of the main project, one per version -->
+		<directory>${project.basedir}/../../target/jmh-${jawk.version}</directory>
+		<finalName>jawk-${jawk.version}-benchmarks</finalName>
+		<sourceDirectory>${project.basedir}/java</sourceDirectory>
+
+		<plugins>
+			<plugin>
+				<artifactId>maven-compiler-plugin</artifactId>
+				<version>3.16.0</version>
+				<configuration>
+					<excludes>${jmh.excludes}</excludes>
+					<annotationProcessorPaths>
+						<path>
+							<groupId>org.openjdk.jmh</groupId>
+							<artifactId>jmh-generator-annprocess</artifactId>
+							<version>${jmh.version}</version>
+						</path>
+					</annotationProcessorPaths>
+				</configuration>
+			</plugin>
+			<plugin>
+				<artifactId>maven-shade-plugin</artifactId>
+				<version>3.6.2</version>
+				<executions>
+					<execution>
+						<id>benchmarks</id>
+						<phase>package</phase>
+						<goals>
+							<goal>shade</goal>
+						</goals>
+						<configuration>
+							<createDependencyReducedPom>false</createDependencyReducedPom>
+							<filters>
+								<filter>
+									<artifact>*:*</artifact>
+									<excludes>
+										<exclude>META-INF/*.SF</exclude>
+										<exclude>META-INF/*.RSA</exclude>
+									</excludes>
+								</filter>
+							</filters>
+							<transformers>
+								<transformer implementation="org.apache.maven.plugins.shade.resource.ServicesResourceTransformer" />
+								<transformer implementation="org.apache.maven.plugins.shade.resource.ManifestResourceTransformer">
+									<mainClass>org.openjdk.jmh.Main</mainClass>
+								</transformer>
+							</transformers>
+						</configuration>
+					</execution>
+				</executions>
+			</plugin>
+		</plugins>
+	</build>
+
+</project>

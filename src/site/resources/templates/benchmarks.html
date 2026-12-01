@@ -21,7 +21,13 @@
       <label for="benchmark-release">Release</label>
       <select id="benchmark-release" class="form-control" ng-model="$ctrl.selectedRelease"
         ng-options="release as $ctrl.releaseLabel(release) for release in $ctrl.releases track by $ctrl.releaseKey(release)"
-        ng-change="$ctrl.loadRelease($ctrl.selectedRelease)">
+        ng-change="$ctrl.selectRelease($ctrl.selectedRelease)">
+      </select>
+      <label for="benchmark-baseline">Compare with</label>
+      <select id="benchmark-baseline" class="form-control" ng-model="$ctrl.baselineRelease"
+        ng-options="release as $ctrl.releaseLabel(release) for release in $ctrl.baselineCandidates() track by $ctrl.releaseKey(release)"
+        ng-change="$ctrl.load()">
+        <option value="">No comparison</option>
       </select>
       <a class="btn btn-default" ng-href="{{$ctrl.selectedRelease.jmh}}" ng-if="$ctrl.selectedRelease.jmh">
         Raw JMH JSON
@@ -33,7 +39,18 @@
 
     <div class="alert alert-info benchmark-note">
       Compare releases only after checking the environment details below. JMH scores depend on JVM version, JVM flags,
-      operating system, runner load, and CPU model.
+      operating system, runner load, and CPU model. A change is shown as better or worse only when it is larger than
+      the error margins of the two releases added together.
+    </div>
+
+    <div class="alert alert-warning" ng-if="$ctrl.environmentsDiffer()">
+      {{$ctrl.selectedRelease.version}} and {{$ctrl.baselineRelease.version}} were measured on different systems, JVMs
+      or JMH arguments (see below): differences may come from the environment rather than from Jawk.
+    </div>
+
+    <div class="alert alert-warning" ng-if="$ctrl.environmentUnknown()">
+      The benchmark environment of {{$ctrl.missingEnvironments()}} was not captured, is not published, or could not be loaded: the page
+      cannot tell whether both releases were measured on the same kind of system and JVM.
     </div>
 
     <div class="alert alert-info" ng-if="$ctrl.releaseLoading">
@@ -44,26 +61,58 @@
       {{$ctrl.releaseError}}
     </div>
 
-    <div class="table-responsive" ng-if="$ctrl.results.length">
+    <p class="benchmark-summary" ng-if="$ctrl.summary">
+      Compared with {{$ctrl.baselineRelease.version}}:
+      <span class="text-success">{{$ctrl.summary.better}} better</span>,
+      <span class="text-danger">{{$ctrl.summary.worse}} worse</span>,
+      {{$ctrl.summary.same}} within the error margins<span ng-if="$ctrl.summary.notComparable">,
+      {{$ctrl.summary.notComparable}} that cannot be compared (different units or JMH settings, no score, or no error margin)</span><span
+      ng-if="$ctrl.summary.oneRelease">, {{$ctrl.summary.oneRelease}} measured in only one of the two releases</span>.
+    </p>
+
+    <div class="table-responsive" ng-if="$ctrl.rows.length">
       <table class="table table-striped table-condensed benchmark-table">
         <thead>
           <tr>
-            <th>Benchmark</th>
-            <th>Mode</th>
-            <th class="benchmark-number">Score</th>
-            <th class="benchmark-number">Error</th>
-            <th>Units</th>
-            <th class="benchmark-number">Forks</th>
+            <th rowspan="2">Benchmark</th>
+            <th rowspan="2">Params</th>
+            <th rowspan="2">Mode</th>
+            <th class="benchmark-group" colspan="{{$ctrl.hasAllocation ? 2 : 1}}" ng-if="$ctrl.baselineRelease">
+              {{$ctrl.baselineRelease.version}} <span class="benchmark-role">(baseline)</span>
+            </th>
+            <th class="benchmark-group" colspan="{{$ctrl.hasAllocation ? 2 : 1}}">
+              {{$ctrl.selectedRelease.version}}<span class="benchmark-role" ng-if="$ctrl.baselineRelease"> (selected)</span>
+            </th>
+            <th class="benchmark-number" rowspan="2" ng-if="$ctrl.baselineRelease">Change</th>
+            <th rowspan="2">Units</th>
+            <th class="benchmark-number" rowspan="2">Forks</th>
+          </tr>
+          <tr>
+            <th class="benchmark-number" ng-if="$ctrl.baselineRelease">Score &plusmn; error</th>
+            <th class="benchmark-number" ng-if="$ctrl.baselineRelease && $ctrl.hasAllocation">B/op</th>
+            <th class="benchmark-number">Score &plusmn; error</th>
+            <th class="benchmark-number" ng-if="$ctrl.hasAllocation">B/op</th>
           </tr>
         </thead>
         <tbody>
-          <tr ng-repeat="result in $ctrl.results">
-            <td><code>{{$ctrl.shortBenchmarkName(result.benchmark)}}</code></td>
-            <td>{{result.mode}}</td>
-            <td class="benchmark-number">{{$ctrl.metric(result).score | number:3}}</td>
-            <td class="benchmark-number">{{$ctrl.metric(result).scoreError | number:3}}</td>
-            <td>{{$ctrl.metric(result).scoreUnit}}</td>
-            <td class="benchmark-number">{{$ctrl.forkCount(result)}}</td>
+          <tr ng-repeat="row in $ctrl.rows">
+            <td><code>{{$ctrl.shortBenchmarkName(row.benchmark)}}</code></td>
+            <td><code ng-if="row.params">{{row.params}}</code></td>
+            <td>{{row.mode}}</td>
+            <td class="benchmark-number" ng-if="$ctrl.baselineRelease">
+              <span ng-if="row.baseline"><span ng-if="row.baseline.score === null" class="text-muted">n/a</span><span ng-if="row.baseline.score !== null">{{row.baseline.score | number:3}}<span class="text-muted" ng-if="row.baseline.error !== null"> &plusmn; {{row.baseline.error | number:3}}</span></span></span>
+            </td>
+            <td class="benchmark-number" ng-if="$ctrl.baselineRelease && $ctrl.hasAllocation">{{row.baseline.allocation | number:0}}</td>
+            <td class="benchmark-number">
+              <span ng-if="row.current"><span ng-if="row.current.score === null" class="text-muted">n/a</span><span ng-if="row.current.score !== null">{{row.current.score | number:3}}<span class="text-muted" ng-if="row.current.error !== null"> &plusmn; {{row.current.error | number:3}}</span></span></span>
+            </td>
+            <td class="benchmark-number" ng-if="$ctrl.hasAllocation">{{row.current.allocation | number:0}}</td>
+            <td class="benchmark-number benchmark-change" ng-if="$ctrl.baselineRelease" title="{{$ctrl.changeTitle(row)}}"
+              ng-class="$ctrl.changeClass(row)">
+              {{$ctrl.changeLabel(row)}}
+            </td>
+            <td class="benchmark-unit">{{$ctrl.unitLabel(row)}}</td>
+            <td class="benchmark-number">{{(row.current || row.baseline).forks}}</td>
           </tr>
         </tbody>
       </table>
@@ -71,31 +120,32 @@
 
     <h2>Benchmark Environment</h2>
 
-    <div class="benchmark-environment" ng-if="$ctrl.environment">
-      <dl class="dl-horizontal">
-        <dt>Version</dt>
-        <dd>{{$ctrl.environment.version || $ctrl.selectedRelease.version}}</dd>
-        <dt>Commit</dt>
-        <dd><code>{{$ctrl.environment.commit}}</code></dd>
-        <dt>Run date</dt>
-        <dd>{{$ctrl.environment.runDate}}</dd>
-        <dt>Runner</dt>
-        <dd>{{$ctrl.runnerLabel($ctrl.environment)}}</dd>
-        <dt>System</dt>
-        <dd>{{$ctrl.systemLabel($ctrl.environment)}}</dd>
-        <dt>JMH pattern</dt>
-        <dd><code>{{$ctrl.environment.benchmarkPattern}}</code></dd>
-        <dt>JMH arguments</dt>
-        <dd><code>{{$ctrl.environment.jmhArgs}}</code></dd>
-        <dt>Workflow run</dt>
-        <dd><a ng-href="{{$ctrl.environment.workflowRunUrl}}">{{$ctrl.environment.workflowRunUrl}}</a></dd>
-      </dl>
+    <div class="benchmark-environments">
+      <div class="benchmark-environment" ng-repeat="entry in $ctrl.environments">
+        <h3>{{entry.environment.version || entry.release.version}}</h3>
+        <dl class="dl-horizontal">
+          <dt>Commit</dt>
+          <dd><code>{{entry.environment.commit}}</code></dd>
+          <dt>Run date</dt>
+          <dd>{{entry.environment.runDate}}</dd>
+          <dt>Runner</dt>
+          <dd>{{$ctrl.runnerLabel(entry.environment)}}</dd>
+          <dt>System</dt>
+          <dd>{{$ctrl.systemLabel(entry.environment)}}</dd>
+          <dt>JMH pattern</dt>
+          <dd><code>{{entry.environment.benchmarkPattern}}</code></dd>
+          <dt>JMH arguments</dt>
+          <dd><code>{{entry.environment.jmhArgs}}</code></dd>
+          <dt>Workflow run</dt>
+          <dd><a ng-href="{{entry.environment.workflowRunUrl}}">{{entry.environment.workflowRunUrl}}</a></dd>
+        </dl>
 
-      <h3>Java</h3>
-      <pre class="benchmark-environment-output">{{$ctrl.environment.javaVersion}}</pre>
+        <h4>Java</h4>
+        <pre class="benchmark-environment-output">{{entry.environment.javaVersion}}</pre>
 
-      <h3>Maven</h3>
-      <pre class="benchmark-environment-output">{{$ctrl.environment.mavenVersion}}</pre>
+        <h4>Maven</h4>
+        <pre class="benchmark-environment-output">{{entry.environment.mavenVersion}}</pre>
+      </div>
     </div>
   </div>
 </div>

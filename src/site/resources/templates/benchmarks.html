@@ -60,8 +60,9 @@
       Compared with {{$ctrl.baselineRelease.version}}:
       <span class="text-success">{{$ctrl.summary.better}} better</span>,
       <span class="text-danger">{{$ctrl.summary.worse}} worse</span>,
-      {{$ctrl.summary.same}} within the error margins<span ng-if="$ctrl.summary.other">,
-      {{$ctrl.summary.other}} measured in only one of the two releases</span>.
+      {{$ctrl.summary.same}} within the error margins<span ng-if="$ctrl.summary.notComparable">,
+      {{$ctrl.summary.notComparable}} that cannot be compared (different units, or no error margin)</span><span
+      ng-if="$ctrl.summary.oneRelease">, {{$ctrl.summary.oneRelease}} measured in only one of the two releases</span>.
     </p>
 
     <div class="table-responsive" ng-if="$ctrl.rows.length">

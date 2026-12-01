@@ -62,7 +62,8 @@
 	/*
 	 * Compares a benchmark of the selected release with the same benchmark of
 	 * the baseline: "better" or "worse" when the difference is larger than
-	 * the sum of the two error margins, "same" otherwise.
+	 * the sum of the two error margins, "same" otherwise, "unknown" when a
+	 * margin is missing.
 	 */
 	function compare(row) {
 		var current = row.current;
@@ -78,8 +79,13 @@
 			return;
 		}
 		row.change = current.score / baseline.score - 1;
+		if (current.error === null || baseline.error === null) {
+			// e.g. a run with one measurement iteration: no margin to judge by
+			row.verdict = 'unknown';
+			return;
+		}
 		difference = Math.abs(current.score - baseline.score);
-		if (current.error !== null && baseline.error !== null && difference <= current.error + baseline.error) {
+		if (difference <= current.error + baseline.error) {
 			row.verdict = 'same';
 			return;
 		}
@@ -201,6 +207,8 @@
 				return 'Worse than the baseline, beyond the error margins';
 			case 'same':
 				return 'Within the error margins of the baseline';
+			case 'unknown':
+				return 'No error margin for one of the two releases: the change cannot be judged';
 			case 'new':
 				return 'Not measured in the baseline release';
 			case 'removed':
@@ -234,9 +242,11 @@
 			return label;
 		};
 
-		$ctrl.javaLabel = function(environment) {
-			return environment && environment.javaVersion ? environment.javaVersion.split('\n')[0] : '';
-		};
+		function javaIdentity(environment) {
+			// the whole "java -version" output: the first line alone does not tell
+			// distributions and VMs apart
+			return environment && environment.javaVersion ? environment.javaVersion.trim() : '';
+		}
 
 		$ctrl.environmentsDiffer = function() {
 			var current = $ctrl.environment;
@@ -245,7 +255,7 @@
 				return false;
 			}
 			return $ctrl.systemLabel(current) !== $ctrl.systemLabel(baseline) ||
-				$ctrl.javaLabel(current) !== $ctrl.javaLabel(baseline);
+				javaIdentity(current) !== javaIdentity(baseline);
 		};
 
 		function loadJson(url) {
@@ -294,7 +304,7 @@
 				loadJson(release.jmh),
 				baseline ? loadJson(baseline.jmh) : $q.when(null)
 			]).then(function(data) {
-				var summary = { better: 0, worse: 0, same: 0, other: 0 };
+				var summary = { better: 0, worse: 0, same: 0, oneRelease: 0, notComparable: 0 };
 				if (token !== loadCount) {
 					return;
 				}
@@ -305,10 +315,12 @@
 				});
 				if (baseline) {
 					$ctrl.rows.forEach(function(row) {
-						if (summary.hasOwnProperty(row.verdict)) {
-							summary[row.verdict]++;
+						if (row.verdict === 'new' || row.verdict === 'removed') {
+							summary.oneRelease++;
+						} else if (row.verdict === 'incomparable' || row.verdict === 'unknown') {
+							summary.notComparable++;
 						} else {
-							summary.other++;
+							summary[row.verdict]++;
 						}
 					});
 					$ctrl.summary = summary;

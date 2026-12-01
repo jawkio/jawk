@@ -62,18 +62,29 @@
 	}
 
 	/*
+	 * The JVM options of the forked JVM (heap, GC, -XX flags, agents), without
+	 * the system properties (-D...): those carry environment details such as
+	 * proxy settings, which change from one run to the next.
+	 */
+	function jvmOptions(result) {
+		return (result.jvmArgs || []).filter(function(argument) {
+			return argument.indexOf('-D') !== 0;
+		}).join(' ');
+	}
+
+	/*
 	 * The JMH settings that change what a score measures, e.g.
-	 * "2 forks, warmup 2 × 500 ms, measurement 3 × 500 ms". The JVM arguments
-	 * are left out: they hold the whole command line, which changes from one
-	 * run to the next; the environment warning compares the JMH arguments.
+	 * "2 forks, warmup 2 × 500 ms, measurement 3 × 500 ms, JVM -Xmx1g".
 	 */
 	function settingsLabel(result) {
 		function iterations(count, time, batchSize) {
 			return count + ' \u00d7 ' + time + (batchSize && batchSize !== 1 ? ' (batch ' + batchSize + ')' : '');
 		}
+		var options = jvmOptions(result);
 		return result.forks + ' forks, warmup ' +
 			iterations(result.warmupIterations, result.warmupTime, result.warmupBatchSize) + ', measurement ' +
-			iterations(result.measurementIterations, result.measurementTime, result.measurementBatchSize);
+			iterations(result.measurementIterations, result.measurementTime, result.measurementBatchSize) +
+			(options ? ', JVM ' + options : '');
 	}
 
 	function summarize(result) {

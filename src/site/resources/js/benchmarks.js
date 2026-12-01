@@ -326,6 +326,11 @@
 			if (system.cpus && system.cpus.length) {
 				label += ' / ' + system.cpus.join(', ');
 			}
+			if (system.totalMemory) {
+				// rounded, so that two runners of the same kind compare equal; the
+				// memory sets the default heap of the JVM, so it is compared too
+				label += ' / ' + (system.totalMemory / 1073741824).toFixed(1) + ' GiB';
+			}
 			return label;
 		};
 

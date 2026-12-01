@@ -61,14 +61,20 @@
 		return result.benchmark + '|' + runLabel(result) + '|' + result.mode;
 	}
 
+	// System properties that describe the machine the run happened on (network
+	// proxy, TLS trust store, HTTP authentication, temporary directory, user
+	// account) and change from one run to the next without changing what is
+	// measured. user.language and user.country are kept: they set the locale.
+	var ENVIRONMENT_PROPERTY = /^-D(https?\.|ftp\.|socksProxy|javax\.net\.|jdk\.http\.|java\.io\.tmpdir=|user\.(home|dir|name)=)/;
+
 	/*
-	 * The JVM options of the forked JVM (heap, GC, -XX flags, agents), without
-	 * the system properties (-D...): those carry environment details such as
-	 * proxy settings, which change from one run to the next.
+	 * The arguments of the forked JVM (heap, GC, -XX flags, agents, and system
+	 * properties such as -Djawk.forceGreedyRS that change what Jawk does),
+	 * without the properties that only describe the environment.
 	 */
 	function jvmOptions(result) {
 		return (result.jvmArgs || []).filter(function(argument) {
-			return argument.indexOf('-D') !== 0;
+			return !ENVIRONMENT_PROPERTY.test(argument);
 		}).join(' ');
 	}
 

@@ -68,11 +68,13 @@ The *Performance Benchmarks* page of the site shows the results of a release and
 (by default, the one published just before): the score of each release, the change, and the allocation per operation
 when the run used `-prof gc`. A change is shown as better or worse only when it is larger than the error margins of
 the two releases added together and both were measured with the same JMH settings (forks, warmup and measurement
-iterations, JVM options other than system properties), and highlighted when it is also 10% or more. The page also warns when the two
+iterations, JVM arguments other than the network, TLS, temporary directory and user account properties of the machine), and highlighted when it is also 10% or more. The page also warns when the two
 releases were measured on different systems, JVMs or JMH arguments.
 
 Each release is measured with the benchmark sources of its own tag, so a benchmark added later has no result for an
-earlier release.
+earlier release. The page compares results by benchmark name and parameters: when you change what an existing benchmark
+measures (its expression, input, setup or measured call), give it a new name, so that it is not compared with the
+results of the previous workload.
 
 ### Run the current benchmarks against a released version
 

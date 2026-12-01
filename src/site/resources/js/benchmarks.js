@@ -18,27 +18,132 @@
 		}
 
 		siteModule.component('jawkBenchmarkReport', {
-			controller: ['$http', BenchmarkController],
+			controller: ['$http', '$q', BenchmarkController],
 			controllerAs: '$ctrl',
 			templateUrl: 'templates/benchmarks.html'
 		});
 	}
 
-	function BenchmarkController($http) {
+	// JMH modes in which a lower score is better (time per operation)
+	var LOWER_IS_BETTER = { avgt: true, sample: true, ss: true };
+	var ALLOCATION_METRIC = 'gc.alloc.rate.norm';
+
+	function toNumber(value) {
+		// JMH writes NaN and infinities as strings
+		var number = typeof value === 'number' ? value : parseFloat(value);
+		return isFinite(number) ? number : null;
+	}
+
+	function paramsLabel(params) {
+		if (!params) {
+			return '';
+		}
+		return Object.keys(params).sort().map(function(name) {
+			return name + '=' + params[name];
+		}).join(', ');
+	}
+
+	function resultKey(result) {
+		return result.benchmark + '|' + paramsLabel(result.params) + '|' + result.mode;
+	}
+
+	function summarize(result) {
+		var metric = result.primaryMetric || {};
+		var allocation = result.secondaryMetrics && result.secondaryMetrics[ALLOCATION_METRIC];
+		return {
+			score: toNumber(metric.score),
+			error: toNumber(metric.scoreError),
+			unit: metric.scoreUnit,
+			forks: metric.rawData ? metric.rawData.length : null,
+			allocation: allocation ? toNumber(allocation.score) : null
+		};
+	}
+
+	/*
+	 * Compares a benchmark of the selected release with the same benchmark of
+	 * the baseline: "better" or "worse" when the difference is larger than
+	 * the sum of the two error margins, "same" otherwise.
+	 */
+	function compare(row) {
+		var current = row.current;
+		var baseline = row.baseline;
+		var difference;
+		var improved;
+		if (!current || !baseline) {
+			row.verdict = current ? 'new' : 'removed';
+			return;
+		}
+		if (current.unit !== baseline.unit || current.score === null || baseline.score === null || !baseline.score) {
+			row.verdict = 'incomparable';
+			return;
+		}
+		row.change = current.score / baseline.score - 1;
+		difference = Math.abs(current.score - baseline.score);
+		if (current.error !== null && baseline.error !== null && difference <= current.error + baseline.error) {
+			row.verdict = 'same';
+			return;
+		}
+		improved = LOWER_IS_BETTER[row.mode] ? current.score < baseline.score : current.score > baseline.score;
+		row.verdict = improved ? 'better' : 'worse';
+	}
+
+	function buildRows(results, baselineResults) {
+		var rowsByKey = {};
+		var rows = [];
+
+		function rowFor(result) {
+			var key = resultKey(result);
+			var row = rowsByKey[key];
+			if (!row) {
+				row = {
+					benchmark: result.benchmark,
+					params: paramsLabel(result.params),
+					mode: result.mode,
+					current: null,
+					baseline: null,
+					change: null,
+					verdict: null
+				};
+				rowsByKey[key] = row;
+				rows.push(row);
+			}
+			return row;
+		}
+
+		results.forEach(function(result) {
+			rowFor(result).current = summarize(result);
+		});
+		if (baselineResults) {
+			baselineResults.forEach(function(result) {
+				rowFor(result).baseline = summarize(result);
+			});
+		}
+		rows.forEach(compare);
+		rows.sort(function(left, right) {
+			return left.benchmark.localeCompare(right.benchmark) || left.params.localeCompare(right.params);
+		});
+		return rows;
+	}
+
+	function BenchmarkController($http, $q) {
 		var $ctrl = this;
 		var indexUrl = 'benchmarks/index.json';
+		var loadCount = 0;
 
 		$ctrl.loading = true;
 		$ctrl.releaseLoading = false;
 		$ctrl.error = null;
 		$ctrl.releaseError = null;
 		$ctrl.releases = [];
-		$ctrl.results = [];
+		$ctrl.rows = [];
+		$ctrl.summary = null;
+		$ctrl.hasAllocation = false;
 		$ctrl.environment = null;
-
-		$ctrl.metric = function(result) {
-			return result.primaryMetric || {};
-		};
+		$ctrl.baselineEnvironment = null;
+		// the environments shown at the bottom of the page: selected, then baseline
+		$ctrl.environments = [];
+		$ctrl.selectedRelease = null;
+		$ctrl.baselineRelease = null;
 
 		$ctrl.shortBenchmarkName = function(benchmark) {
 			var lastSeparatorIndex;
@@ -54,13 +159,9 @@
 			return benchmark.substring(classSeparatorIndex + 1);
 		};
 
-		$ctrl.forkCount = function(result) {
-			var metric = $ctrl.metric(result);
-			return metric.rawData ? metric.rawData.length : '';
-		};
-
 		$ctrl.releaseKey = function(release) {
-			return release.versionPath || release.version;
+			// null is the "No comparison" choice of the baseline
+			return release ? release.versionPath || release.version : null;
 		};
 
 		$ctrl.releaseLabel = function(release) {
@@ -68,6 +169,45 @@
 				return '';
 			}
 			return release.date ? release.version + ' (' + release.date + ')' : release.version;
+		};
+
+		$ctrl.baselineCandidates = function() {
+			var selectedKey = $ctrl.releaseKey($ctrl.selectedRelease);
+			return $ctrl.releases.filter(function(release) {
+				return $ctrl.releaseKey(release) !== selectedKey;
+			});
+		};
+
+		$ctrl.changeLabel = function(row) {
+			var percent;
+			if (row.verdict === 'new') {
+				return 'new';
+			}
+			if (row.verdict === 'removed') {
+				return 'removed';
+			}
+			if (row.verdict === 'incomparable') {
+				return 'units differ';
+			}
+			percent = row.change * 100;
+			return (percent > 0 ? '+' : '') + percent.toFixed(1) + '%';
+		};
+
+		$ctrl.changeTitle = function(row) {
+			switch (row.verdict) {
+			case 'better':
+				return 'Better than the baseline, beyond the error margins';
+			case 'worse':
+				return 'Worse than the baseline, beyond the error margins';
+			case 'same':
+				return 'Within the error margins of the baseline';
+			case 'new':
+				return 'Not measured in the baseline release';
+			case 'removed':
+				return 'Not measured in the selected release';
+			default:
+				return 'The two releases report this benchmark in different units';
+			}
 		};
 
 		$ctrl.runnerLabel = function(environment) {
@@ -94,32 +234,116 @@
 			return label;
 		};
 
-		$ctrl.loadRelease = function(release) {
+		$ctrl.javaLabel = function(environment) {
+			return environment && environment.javaVersion ? environment.javaVersion.split('\n')[0] : '';
+		};
+
+		$ctrl.environmentsDiffer = function() {
+			var current = $ctrl.environment;
+			var baseline = $ctrl.baselineEnvironment;
+			if (!current || !baseline) {
+				return false;
+			}
+			return $ctrl.systemLabel(current) !== $ctrl.systemLabel(baseline) ||
+				$ctrl.javaLabel(current) !== $ctrl.javaLabel(baseline);
+		};
+
+		function loadJson(url) {
+			return url ? $http.get(url, { cache: false }).then(function(response) {
+				return response.data;
+			}) : $q.when(null);
+		}
+
+		function defaultBaseline(release) {
+			// the release published just before the selected one
+			var key = $ctrl.releaseKey(release);
+			var index;
+			for (index = 0; index + 1 < $ctrl.releases.length; index++) {
+				if ($ctrl.releaseKey($ctrl.releases[index]) === key) {
+					return $ctrl.releases[index + 1];
+				}
+			}
+			return null;
+		}
+
+		$ctrl.selectRelease = function(release) {
+			// ng-options with "track by" may hold copies: compare the keys
+			if ($ctrl.baselineRelease && $ctrl.releaseKey($ctrl.baselineRelease) === $ctrl.releaseKey(release)) {
+				$ctrl.baselineRelease = defaultBaseline(release);
+			}
+			$ctrl.load();
+		};
+
+		$ctrl.load = function() {
+			var release = $ctrl.selectedRelease;
+			var baseline = $ctrl.baselineRelease;
+			var token = ++loadCount;
 			if (!release) {
 				return;
 			}
 
 			$ctrl.releaseLoading = true;
 			$ctrl.releaseError = null;
-			$ctrl.results = [];
+			$ctrl.rows = [];
+			$ctrl.summary = null;
 			$ctrl.environment = null;
+			$ctrl.baselineEnvironment = null;
+			$ctrl.environments = [];
 
-			$http.get(release.jmh, { cache: false }).then(function(response) {
-				$ctrl.results = response.data || [];
-				$ctrl.results.sort(function(left, right) {
-					return left.benchmark.localeCompare(right.benchmark);
+			$q.all([
+				loadJson(release.jmh),
+				baseline ? loadJson(baseline.jmh) : $q.when(null)
+			]).then(function(data) {
+				var summary = { better: 0, worse: 0, same: 0, other: 0 };
+				if (token !== loadCount) {
+					return;
+				}
+				$ctrl.rows = buildRows(data[0] || [], baseline ? data[1] || [] : null);
+				$ctrl.hasAllocation = $ctrl.rows.some(function(row) {
+					return (row.current && row.current.allocation !== null) ||
+						(row.baseline && row.baseline.allocation !== null);
 				});
+				if (baseline) {
+					$ctrl.rows.forEach(function(row) {
+						if (summary.hasOwnProperty(row.verdict)) {
+							summary[row.verdict]++;
+						} else {
+							summary.other++;
+						}
+					});
+					$ctrl.summary = summary;
+				}
 			}, function() {
-				$ctrl.releaseError = 'Benchmark results could not be loaded for ' + release.version + '.';
+				if (token === loadCount) {
+					$ctrl.releaseError = 'Benchmark results could not be loaded for ' + release.version +
+						(baseline ? ' or ' + baseline.version : '') + '.';
+				}
 			}).finally(function() {
-				$ctrl.releaseLoading = false;
+				if (token === loadCount) {
+					$ctrl.releaseLoading = false;
+				}
 			});
 
-			if (release.environment) {
-				$http.get(release.environment, { cache: false }).then(function(response) {
-					$ctrl.environment = response.data;
-				});
-			}
+			$q.all([
+				loadJson(release.environment).catch(function() {
+					return null;
+				}),
+				baseline ? loadJson(baseline.environment).catch(function() {
+					return null;
+				}) : $q.when(null)
+			]).then(function(environments) {
+				if (token !== loadCount) {
+					return;
+				}
+				$ctrl.environment = environments[0];
+				$ctrl.baselineEnvironment = environments[1];
+				if (environments[0]) {
+					$ctrl.environments.push({ release: release, environment: environments[0] });
+				}
+				if (environments[1]) {
+					$ctrl.environments.push({ release: baseline, environment: environments[1] });
+				}
+			});
 		};
 
 		$http.get(indexUrl, { cache: false }).then(function(response) {
@@ -143,7 +367,8 @@
 			}
 
 			$ctrl.selectedRelease = selected;
-			$ctrl.loadRelease(selected);
+			$ctrl.baselineRelease = defaultBaseline(selected);
+			$ctrl.load();
 		}, function() {
 			$ctrl.error = 'No benchmark index is published yet. Release benchmarks will create ' + indexUrl + '.';
 		}).finally(function() {

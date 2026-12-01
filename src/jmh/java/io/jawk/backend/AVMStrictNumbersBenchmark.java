@@ -53,8 +53,9 @@ import org.openjdk.jmh.annotations.Warmup;
  * evaluation.
  * </p>
  * <p>
- * Strict numbers did not exist in Jawk 7.3.00: this class is in the benchmark
- * sources that need a later version.
+ * Strict numbers did not exist in Jawk 7.3.00: leave this class out
+ * ({@code -Djmh.excludes}) when running the benchmarks against that release
+ * with {@code src/jmh/pom.xml}.
  * </p>
  */
 @BenchmarkMode(Mode.AverageTime)

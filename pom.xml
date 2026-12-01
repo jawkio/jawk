@@ -212,7 +212,6 @@
 						<directory>${project.build.testSourceDirectory}</directory>
 						<directory>${project.basedir}/src/it/java</directory>
 						<directory>${project.basedir}/src/jmh/java</directory>
-						<directory>${project.basedir}/src/jmh/java-after-7.3</directory>
 					</directories>
 					<includes>
 						<include>**/*.java</include>
@@ -234,7 +233,6 @@
 						<include>test/java/**/*.java</include>
 						<include>it/java/**/*.java</include>
 						<include>jmh/java/**/*.java</include>
-						<include>jmh/java-after-7.3/**/*.java</include>
 					</includes>
 					<trimHeaderLine>true</trimHeaderLine>
 					<canUpdateCopyright>true</canUpdateCopyright>
@@ -595,10 +593,7 @@
 								</goals>
 								<configuration>
 									<sources>
-										<!-- Benchmarks that compile against every version since 7.3.00 -->
 										<source>${project.basedir}/src/jmh/java</source>
-										<!-- Benchmarks that need API added after 7.3.00 -->
-										<source>${project.basedir}/src/jmh/java-after-7.3</source>
 									</sources>
 								</configuration>
 							</execution>

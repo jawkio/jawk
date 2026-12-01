@@ -35,12 +35,6 @@ mvn -Pbenchmark -DskipTests package
 java -jar target/jawk-<VERSION>-benchmarks.jar JRTCompare2Benchmark
 ```
 
-The sources are in two directories:
-
-* `src/jmh/java`: benchmarks that only use API available in every version since 7.3.00, so that they can also run against
-  that release (see below).
-* `src/jmh/java-after-7.3`: benchmarks that need API added after 7.3.00 (strict numbers, `AwkExpression.isConstant()`...).
-
 The expression-evaluation path of an embedding host is covered by:
 
 | Class | What it measures |
@@ -49,8 +43,8 @@ The expression-evaluation path of an embedding host is covered by:
 | `AVMRecordEvalBenchmark` | One reused `AVM` and a new record for each evaluation (`eval(expression, input)`): a constant, `$2`, `$2 / $3 * 100`, a variable set by a per-call override, `prepareForEval()` followed by three `eval()`, and `Awk.eval()` with a new `AVM` per call |
 | `AVMGlobalsBenchmark` | Expressions with different variables alternating on one `AVM`, with and without clearing the globals, and expressions that read the scalar and the array a program left (with 0 or 200 other globals) |
 | `AVMExtensionBenchmark` | An extension function call, and an extension that throws to mean "no value", with 0 or 60 frames on the caller's stack |
-| `AVMStrictNumbersBenchmark` | Strict numbers: an accepted value, and a refused `N/A` with 0 or 60 frames on the caller's stack (after 7.3.00 only) |
-| `AwkExpressionShapeBenchmark` | The cost of `isConstant()`, `getConstantValue()` and `getFieldIndex()` on a constant, a field and an arithmetic expression (after 7.3.00 only) |
+| `AVMStrictNumbersBenchmark` | Strict numbers: an accepted value, and a refused `N/A` with 0 or 60 frames on the caller's stack |
+| `AwkExpressionShapeBenchmark` | The cost of `isConstant()`, `getConstantValue()` and `getFieldIndex()` on a constant, a field and an arithmetic expression |
 
 Each benchmark has a `@State(Scope.Thread)`: add `-t 16` to measure 16 threads, each with its own `AVM`.
 
@@ -58,41 +52,47 @@ The JMH options print the usual help with `-h`. The most useful ones are a patte
 names), `-f`, `-wi`, `-i` (forks, warmup and measurement iterations), `-prof gc` (allocation per operation, in
 `gc.alloc.rate.norm`), and `-rf json -rff <file>` (write the results to a JSON file).
 
-### Compare a released version with the current sources
+The default settings of the benchmarks (2 forks, 2 warmup and 3 measurement iterations of 500 ms) are meant for a quick
+pass. Before drawing conclusions from a difference of less than about 20%, run again with more forks and iterations,
+e.g. `-f 3 -wi 5 -i 5`, and check that the error intervals do not overlap.
+
+### Published results and comparison between releases
+
+Release benchmark data is published by the *Publish Benchmarks* GitHub Action. It builds the Maven site, writes JMH
+JSON files under `target/site/benchmarks/releases/<VERSION>/`, updates `target/site/benchmarks/index.json`, and
+deploys the complete site through GitHub Pages.
+
+The *Performance Benchmarks* page of the site shows the results of a release and compares them with another release
+(by default, the one published just before): the score of each release, the change, and the allocation per operation
+when the run used `-prof gc`. A change is shown as better or worse only when it is larger than the error margins of
+the two releases added together. The page also warns when the two releases were measured on different systems or JVMs.
+
+Each release is measured with the benchmark sources of its own tag, so a benchmark added later has no result for an
+earlier release.
+
+### Run the current benchmarks against a released version
 
 `src/jmh/pom.xml` builds the same benchmark sources against a released version of Jawk taken from Maven Central, instead
-of the sources of the checkout. It writes `target/jmh-<VERSION>/jawk-<VERSION>-benchmarks.jar`. The sources of
-`src/jmh/java-after-7.3` are included unless the version is `7.3.00` (add `-P '!after-7.3'` for any other version that
-lacks that API).
+of the sources of the checkout. It writes `target/jmh-<VERSION>/jawk-<VERSION>-benchmarks.jar`. A benchmark that uses API
+the release does not have fails to compile: leave it out with `-Djmh.excludes`, a comma-separated list of source
+patterns.
 
 ```bash
-# Benchmarks of the released 7.3.00, and of the current sources
-mvn -f src/jmh/pom.xml -Djawk.version=7.3.00 package
+# Benchmarks of the released 7.3.00 (without the two classes that use API added later), and of the current sources
+mvn -f src/jmh/pom.xml -Djawk.version=7.3.00 \
+	-Djmh.excludes='**/AVMStrictNumbersBenchmark.java,**/AwkExpressionShapeBenchmark.java' package
 mvn -Pbenchmark -DskipTests package
 
 # Run the same benchmarks with the same options on both, one after the other, on an otherwise idle machine
 PATTERN='io.jawk.backend.AVM.*'
 java -jar target/jmh-7.3.00/jawk-7.3.00-benchmarks.jar "$PATTERN" -prof gc -rf json -rff target/7.3.00.json
 java -jar target/jawk-<VERSION>-benchmarks.jar "$PATTERN" -prof gc -rf json -rff target/current.json
-
-# Compare: a Markdown table with the scores, their ratio, and the allocation per operation
-python3 src/jmh/compare.py target/7.3.00.json target/current.json
 ```
 
-`compare.py` accepts more than two files, the first one being the baseline. A benchmark that exists in only some of
-the files shows `-` in the others. The [JMH Visualizer](https://jmh.morethan.io/) also compares two JSON files in a
-browser.
-
-The default settings of the benchmarks (2 forks, 2 warmup and 3 measurement iterations of 500 ms) are meant for a quick
-pass. Before drawing conclusions from a difference of less than about 20%, run again with more forks and iterations,
-e.g. `-f 3 -wi 5 -i 5`, and check that the error intervals do not overlap.
-
-### Published results
-
-Release benchmark data is published by the *Publish Benchmarks* GitHub Action. It builds the Maven site, writes JMH
-JSON files under `target/site/benchmarks/releases/<VERSION>/`, updates `target/site/benchmarks/index.json`, and
-deploys the complete site through GitHub Pages. Each release is measured with the benchmark sources of its own tag, so
-a benchmark added later is not in the results of an earlier release: use `src/jmh/pom.xml` to run it on that release.
+To compare the two JSON files, load them in the [JMH Visualizer](https://jmh.morethan.io/), or put them in a local
+build of the site (`mvn site`): copy them to `target/site/benchmarks/releases/<VERSION>/jmh-results.json`, list them in
+`target/site/benchmarks/index.json` as the *Publish Benchmarks* action does, and open the *Performance Benchmarks* page
+from a local web server (for example `python3 -m http.server -d target/site`).
 
 ## Development workflows
 

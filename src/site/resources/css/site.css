@@ -709,9 +709,22 @@ body.dark {
 .benchmark-number {
 	text-align: right;
 	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+
+.benchmark-summary {
+	margin: 1rem 0;
+}
+
+.benchmark-environments {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 2rem;
 }
 
 .benchmark-environment {
+	flex: 1 1 24rem;
+	min-width: 0;
 	margin-top: 1rem;
 }
 

@@ -12,10 +12,11 @@
 	the same benchmark sources with the same JMH version, so their results can
 	be compared. See "Benchmarks" in CONTRIBUTING.md.
 
-	- src/jmh/java: benchmarks that compile against every version since 7.3.00.
-	- src/jmh/java-after-7.3: benchmarks that need API added after 7.3.00. They
-	  are included unless -Djawk.version=7.3.00 (profile "after-7.3"); add
-	  -P '!after-7.3' for another version that does not have that API.
+	A benchmark that uses API the selected version does not have fails to
+	compile: leave it out with a comma-separated list of source patterns, e.g.
+	for 7.3.00:
+
+		-Djmh.excludes=**/AVMStrictNumbersBenchmark.java,**/AwkExpressionShapeBenchmark.java
 
 	This pom is not a module of the main build: it is only used with -f.
 -->
@@ -36,6 +37,9 @@
 		     run the benchmarks with the same harness -->
 		<jmh.version>1.37</jmh.version>
 		<!-- jawk.version has no default: pass -Djawk.version=<released version> -->
+		<!-- Comma-separated source patterns to leave out, for the benchmarks that
+		     use API the selected version does not have -->
+		<jmh.excludes></jmh.excludes>
 	</properties>
 
 	<dependencies>
@@ -68,6 +72,7 @@
 				<artifactId>maven-compiler-plugin</artifactId>
 				<version>3.16.0</version>
 				<configuration>
+					<excludes>${jmh.excludes}</excludes>
 					<annotationProcessorPaths>
 						<path>
 							<groupId>org.openjdk.jmh</groupId>
@@ -111,38 +116,4 @@
 		</plugins>
 	</build>
 
-	<profiles>
-		<profile>
-			<id>after-7.3</id>
-			<activation>
-				<property>
-					<name>jawk.version</name>
-					<value>!7.3.00</value>
-				</property>
-			</activation>
-			<build>
-				<plugins>
-					<plugin>
-						<groupId>org.codehaus.mojo</groupId>
-						<artifactId>build-helper-maven-plugin</artifactId>
-						<version>3.8.0</version>
-						<executions>
-							<execution>
-								<id>add-after-7.3-benchmark-source</id>
-								<phase>generate-sources</phase>
-								<goals>
-									<goal>add-source</goal>
-								</goals>
-								<configuration>
-									<sources>
-										<source>${project.basedir}/java-after-7.3</source>
-									</sources>
-								</configuration>
-							</execution>
-						</executions>
-					</plugin>
-				</plugins>
-			</build>
-		</profile>
-	</profiles>
 </project>

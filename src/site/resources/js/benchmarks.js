@@ -61,6 +61,21 @@
 		return result.benchmark + '|' + runLabel(result) + '|' + result.mode;
 	}
 
+	/*
+	 * The JMH settings that change what a score measures, e.g.
+	 * "2 forks, warmup 2 × 500 ms, measurement 3 × 500 ms". The JVM arguments
+	 * are left out: they hold the whole command line, which changes from one
+	 * run to the next; the environment warning compares the JMH arguments.
+	 */
+	function settingsLabel(result) {
+		function iterations(count, time, batchSize) {
+			return count + ' \u00d7 ' + time + (batchSize && batchSize !== 1 ? ' (batch ' + batchSize + ')' : '');
+		}
+		return result.forks + ' forks, warmup ' +
+			iterations(result.warmupIterations, result.warmupTime, result.warmupBatchSize) + ', measurement ' +
+			iterations(result.measurementIterations, result.measurementTime, result.measurementBatchSize);
+	}
+
 	function summarize(result) {
 		var metric = result.primaryMetric || {};
 		var allocation = result.secondaryMetrics && result.secondaryMetrics[ALLOCATION_METRIC];
@@ -69,6 +84,7 @@
 			error: toNumber(metric.scoreError),
 			unit: metric.scoreUnit,
 			forks: metric.rawData ? metric.rawData.length : null,
+			settings: settingsLabel(result),
 			allocation: allocation ? toNumber(allocation.score) : null
 		};
 	}
@@ -98,6 +114,11 @@
 			return;
 		}
 		row.change = current.score / baseline.score - 1;
+		if (current.settings !== baseline.settings) {
+			// e.g. @Warmup or @Fork changed between the two tags
+			row.verdict = 'settingsDiffer';
+			return;
+		}
 		if (current.error === null || baseline.error === null) {
 			// e.g. a run with one measurement iteration: no margin to judge by
 			row.verdict = 'unknown';
@@ -259,6 +280,9 @@
 				return 'Not measured in the selected release';
 			case 'noScore':
 				return 'One of the two releases has no score (or a zero score) for this benchmark';
+			case 'settingsDiffer':
+				return 'Measured with other JMH settings: ' + row.baseline.settings + ' in the baseline, ' +
+					row.current.settings + ' in the selected release';
 			default:
 				return 'The two releases report this benchmark in different units';
 			}
@@ -395,7 +419,8 @@
 					$ctrl.rows.forEach(function(row) {
 						if (row.verdict === 'new' || row.verdict === 'removed') {
 							summary.oneRelease++;
-						} else if (row.verdict === 'incomparable' || row.verdict === 'noScore' || row.verdict === 'unknown') {
+						} else if (row.verdict === 'incomparable' || row.verdict === 'noScore' ||
+							row.verdict === 'settingsDiffer' || row.verdict === 'unknown') {
 							summary.notComparable++;
 						} else {
 							summary[row.verdict]++;

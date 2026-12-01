@@ -66,7 +66,7 @@
       <span class="text-success">{{$ctrl.summary.better}} better</span>,
       <span class="text-danger">{{$ctrl.summary.worse}} worse</span>,
       {{$ctrl.summary.same}} within the error margins<span ng-if="$ctrl.summary.notComparable">,
-      {{$ctrl.summary.notComparable}} that cannot be compared (different units, no score, or no error margin)</span><span
+      {{$ctrl.summary.notComparable}} that cannot be compared (different units or JMH settings, no score, or no error margin)</span><span
       ng-if="$ctrl.summary.oneRelease">, {{$ctrl.summary.oneRelease}} measured in only one of the two releases</span>.
     </p>
 

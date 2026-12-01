@@ -211,7 +211,35 @@ public class AVM implements VariableManager, Closeable {
 	private final Deque<ActiveFunction> activeProfilingFunctions;
 	private InputSource resolvedInputSource;
 	private AwkExpression installedEvalExpression;
-	private boolean mergedGlobalLayoutActive;
+	/**
+	 * How the globals of each script that this AVM has run are bound to the
+	 * globals it keeps (see {@link #bindGlobals(AwkTuples)}). The keys are
+	 * compared by identity and held weakly, so that a script the host drops is
+	 * forgotten.
+	 */
+	/** Whether this AVM is executing a program or evaluating an expression. */
+	private boolean scriptRunning;
+	/** The binding of the frame that the running script uses, when it runs on one. */
+	private GlobalVariableLayout boundFrameLayout;
+	/**
+	 * The globals that were assigned by name during the run, and that neither
+	 * the running script nor the AVM had: they are added at the end of the
+	 * run, because the globals of a running script cannot grow. {@code null}
+	 * when there are none.
+	 */
+	private Map<String, Object> newGlobalsOfRun;
+	/** The layout of the script whose globals are bound, {@code null} when none is. */
+	private GlobalVariableLayout installedGlobalLayout;
+	/**
+	 * The names of the per-call variables that the next run still has to
+	 * assign, {@code null} when there are none.
+	 */
+	private Map<String, Object> pendingVariableOverrides;
+	/**
+	 * The global names of the last script, once its layout is uninstalled
+	 * (see {@link #uninstallGlobalLayout()}).
+	 */
+	private Set<String> detachedGlobalVariableNames = Collections.emptySet();
 
 	/** Optional extension-provided ordering for {@code for (index in array)} traversal. */
 	private ForInKeyOrder forInKeyOrder;
@@ -392,7 +420,9 @@ public class AVM implements VariableManager, Closeable {
 
 	/**
 	 * Evaluates a compiled expression against the AVM state exactly as it
-	 * currently stands.
+	 * currently stands: the current record, the special variables, and the
+	 * global variables that the previous executions and evaluations left (see
+	 * {@link #clearGlobals()}).
 	 *
 	 * @param expression compiled expression to evaluate
 	 * @return the resulting value
@@ -400,10 +430,12 @@ public class AVM implements VariableManager, Closeable {
 	 */
 	public Object eval(AwkExpression expression) throws IOException {
 		AwkExpression compiledExpression = Objects.requireNonNull(expression, "expression");
-		installExpressionMetadata(compiledExpression);
-		jrt.setPosix(compiledExpression.isPosix());
-
+		ensureNoScriptIsRunning();
+		scriptRunning = true;
 		try {
+			installExpressionMetadata(compiledExpression);
+			jrt.setPosix(compiledExpression.isPosix());
+			bindGlobals(compiledExpression);
 			runTuples(compiledExpression.top());
 		} catch (ExitException e) {
 			// Expression tuples must never contain EXIT opcodes. If callers pass an
@@ -411,12 +443,26 @@ public class AVM implements VariableManager, Closeable {
 			throwExitException = false;
 			exitCode = 0;
 			throw new IllegalStateException("eval(AwkExpression) cannot execute EXIT opcodes.", e);
+		} finally {
+			scriptRunning = false;
+			releaseGlobals();
+			if (pendingVariableOverrides != null) {
+				// the run failed before it could assign them
+				discardVariableOverrides();
+			}
 		}
 		return operandStackSize == 0 ? null : JRT.toJavaScalar(pop());
 	}
 
 	/**
 	 * Evaluates a compiled expression against the supplied input source.
+	 * <p>
+	 * The special variables ({@code NR}, {@code NF}, {@code FS}, ...) start
+	 * from their defaults. The global variables do not: the expression reads,
+	 * by name, those that the previous executions and evaluations on this AVM
+	 * left, and what it assigns stays. Call {@link #clearGlobals()} first to
+	 * evaluate it without them.
+	 * </p>
 	 *
 	 * @param expression compiled expression to evaluate
 	 * @param inputSource input source providing the current record
@@ -430,6 +476,11 @@ public class AVM implements VariableManager, Closeable {
 	/**
 	 * Evaluates a compiled expression against the supplied input source with
 	 * per-call variable overrides.
+	 * <p>
+	 * The overrides are assigned before the evaluation, and stay like any other
+	 * assignment (see {@link #eval(AwkExpression, InputSource)} and
+	 * {@link #clearGlobals()}).
+	 * </p>
 	 *
 	 * @param expression compiled expression to evaluate
 	 * @param inputSource input source providing the current record
@@ -474,6 +525,20 @@ public class AVM implements VariableManager, Closeable {
 	/**
 	 * Executes a compiled AWK program with explicit runtime arguments and
 	 * variable overrides.
+	 * <p>
+	 * The special variables ({@code NR}, {@code NF}, {@code FS}, ...) start
+	 * from their defaults. The global variables do not: the program reads, by
+	 * name, those that the previous executions and evaluations on this AVM
+	 * left, and those it leaves are there for the next ones, also when it
+	 * exits or fails. Call {@link #clearGlobals()} first to run it without them.
+	 * </p>
+	 * <ul>
+	 * <li>A settings-level variable is the initial value of the global of the
+	 * same name: it is assigned the first time a script uses that global, and
+	 * again after {@link #clearGlobals()}.</li>
+	 * <li>The overrides are assigned before the execution, and stay like any
+	 * other assignment.</li>
+	 * </ul>
 	 *
 	 * @param program compiled program to execute
 	 * @param inputSource input source providing records
@@ -492,62 +557,68 @@ public class AVM implements VariableManager, Closeable {
 			IOException {
 		AwkProgram compiledProgram = Objects.requireNonNull(program, "program");
 		InputSource resolvedSource = Objects.requireNonNull(inputSource, "inputSource");
-		resetRuntimeState(runtimeArguments, variableOverrides);
-		installProgramMetadata(compiledProgram);
+		ensureNoScriptIsRunning();
+		scriptRunning = true;
+		try {
+			resetTransientRuntimeState(runtimeArguments, variableOverrides);
+			installProgramMetadata(compiledProgram);
 
-		jrt.setPosix(compiledProgram.isPosix());
-		jrt.prepareForExecution(settings.getFieldSeparator(), settings.getDefaultRS());
-		if (!executionSpecialVariables.isEmpty()) {
-			jrt.applySpecialVariables(executionSpecialVariables);
+			jrt.setPosix(compiledProgram.isPosix());
+			jrt.prepareForExecution(settings.getFieldSeparator(), settings.getDefaultRS());
+			if (!executionSpecialVariables.isEmpty()) {
+				jrt.applySpecialVariables(executionSpecialVariables);
+			}
+			rebindResolvedInputSource(resolvedSource);
+			bindGlobals(compiledProgram);
+			runTuples(compiledProgram.top());
+		} finally {
+			scriptRunning = false;
+			releaseGlobals();
+			if (pendingVariableOverrides != null) {
+				// the run failed before it could assign them
+				discardVariableOverrides();
+			}
 		}
-		rebindResolvedInputSource(resolvedSource);
-		runTuples(compiledProgram.top());
 	}
 
 	/**
-	 * Executes a compiled AWK program while persisting user-defined global
-	 * variables across repeated executions on this AVM instance.
-	 * <p>
-	 * Before the new program starts, this method imports any user-defined
-	 * globals currently materialized in the AVM and remaps them onto the
-	 * incoming program's compiled global slots.
+	 * Executes a compiled AWK program. The global variables are kept by every
+	 * execution now.
 	 *
 	 * @param program compiled program to execute
 	 * @param inputSource input source providing records
 	 * @throws ExitException when the program terminates via {@code exit}
 	 * @throws IOException if execution fails
+	 * @deprecated Use {@link #execute(AwkProgram, InputSource)}, which does the
+	 *             same.
 	 */
+	@Deprecated
 	public void executePersistingGlobals(AwkProgram program, InputSource inputSource) throws ExitException, IOException {
-		executePersistingGlobals(program, inputSource, Collections.<String>emptyList(), null);
+		execute(program, inputSource);
 	}
 
 	/**
-	 * Executes a compiled AWK program while persisting user-defined global
-	 * variables across repeated executions on this AVM instance.
-	 * <p>
-	 * Before the new program starts, this method imports any user-defined
-	 * globals currently materialized in the AVM and remaps them onto the
-	 * incoming program's compiled global slots.
+	 * Executes a compiled AWK program. The global variables are kept by every
+	 * execution now.
 	 *
 	 * @param program compiled program to execute
 	 * @param inputSource input source providing records
 	 * @param runtimeArguments name=value or filename entries from the command line
 	 * @throws ExitException when the program terminates via {@code exit}
 	 * @throws IOException if execution fails
+	 * @deprecated Use {@link #execute(AwkProgram, InputSource, List)}, which
+	 *             does the same.
 	 */
+	@Deprecated
 	public void executePersistingGlobals(AwkProgram program, InputSource inputSource, List<String> runtimeArguments)
 			throws ExitException,
 			IOException {
-		executePersistingGlobals(program, inputSource, runtimeArguments, null);
+		execute(program, inputSource, runtimeArguments);
 	}
 
 	/**
-	 * Executes a compiled AWK program while persisting user-defined global
-	 * variables across repeated executions on this AVM instance.
-	 * <p>
-	 * Before the new program starts, this method imports any user-defined
-	 * globals currently materialized in the AVM and remaps them onto the
-	 * incoming program's compiled global slots.
+	 * Executes a compiled AWK program. The global variables are kept by every
+	 * execution now.
 	 *
 	 * @param program compiled program to execute
 	 * @param inputSource input source providing records
@@ -556,7 +627,10 @@ public class AVM implements VariableManager, Closeable {
 	 *        the settings-level variables (may be {@code null})
 	 * @throws ExitException when the program terminates via {@code exit}
 	 * @throws IOException if execution fails
+	 * @deprecated Use {@link #execute(AwkProgram, InputSource, List, Map)}, which
+	 *             does the same.
 	 */
+	@Deprecated
 	public void executePersistingGlobals(
 			AwkProgram program,
 			InputSource inputSource,
@@ -564,62 +638,96 @@ public class AVM implements VariableManager, Closeable {
 			Map<String, Object> variableOverrides)
 			throws ExitException,
 			IOException {
-		AwkProgram compiledProgram = Objects.requireNonNull(program, "program");
-		InputSource resolvedSource = Objects.requireNonNull(inputSource, "inputSource");
-		mergeRuntimeState(runtimeArguments, variableOverrides, compiledProgram);
-
-		jrt.setPosix(compiledProgram.isPosix());
-		jrt.prepareForExecution(settings.getFieldSeparator(), settings.getDefaultRS());
-		if (!executionSpecialVariables.isEmpty()) {
-			jrt.applySpecialVariables(executionSpecialVariables);
-		}
-		rebindResolvedInputSource(resolvedSource);
-		runTuples(compiledProgram.top());
+		execute(program, inputSource, runtimeArguments, variableOverrides);
 	}
 
 	/**
-	 * Clears the user-defined globals retained in the current runtime stack.
+	 * Clears the global variables of this AVM.
 	 * <p>
-	 * The next {@link #executePersistingGlobals(AwkProgram, InputSource, List, Map)}
-	 * call will therefore start from an empty persistent global bank.
+	 * An AVM keeps its global variables from one execution or evaluation to
+	 * the next. After this call, the next one starts without them, as on a new
+	 * AVM: every global is uninitialized, or holds the settings-level variable
+	 * of the same name. The special variables are not concerned: each execution
+	 * and each {@link #eval(AwkExpression, InputSource)} resets them.
+	 * </p>
+	 *
+	 * @throws IllegalStateException when it is called from the script that this
+	 *         AVM is running (an extension function, an input source)
 	 */
-	public void clearPersistentGlobals() {
+	public void clearGlobals() {
+		ensureNoScriptIsRunning();
 		runtimeStack.clearGlobals();
-		mergedGlobalLayoutActive = false;
+		boundFrameLayout = null;
+		uninstallGlobalLayout();
+		newGlobalsOfRun = null;
+		// the per-call variables of the last run went with its globals
+		pendingVariableOverrides = null;
+		executionInitialVariables = baseInitialVariables;
 	}
 
 	/**
-	 * Captures the user-defined globals currently retained by this AVM for
-	 * persistent execution.
+	 * Clears the global variables of this AVM.
+	 *
+	 * @deprecated Use {@link #clearGlobals()}, which does the same.
+	 */
+	@Deprecated
+	public void clearPersistentGlobals() {
+		clearGlobals();
+	}
+
+	/**
+	 * Captures the user-defined globals that this AVM currently keeps.
 	 * <p>
 	 * The returned snapshot is serializable and can later be fed back into
 	 * {@link #restorePersistentMemory(Map)} on this or another AVM instance.
 	 *
-	 * @return serializable snapshot of the persistent user-global bank
+	 * @return serializable snapshot of the user-defined globals
 	 */
 	public Map<String, Object> snapshotPersistentMemory() {
-		return new LinkedHashMap<>(collectPersistentGlobalValues());
+		Map<String, Object> snapshot = new LinkedHashMap<>(collectPersistentGlobalValues());
+		GlobalVariableLayout layout = boundFrameLayout;
+		if (layout != null && runtimeStack.isGlobalFrameBound()) {
+			// Taken from the script that is running (by an extension, an input
+			// source): its globals are on its frame until the end of the run
+			Object[] frame = runtimeStack.getNumGlobals();
+			for (int i = 0; i < layout.getUserGlobalCount(); i++) {
+				String name = layout.getUserGlobalName(i);
+				Object value = frame[layout.getUserGlobalOffset(i)];
+				if (value != null || snapshot.containsKey(name)) {
+					snapshot.put(name, value);
+				}
+			}
+		}
+		if (newGlobalsOfRun != null) {
+			// assigned by name during the run, added to the globals at its end
+			snapshot.putAll(newGlobalsOfRun);
+		}
+		return snapshot;
 	}
 
 	/**
-	 * Restores the user-defined globals retained by this AVM from a previously
-	 * captured persistent-memory snapshot.
+	 * Replaces the user-defined globals that this AVM keeps with those of a
+	 * previously captured snapshot.
 	 * <p>
-	 * Restoring a snapshot replaces the current retained global bank. The next
-	 * {@link #executePersistingGlobals(AwkProgram, InputSource, List, Map)} call
-	 * will merge these globals into the compiled layout of the incoming program.
+	 * The next execution or evaluation reads them by name. A global that has a
+	 * settings-level variable of the same name is not restored: that variable
+	 * is its initial value, as {@code -v} wins over the persistent memory on
+	 * the command line.
+	 * </p>
 	 *
 	 * @param snapshot snapshot to restore
+	 * @throws IllegalStateException when it is called from the script that this
+	 *         AVM is running (an extension function, an input source)
 	 */
 	public void restorePersistentMemory(Map<String, Object> snapshot) {
 		Map<String, Object> restoredSnapshot = Objects.requireNonNull(snapshot, "snapshot");
 		Map<String, Object> restoredGlobals = filterToPersistentEligible(restoredSnapshot);
-		runtimeStack.clearGlobals();
+		restoredGlobals.keySet().removeAll(baseInitialVariables.keySet());
+		clearGlobals();
 		if (!restoredGlobals.isEmpty()) {
 			runtimeStack.rebindGlobals(new ArrayList<>(restoredGlobals.keySet()));
 			applyGlobalsToStack(restoredGlobals);
 		}
-		mergedGlobalLayoutActive = false;
 	}
 
 	// Offsets for globals that remain runtime-managed by the tuple stream.
@@ -708,20 +816,17 @@ public class AVM implements VariableManager, Closeable {
 	 * portion of the command-line arguments.
 	 */
 	private Map<String, Integer> globalVariableOffsets;
-	/** Compiled tuples whose metadata is installed, the source of the shared global layout. */
-	private AwkTuples installedTuples;
 	/**
 	 * Indicates whether the variable, by name, is a scalar
 	 * or not. If not, then it is an Associative Array.
 	 */
 	private Map<String, Boolean> globalVariableArrays;
 	private Set<String> functionNames = Collections.emptySet();
-	private Map<String, Integer> initializedEvalGlobalVariableOffsets;
-	private Map<String, Boolean> initializedEvalGlobalVariableArrays;
 
 	/**
 	 * Resets the interpreter to a fresh eval state and binds one text record as
-	 * the current input.
+	 * the current input. The global variables are kept (see
+	 * {@link #clearGlobals()}).
 	 *
 	 * @param input text record to expose as {@code $0}
 	 * @return {@code true} when a record was prepared, {@code false} when the
@@ -735,7 +840,8 @@ public class AVM implements VariableManager, Closeable {
 	/**
 	 * Resets the interpreter to a fresh eval state and binds at most one record
 	 * from the provided input source as the current input. Calling this method
-	 * again on the same source advances to the next available record.
+	 * again on the same source advances to the next available record. The
+	 * global variables are kept (see {@link #clearGlobals()}).
 	 *
 	 * @param inputSource source providing the record to bind
 	 * @return {@code true} when a record was prepared, {@code false} when the
@@ -752,20 +858,29 @@ public class AVM implements VariableManager, Closeable {
 			Map<String, Object> variableOverrides)
 			throws IOException {
 		InputSource resolvedSource = Objects.requireNonNull(inputSource, "inputSource");
-		resetRuntimeState(runtimeArguments, variableOverrides);
-		rebindResolvedInputSource(resolvedSource);
+		ensureNoScriptIsRunning();
+		// the input source is asked for a record: it must not start a run either
+		scriptRunning = true;
+		boolean ready = false;
+		try {
+			resetTransientRuntimeState(runtimeArguments, variableOverrides);
+			rebindResolvedInputSource(resolvedSource);
 
-		jrt.jrtCloseAll();
-		jrt.prepareForExecution(settings.getFieldSeparator(), settings.getDefaultRS());
-		if (!executionSpecialVariables.isEmpty()) {
-			jrt.applySpecialVariables(executionSpecialVariables);
+			jrt.jrtCloseAll();
+			jrt.prepareForExecution(settings.getFieldSeparator(), settings.getDefaultRS());
+			if (!executionSpecialVariables.isEmpty()) {
+				jrt.applySpecialVariables(executionSpecialVariables);
+			}
+			boolean prepared = jrt.consumeInputForEval(resolvedInputSource);
+			ready = true;
+			return prepared;
+		} finally {
+			scriptRunning = false;
+			if (!ready) {
+				// the evaluation that these variables came with will not run
+				discardVariableOverrides();
+			}
 		}
-		return jrt.consumeInputForEval(resolvedInputSource);
-	}
-
-	private void resetRuntimeState(List<String> runtimeArguments, Map<String, Object> variableOverrides) {
-		resetTransientRuntimeState(runtimeArguments, variableOverrides);
-		runtimeStack.clearGlobals();
 	}
 
 	private void resetTransientRuntimeState(List<String> runtimeArguments, Map<String, Object> variableOverrides) {
@@ -788,13 +903,11 @@ public class AVM implements VariableManager, Closeable {
 		exitCode = 0;
 		throwExitException = false;
 		globalVariableOffsets = null;
-		installedTuples = null;
 		globalVariableArrays = null;
 		functionNames = Collections.emptySet();
-		initializedEvalGlobalVariableOffsets = null;
-		initializedEvalGlobalVariableArrays = null;
 		installedEvalExpression = null;
-		mergedGlobalLayoutActive = false;
+		installedGlobalLayout = null;
+		detachedGlobalVariableNames = Collections.emptySet();
 		runtimeStack.resetTransientState();
 		randomNumberGenerator.setSeed(1);
 
@@ -805,8 +918,14 @@ public class AVM implements VariableManager, Closeable {
 		if (installedEvalExpression == compiledExpression) {
 			return;
 		}
+		// eval(AwkExpression) installs an expression without a reset of the
+		// runtime: the offsets and the layout of the previous one are not its own
+		installedGlobalLayout = null;
+		environOffset = NULL_OFFSET;
+		argcOffset = NULL_OFFSET;
+		argvOffset = NULL_OFFSET;
+		symtabOffset = NULL_OFFSET;
 		globalVariableOffsets = compiledExpression.getGlobalVariableOffsetMap();
-		installedTuples = compiledExpression;
 		globalVariableArrays = compiledExpression.getGlobalVariableAarrayMap();
 		functionNames = compiledExpression.getFunctionNameSet();
 		installedEvalExpression = compiledExpression;
@@ -814,7 +933,6 @@ public class AVM implements VariableManager, Closeable {
 
 	private void installProgramMetadata(AwkProgram compiledProgram) {
 		globalVariableOffsets = compiledProgram.getGlobalVariableOffsetMap();
-		installedTuples = compiledProgram;
 		globalVariableArrays = compiledProgram.getGlobalVariableAarrayMap();
 		functionNames = compiledProgram.getFunctionNameSet();
 		sourceDescription = compiledProgram.getSourceDescription();
@@ -835,84 +953,259 @@ public class AVM implements VariableManager, Closeable {
 		jrt.bindStandardInput(resolvedSource);
 	}
 
-	private boolean hasCompatibleEvalGlobalLayout(long numGlobals) {
-		Object[] globals = runtimeStack.getNumGlobals();
-		return globals != null
-				&& globals.length == numGlobals
-				&& Objects.equals(initializedEvalGlobalVariableOffsets, globalVariableOffsets)
-				&& Objects.equals(initializedEvalGlobalVariableArrays, globalVariableArrays);
-	}
-
 	/**
-	 * Resets transient execution state, installs the new program metadata, and
-	 * merges the previously retained user globals into the new compiled global
-	 * layout.
-	 *
-	 * @param runtimeArguments name=value or filename entries for this execution
-	 * @param variableOverrides per-call variable overrides for this execution
-	 * @param compiledProgram program whose global layout should become active
+	 * Refuses to run a script from the script that this AVM is running (from
+	 * an extension function or an input source): the second run would reset
+	 * the state of the first one. Another AVM can run it.
 	 */
-	private void mergeRuntimeState(
-			List<String> runtimeArguments,
-			Map<String, Object> variableOverrides,
-			AwkProgram compiledProgram) {
-		Map<String, Object> carriedGlobals = collectPersistentGlobalValues();
-		resetTransientRuntimeState(runtimeArguments, variableOverrides);
-		installProgramMetadata(compiledProgram);
-
-		Map<String, Object> basePersistentSeeds = collectBasePersistentGlobalSeeds();
-		Map<String, Object> executionUserSeeds = collectExecutionUserGlobalSeeds(variableOverrides);
-		List<String> mergedGlobalNamesByOffset = buildMergedGlobalNamesByOffset(
-				carriedGlobals,
-				basePersistentSeeds,
-				executionUserSeeds);
-
-		runtimeStack.rebindGlobals(mergedGlobalNamesByOffset);
-		applyGlobalsToStack(carriedGlobals);
-		applyGlobalsToStack(basePersistentSeeds);
-		applyGlobalsToStack(executionUserSeeds);
-		mergedGlobalLayoutActive = true;
-	}
-
-	/**
-	 * Returns whether the current runtime stack already contains a merged global
-	 * layout for the compiled program about to execute.
-	 * <p>
-	 * Persistent execution may append previously retained globals after the
-	 * compiled globals of the incoming program. The tuple stream only dereferences
-	 * the prefix defined by {@code SET_NUM_GLOBALS}, so appended globals are valid
-	 * as long as the compiled prefix still matches name-for-name and offset-for-offset.
-	 *
-	 * @param numGlobals number of globals compiled into the active program
-	 * @return {@code true} when the merged layout is compatible with the active
-	 *         program
-	 */
-	private boolean hasCompatiblePersistentGlobalLayout(long numGlobals) {
-		Object[] globals = runtimeStack.getNumGlobals();
-		if (!mergedGlobalLayoutActive || globals == null || globalVariableOffsets == null || globals.length < numGlobals) {
-			return false;
+	private void ensureNoScriptIsRunning() {
+		if (scriptRunning) {
+			throw new IllegalStateException("This AVM is already running a script.");
 		}
-		for (Map.Entry<String, Integer> entry : globalVariableOffsets.entrySet()) {
-			int offset = entry.getValue().intValue();
-			if (offset < 0 || offset >= globals.length || !entry.getKey().equals(runtimeStack.getGlobalName(offset))) {
-				return false;
+	}
+
+	/**
+	 * Binds the globals of the script about to run to the globals that this
+	 * AVM keeps, so that it reads by name what the previous scripts left.
+	 * <ul>
+	 * <li>The AVM has no globals: the script gets fresh ones, of its own
+	 * layout, with the settings-level and per-call variables.</li>
+	 * <li>The globals have the layout of this script (it is the one that ran
+	 * last): it runs on them as they are.</li>
+	 * <li>The globals have another layout: the script runs on a frame of its
+	 * own layout, filled by name from them. They are not copied, so the cost
+	 * depends on the number of variables of the script, not on how many
+	 * globals the AVM keeps. {@link #releaseGlobals()} stores the frame back.</li>
+	 * </ul>
+	 * <p>
+	 * Which globals of the script are user-defined, and where they are, is in
+	 * its {@link GlobalVariableLayout}, which was built when it was compiled.
+	 * </p>
+	 *
+	 * @param tuples compiled script about to run, already installed
+	 */
+	private void bindGlobals(AwkTuples tuples) {
+		try {
+			bindGlobals(tuples.getGlobalVariableLayout());
+		} catch (RuntimeException re) {
+			discardVariableOverrides();
+			// a variable that the script refuses is a failure of the script, at
+			// its first line, as when it was assigned by the first tuple
+			if (re instanceof AwkSandboxException) {
+				throw re;
+			}
+			throw atLine(tuples.top().lineNumber(), re);
+		}
+	}
+
+	private void bindGlobals(GlobalVariableLayout layout) {
+		Map<String, Object> overrides = pendingVariableOverrides;
+		pendingVariableOverrides = null;
+		// before anything is assigned: a refused call leaves no variable behind
+		validateSettingsVariables();
+		validateVariableOverrides(overrides);
+		if (runtimeStack.getNumGlobals() == null) {
+			runtimeStack.setNumGlobals(layout);
+			applyExecutionInitialVariablesToGlobalSlots(false);
+			// a per-call variable that the script does not declare stays too
+			retainVariableOverrides(overrides, false);
+			installedGlobalLayout = layout;
+			return;
+		}
+
+		// The per-call variables are assignments made before the run
+		retainVariableOverrides(overrides, true);
+		Object[] slots;
+		if (runtimeStack.isLaidOutBy(layout)) {
+			slots = runtimeStack.getNumGlobals();
+			// ARGV, ENVIRON, SYMTAB...: set up again for each run
+			for (int i = 0; i < layout.getRuntimeGlobalCount(); i++) {
+				slots[layout.getRuntimeGlobalOffset(i)] = null;
+			}
+		} else {
+			slots = new Object[layout.size()];
+			for (int i = 0; i < layout.getUserGlobalCount(); i++) {
+				slots[layout.getUserGlobalOffset(i)] = runtimeStack.getGlobalVariable(layout.getUserGlobalName(i));
+			}
+			runtimeStack.bindGlobalFrame(slots);
+			boundFrameLayout = layout;
+		}
+		assignInitialValues(slots);
+		applyExecutionInitialVariablesToGlobalSlots(true);
+		// only now: a script whose binding failed has no layout (see releaseGlobals())
+		installedGlobalLayout = layout;
+	}
+
+	/**
+	 * Forgets the per-call variables of a run that did not get to assign
+	 * them (it was refused, or failed before): they are not those of the next
+	 * run.
+	 */
+	private void discardVariableOverrides() {
+		pendingVariableOverrides = null;
+		executionInitialVariables = baseInitialVariables;
+	}
+
+	/**
+	 * Checks the settings-level variables against the script about to run: it
+	 * refuses one that has the name of one of its functions, or a scalar for
+	 * one of its arrays, whether the AVM has globals or not.
+	 */
+	private void validateSettingsVariables() {
+		if (baseInitialVariables.isEmpty()) {
+			return;
+		}
+		for (Map.Entry<String, Object> entry : baseInitialVariables.entrySet()) {
+			String name = entry.getKey();
+			if (functionNames.contains(name)) {
+				throw new IllegalArgumentException("Cannot assign a scalar to a function name (" + name + ").");
+			}
+			// also ARGV, ENVIRON and the other arrays that the AVM does not keep
+			validateSeededGlobalValue(name, entry.getValue());
+		}
+	}
+
+	/**
+	 * Checks the per-call variables against the script about to run, before any
+	 * of them is assigned.
+	 *
+	 * @param overrides the per-call variables, or {@code null}
+	 */
+	private void validateVariableOverrides(Map<String, Object> overrides) {
+		if (overrides == null) {
+			return;
+		}
+		for (Map.Entry<String, Object> entry : overrides.entrySet()) {
+			String name = entry.getKey();
+			if (functionNames.contains(name)) {
+				throw new IllegalArgumentException("Cannot assign a scalar to a function name (" + name + ").");
+			}
+			Object value = entry.getValue();
+			if (value instanceof Map) {
+				continue;
+			}
+			// also ARGV, ENVIRON and the other arrays that the AVM does not keep
+			validateSeededGlobalValue(name, value);
+			// also for a kept array that the script does not declare
+			if (isPersistentEligibleGlobal(name) && runtimeStack.getGlobalVariable(name) instanceof Map) {
+				throw new IllegalArgumentException("Cannot assign a scalar to a non-scalar variable (" + name + ").");
 			}
 		}
-		return true;
+	}
+
+	/**
+	 * Assigns the per-call variables, by name, to the globals that this AVM
+	 * keeps: they stay, like any assignment of a script.
+	 *
+	 * @param overrides the per-call variables, or {@code null}
+	 * @param declaredToo {@code false} to leave out the variables that the
+	 *        script declares, when they were already assigned to its slots
+	 */
+	private void retainVariableOverrides(Map<String, Object> overrides, boolean declaredToo) {
+		if (overrides == null) {
+			return;
+		}
+		for (Map.Entry<String, Object> entry : overrides.entrySet()) {
+			String name = entry.getKey();
+			if (isPersistentEligibleGlobal(name) && (declaredToo || !globalVariableOffsets.containsKey(name))) {
+				runtimeStack.retainGlobalVariable(name, entry.getValue());
+			}
+		}
+	}
+
+	/**
+	 * Gives the globals of the script that no script has used yet the
+	 * settings-level variable of the same name: such a variable is an initial
+	 * value, which does not replace what a previous script left.
+	 *
+	 * @param slots the globals of the script, in its layout
+	 */
+	private void assignInitialValues(Object[] slots) {
+		if (baseInitialVariables.isEmpty()) {
+			return;
+		}
+		for (Map.Entry<String, Object> entry : baseInitialVariables.entrySet()) {
+			String name = entry.getKey();
+			Integer offset = globalVariableOffsets.get(name);
+			if (offset == null || !isPersistentEligibleGlobal(name)) {
+				continue;
+			}
+			// null: never read nor assigned. An uninitialized value is one: it may
+			// have been assigned (x = unset), and stays
+			if (slots[offset.intValue()] == null) {
+				Object value = normalizeExternalVariableValue(entry.getValue());
+				validateSeededGlobalValue(name, value);
+				slots[offset.intValue()] = value;
+			}
+		}
+	}
+
+	/**
+	 * Ends a run: when the script ran on a frame of its own, stores what it
+	 * left in its user-defined globals back, by name, into the globals that
+	 * this AVM keeps, which become its globals again.
+	 */
+	private void releaseGlobals() {
+		GlobalVariableLayout layout = boundFrameLayout;
+		boundFrameLayout = null;
+		Object[] frame = runtimeStack.unbindGlobalFrame();
+		if (frame != null && layout != null) {
+			for (int i = 0; i < layout.getUserGlobalCount(); i++) {
+				runtimeStack.retainGlobalVariable(layout.getUserGlobalName(i), frame[layout.getUserGlobalOffset(i)]);
+			}
+		}
+		Map<String, Object> newGlobals = newGlobalsOfRun;
+		newGlobalsOfRun = null;
+		if (newGlobals != null) {
+			for (Map.Entry<String, Object> entry : newGlobals.entrySet()) {
+				runtimeStack.retainGlobalVariable(entry.getKey(), entry.getValue());
+			}
+		}
+		if (frame != null || installedGlobalLayout == null || !runtimeStack.isLaidOutBy(installedGlobalLayout)) {
+			// the globals do not have the layout of the script: it ran on a frame,
+			// did not get to run, or they grew
+			uninstallGlobalLayout();
+		}
+	}
+
+	/**
+	 * Forgets the global layout of the last script, when its offsets do not
+	 * address the globals of the runtime stack: the script ran on a frame of
+	 * its own, or the globals were cleared or replaced by a snapshot. The
+	 * globals are read by name from then on (see {@link #getVariable(String)}),
+	 * until the next script binds its own. The names that the script declares
+	 * are kept for {@link #getGlobalVariableNames()}.
+	 */
+	private void uninstallGlobalLayout() {
+		if (globalVariableOffsets != null) {
+			// still what getGlobalVariableNames() answers
+			detachedGlobalVariableNames = globalVariableOffsets.keySet();
+		}
+		environOffset = NULL_OFFSET;
+		argcOffset = NULL_OFFSET;
+		argvOffset = NULL_OFFSET;
+		symtabOffset = NULL_OFFSET;
+		globalVariableOffsets = null;
+		globalVariableArrays = null;
+		installedEvalExpression = null;
+		installedGlobalLayout = null;
 	}
 
 	/**
 	 * Applies execution-level initial variables to stack-managed globals.
 	 * <p>
-	 * Plain {@link #execute(AwkProgram, InputSource, List, Map)} calls apply all
-	 * compatible globals here. Persistent executions only reapply non-persistent
-	 * globals so carried user globals are not overwritten unless they were
-	 * explicitly supplied for the current run.
+	 * A script that starts without any global gets them all here. A script
+	 * that is bound to globals that the AVM kept only gets the variables that
+	 * never persist (a host-supplied {@code ARGV} or {@code ENVIRON}): the
+	 * user-defined globals were assigned when they were bound.
 	 *
 	 * @param skipPersistentEligibleGlobals whether persistent user globals should
 	 *        be skipped by this application pass
 	 */
 	private void applyExecutionInitialVariablesToGlobalSlots(boolean skipPersistentEligibleGlobals) {
+		if (executionInitialVariables.isEmpty()) {
+			return;
+		}
 		for (Map.Entry<String, Object> entry : executionInitialVariables.entrySet()) {
 			String key = entry.getKey();
 			if (skipPersistentEligibleGlobals && isPersistentEligibleGlobal(key)) {
@@ -951,15 +1244,23 @@ public class AVM implements VariableManager, Closeable {
 		this.arguments = runtimeArguments != null ? new ArrayList<>(runtimeArguments) : Collections.<String>emptyList();
 
 		if (variableOverrides == null || variableOverrides.isEmpty()) {
+			pendingVariableOverrides = null;
 			executionInitialVariables = baseInitialVariables;
 			executionSpecialVariables = baseSpecialVariables;
 		} else {
-			executionInitialVariables = new HashMap<>(baseInitialVariables);
 			// Normalized here, like base variables in assignVariable(), so that a
 			// variable the script never references (read by an extension through
 			// getVariable()) is a copy with numeric strings too
+			Map<String, Object> overrides = new HashMap<>();
 			for (Map.Entry<String, Object> entry : variableOverrides.entrySet()) {
-				executionInitialVariables.put(entry.getKey(), normalizeExternalVariableValue(entry.getValue()));
+				overrides.put(entry.getKey(), normalizeExternalVariableValue(entry.getValue()));
+			}
+			pendingVariableOverrides = overrides;
+			if (baseInitialVariables.isEmpty()) {
+				executionInitialVariables = overrides;
+			} else {
+				executionInitialVariables = new HashMap<>(baseInitialVariables);
+				executionInitialVariables.putAll(overrides);
 			}
 
 			Map<String, Object> specialOverrides = JRT.copySpecialVariables(variableOverrides);
@@ -999,81 +1300,6 @@ public class AVM implements VariableManager, Closeable {
 	}
 
 	/**
-	 * Collects the AVM-wide baseline variables that should be reapplied before
-	 * each persistent execution.
-	 *
-	 * @return baseline user globals keyed by name
-	 */
-	private Map<String, Object> collectBasePersistentGlobalSeeds() {
-		Map<String, Object> basePersistentSeeds = new LinkedHashMap<>();
-		for (Map.Entry<String, Object> entry : baseInitialVariables.entrySet()) {
-			String name = entry.getKey();
-			if (isPersistentEligibleGlobal(name)) {
-				validateSeededGlobalName(name);
-				Object value = normalizeExternalVariableValue(entry.getValue());
-				validateSeededGlobalValue(name, value);
-				basePersistentSeeds.put(name, value);
-			}
-		}
-		return basePersistentSeeds;
-	}
-
-	/**
-	 * Collects the user-defined variables that should override the retained
-	 * global bank for the current persistent execution.
-	 * <p>
-	 * Only user globals are included here. JRT-managed special variables still
-	 * flow through the normal execution setup.
-	 *
-	 * @param variableOverrides per-call variable overrides for this execution
-	 * @return insertion-ordered overriding seed values keyed by variable name
-	 */
-	private Map<String, Object> collectExecutionUserGlobalSeeds(Map<String, Object> variableOverrides) {
-		Map<String, Object> executionUserSeeds = new LinkedHashMap<>();
-		if (variableOverrides != null) {
-			for (Map.Entry<String, Object> entry : variableOverrides.entrySet()) {
-				String name = entry.getKey();
-				if (isPersistentEligibleGlobal(name)) {
-					validateSeededGlobalName(name);
-					Object value = normalizeExternalVariableValue(entry.getValue());
-					validateSeededGlobalValue(name, value);
-					executionUserSeeds.put(name, value);
-				}
-			}
-		}
-		return executionUserSeeds;
-	}
-
-	/**
-	 * Builds the slot order for the next persistent execution.
-	 * <p>
-	 * The compiled globals are always installed first in their compiled offset
-	 * order. Retained globals and seeded user globals that are not compiled by
-	 * the incoming program are appended afterwards so future runs can still reuse
-	 * them without changing the current program's compiled offsets.
-	 *
-	 * @param carriedGlobals retained user globals from the previous execution
-	 * @param basePersistentSeeds baseline user globals coming from the AVM settings
-	 * @param executionUserSeeds per-call user overrides for this execution
-	 * @return merged slot-to-name layout for the next persistent run
-	 */
-	private List<String> buildMergedGlobalNamesByOffset(
-			Map<String, Object> carriedGlobals,
-			Map<String, Object> basePersistentSeeds,
-			Map<String, Object> executionUserSeeds) {
-		LinkedHashSet<String> orderedNames = new LinkedHashSet<>();
-		List<Map.Entry<String, Integer>> compiledGlobals = new ArrayList<>(globalVariableOffsets.entrySet());
-		compiledGlobals.sort(java.util.Comparator.comparingInt(Map.Entry::getValue));
-		for (Map.Entry<String, Integer> entry : compiledGlobals) {
-			orderedNames.add(entry.getKey());
-		}
-		orderedNames.addAll(carriedGlobals.keySet());
-		orderedNames.addAll(basePersistentSeeds.keySet());
-		orderedNames.addAll(executionUserSeeds.keySet());
-		return new ArrayList<>(orderedNames);
-	}
-
-	/**
 	 * Writes each entry from {@code globals} into the corresponding named slot in
 	 * the runtime stack.
 	 *
@@ -1093,7 +1319,19 @@ public class AVM implements VariableManager, Closeable {
 	 * @return {@code true} when the variable should persist across runs
 	 */
 	private boolean isPersistentEligibleGlobal(String name) {
-		return name != null && !isManagedSpecialVariable(name) && !NON_PERSISTENT_GLOBALS.contains(name);
+		return GlobalVariableLayout.isUserDefinedGlobal(name, settings.isPosix());
+	}
+
+	/**
+	 * Returns whether the given name is a user-defined global that this AVM
+	 * keeps from the previous executions and evaluations. Such a global is
+	 * addressed by name when the current script has no slot for it.
+	 *
+	 * @param name global variable name
+	 * @return {@code true} when the runtime stack retains a global of that name
+	 */
+	private boolean isRetainedGlobal(String name) {
+		return isPersistentEligibleGlobal(name) && runtimeStack.hasGlobalVariable(name);
 	}
 
 	/**
@@ -1108,26 +1346,7 @@ public class AVM implements VariableManager, Closeable {
 	 *         the JRT instead of a global slot
 	 */
 	private boolean isManagedSpecialVariable(String name) {
-		if (!JRT.isJrtManagedSpecialVariable(name)) {
-			return false;
-		}
-		if (JRT.isGawkOnlySpecialVariable(name)) {
-			return !settings.isPosix();
-		}
-		return true;
-	}
-
-	/**
-	 * Validates that a seeded global name is compatible with the compiled
-	 * metadata of the current program before any value normalization can mutate a
-	 * caller-provided object graph.
-	 *
-	 * @param name variable name to validate
-	 */
-	private void validateSeededGlobalName(String name) {
-		if (functionNames.contains(name)) {
-			throw new IllegalArgumentException("Cannot assign a value to a function name (" + name + ").");
-		}
+		return JRT.isJrtManagedSpecialVariable(name, settings.isPosix());
 	}
 
 	/**
@@ -3298,26 +3517,10 @@ public class AVM implements VariableManager, Closeable {
 	}
 
 	private void execSetNumGlobals(CountTuple tuple) {
-		long numGlobals = tuple.getCount();
+		// The globals were bound before the first tuple (see bindGlobals())
 		Object[] globals = runtimeStack.getNumGlobals();
-		if (mergedGlobalLayoutActive) {
-			if (!hasCompatiblePersistentGlobalLayout(numGlobals)) {
-				throw new IllegalStateException("AVM globals are already initialized for an incompatible persistent layout.");
-			}
-			applyExecutionInitialVariablesToGlobalSlots(true);
-		} else if (globals == null) {
-			// The layout is built once per compiled program or expression, and the
-			// runtime stack reuses its globals array when the layout is unchanged.
-			runtimeStack.setNumGlobals(
-					installedTuples == null ?
-							GlobalVariableLayout.of((int) numGlobals, globalVariableOffsets) :
-							installedTuples.getGlobalVariableLayout((int) numGlobals));
-			initializedEvalGlobalVariableOffsets = globalVariableOffsets;
-			initializedEvalGlobalVariableArrays = globalVariableArrays;
-			applyExecutionInitialVariablesToGlobalSlots(false);
-		} else if (!hasCompatibleEvalGlobalLayout(numGlobals)) {
-			throw new IllegalStateException(
-					"AVM globals are already initialized for a different eval layout. Call prepareForEval(...) first.");
+		if (globals == null || globals.length < tuple.getCount()) {
+			throw new IllegalStateException("The globals of the script are not bound.");
 		}
 	}
 
@@ -3417,6 +3620,16 @@ public class AVM implements VariableManager, Closeable {
 			}
 			symtab.put(name, getVariable(name));
 		}
+		// the globals kept from the previous scripts that this script has no slot
+		// for are symbols too
+		for (String name : runtimeStack.getGlobalNames()) {
+			// not the name that this script gives to a function
+			if (isPersistentEligibleGlobal(name)
+					&& !functionNames.contains(name)
+					&& (globalVariableOffsets == null || !globalVariableOffsets.containsKey(name))) {
+				symtab.put(name, runtimeStack.getGlobalVariable(name));
+			}
+		}
 		// specials last: their accessors are authoritative even when the name
 		// also has a (possibly not yet materialized) global slot
 		for (String name : getSpecialVariableNames()) {
@@ -3445,6 +3658,9 @@ public class AVM implements VariableManager, Closeable {
 			Integer offset = globalVariableOffsets == null ? null : globalVariableOffsets.get(name);
 			if (active && !isMetaTableName(name) && offset != null) {
 				return runtimeStack.getVariable(offset.intValue(), true);
+			}
+			if (active && !isMetaTableName(name) && isRetainedGlobal(name) && !functionNames.contains(name)) {
+				return runtimeStack.getGlobalVariable(name);
 			}
 			return entries.get(key);
 		}
@@ -3483,6 +3699,11 @@ public class AVM implements VariableManager, Closeable {
 			Integer offset = globalVariableOffsets == null ? null : globalVariableOffsets.get(name);
 			if (offset != null) {
 				runtimeStack.setVariable(offset.intValue(), value, true);
+			} else if (isRetainedGlobal(name)) {
+				runtimeStack.setGlobalVariable(name, value);
+			} else if (isPersistentEligibleGlobal(name)) {
+				// a settings-level variable that no script has declared
+				assignNewGlobal(name, value);
 			}
 			return previous;
 		}
@@ -3535,6 +3756,15 @@ public class AVM implements VariableManager, Closeable {
 
 		private void validateGlobalType(String name, Object value) {
 			Boolean array = globalVariableArrays == null ? null : globalVariableArrays.get(name);
+			if (array == null && isRetainedGlobal(name)) {
+				// the script does not name this retained global: its value tells its type
+				Object retained = runtimeStack.getGlobalVariable(name);
+				if (retained instanceof Map) {
+					array = Boolean.TRUE;
+				} else if (retained != null && !(retained instanceof UninitializedObject)) {
+					array = Boolean.FALSE;
+				}
+			}
 			if (Boolean.TRUE.equals(array) && !(value instanceof Map)) {
 				throw new AwkRuntimeException("Attempting to use array `" + name + "' in a scalar context.");
 			}
@@ -4021,9 +4251,8 @@ public class AVM implements VariableManager, Closeable {
 	 *         metadata is installed
 	 */
 	public Set<String> getGlobalVariableNames() {
-		return globalVariableOffsets == null ?
-				Collections.<String>emptySet() :
-				Collections.unmodifiableSet(globalVariableOffsets.keySet());
+		return Collections
+				.unmodifiableSet(globalVariableOffsets == null ? detachedGlobalVariableNames : globalVariableOffsets.keySet());
 	}
 
 	/**
@@ -4128,12 +4357,18 @@ public class AVM implements VariableManager, Closeable {
 		default:
 			break;
 		}
-		if (globalVariableOffsets == null) {
-			return executionInitialVariables.get(name);
-		}
-		Integer offsetObj = globalVariableOffsets.get(name);
+		Integer offsetObj = globalVariableOffsets == null ? null : globalVariableOffsets.get(name);
 		if (offsetObj != null) {
 			return runtimeStack.getVariable(offsetObj.intValue(), true);
+		}
+		// A global kept from a previous script has no compiled offset when the
+		// current script does not use it, or when no layout is installed (the last
+		// script ran on a frame of its own): it is read by name.
+		if (isRetainedGlobal(name)) {
+			return runtimeStack.getGlobalVariable(name);
+		}
+		if (newGlobalsOfRun != null && newGlobalsOfRun.containsKey(name)) {
+			return newGlobalsOfRun.get(name);
 		}
 		// Variables supplied through -v or the Java API but never referenced in
 		// the script have no compiled offset; they are still observable (e.g.
@@ -4168,7 +4403,22 @@ public class AVM implements VariableManager, Closeable {
 		// AVM's baseline initial-variable snapshot.
 		if (globalVariableOffsets == null || globalVariableArrays == null) {
 			Object normalized = normalizeExternalVariableValue(obj);
+			if (isRetainedGlobal(name)) {
+				// No layout is installed, but the AVM keeps this global (the last
+				// script ran on a frame of its own, or a snapshot was restored): the
+				// assignment changes it, as it does while its layout is installed.
+				assignRetainedGlobal(name, normalized);
+				return;
+			}
 			baseInitialVariables.put(name, normalized);
+			if (executionInitialVariables != baseInitialVariables) {
+				// the view of the last run, which had per-call variables, is a copy
+				if (executionInitialVariables == pendingVariableOverrides) {
+					// not one of the per-call variables that the next run assigns
+					executionInitialVariables = new HashMap<>(executionInitialVariables);
+				}
+				executionInitialVariables.put(name, normalized);
+			}
 			if (isManagedSpecialVariable(name)) {
 				baseSpecialVariables.put(name, normalized);
 			}
@@ -4200,10 +4450,50 @@ public class AVM implements VariableManager, Closeable {
 			}
 			runtimeStack.setFilelistVariable(offsetObj.intValue(), normalized);
 		} else if (runtimeStack.hasGlobalVariable(name)) {
-			runtimeStack.setGlobalVariable(name, normalized);
+			assignRetainedGlobal(name, normalized);
+		} else if (isPersistentEligibleGlobal(name)) {
+			assignNewGlobal(name, normalized);
 		}
 		// names without a compiled slot are still symbols: keep SYMTAB current
 		updateSymtabEntry(name, normalized);
+	}
+
+	/**
+	 * Assigns, by name, a global that the AVM keeps and that the installed
+	 * script, if any, does not declare. An array keeps its type.
+	 *
+	 * @param name name of the global
+	 * @param value its new value, already normalized
+	 */
+	private void assignRetainedGlobal(String name, Object value) {
+		if (runtimeStack.getGlobalVariable(name) instanceof Map && !(value instanceof Map)) {
+			throw new IllegalArgumentException("Cannot assign a scalar to a non-scalar variable (" + name + ").");
+		}
+		runtimeStack.setGlobalVariable(name, value);
+	}
+
+	/**
+	 * Assigns, by name, a user-defined global that no script has declared yet
+	 * (a name=value operand, a settings-level variable reached through
+	 * SYMTAB): the AVM keeps it, for the scripts that will use it. While a
+	 * script runs, it is added at the end of the run, because the globals of a
+	 * running script cannot grow.
+	 *
+	 * @param name name of the global
+	 * @param value its value, already normalized
+	 */
+	private void assignNewGlobal(String name, Object value) {
+		if (scriptRunning) {
+			if (newGlobalsOfRun == null) {
+				newGlobalsOfRun = new LinkedHashMap<>();
+			}
+			if (newGlobalsOfRun.get(name) instanceof Map && !(value instanceof Map)) {
+				throw new IllegalArgumentException("Cannot assign a scalar to a non-scalar variable (" + name + ").");
+			}
+			newGlobalsOfRun.put(name, value);
+		} else {
+			runtimeStack.retainGlobalVariable(name, value);
+		}
 	}
 
 	/**
@@ -4678,13 +4968,6 @@ public class AVM implements VariableManager, Closeable {
 			}
 		}
 	}
-
-	/**
-	 * Global names that must not participate in persistent memory even though they
-	 * are technically user-visible variables.
-	 */
-	private static final Set<String> NON_PERSISTENT_GLOBALS = new HashSet<>(
-			Arrays.asList("ARGV", "ARGC", "ENVIRON", "RSTART", "RLENGTH", "IGNORECASE", "SYMTAB", "FUNCTAB"));
 
 	private static final class SingleRecordInputSource implements InputSource {
 

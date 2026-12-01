@@ -50,9 +50,11 @@ try (AVM avm = awk.createAvm()) {
 }
 ```
 
-Each `execute(...)` resets the AWK execution state before the program starts again, but it still reuses the same interpreter instance and runtime infrastructure.
+Each `execute(...)` resets the special variables (`NR`, `NF`, `FS`, `RS`, ...) and the input before the program starts again, and reuses the same interpreter instance and runtime infrastructure. It does not reset the global variables: see the next section.
 
-When you want user-defined globals to survive into a later program run on the same runtime, use `executePersistingGlobals(...)` for the run where you want the remapping to happen:
+## An AVM Keeps Its Global Variables
+
+An `AVM` keeps the user-defined global variables from one `execute(...)` or `eval(...)` to the next, until you call `clearGlobals()`. A program or an expression reads, by name, what the previous ones left, scalars and arrays, and what it assigns stays:
 
 ```java
 Awk awk = new Awk();
@@ -61,13 +63,52 @@ AwkProgram second = awk.compile("BEGIN { print total }");
 
 try (AVM avm = awk.createAvm()) {
     avm.execute(first, firstSource);
-    avm.executePersistingGlobals(second, secondSource);
+    avm.execute(second, secondSource);  // prints 5
+    avm.clearGlobals();
+    avm.execute(second, secondSource);  // prints an empty line
 }
 ```
 
-`executePersistingGlobals(...)` first imports the user-defined globals currently materialized in that `AVM`, then remaps them onto the next program's compiled global slots. The persistent memory lives only for that `AVM` instance. Built-in runtime variables such as `NR`, `NF`, `FS`, and `RS` still reset between runs.
+`Awk.eval(...)` and `Awk.script(...).execute(...)` are not concerned: each call creates its own `AVM`, so it starts without any global.
 
-If you need to carry that retained global bank into another `AVM` instance, serialize `avm.snapshotPersistentMemory()` and later restore it with `restorePersistentMemory(...)` before the next `executePersistingGlobals(...)` call.
+> [!IMPORTANT]
+> A host that reuses one `AVM` for unrelated evaluations must call `clearGlobals()` between them, or a variable that one expression assigns is visible to the next. It is cheap: the next run of the same script reuses its global slots.
+
+This is what lets a host run a program once over a text, then evaluate many small expressions that read what the program extracted:
+
+```java
+Awk awk = new Awk();
+AwkProgram prepare = awk.compile(
+        "/^Name: / { name = $2 }\n"
+        + "/^T / { temp[$2] = $3 }");
+AwkExpression label = awk.compileExpression("name \" \" temp[$1]");
+AwkExpression doubled = awk.compileExpression("temp[$1] * 2");
+
+try (AVM avm = awk.createAvm()) {
+    avm.setAwkSink(new AppendableAwkSink(new StringBuilder(), Locale.US));
+    // once: "Name: srv", "T cpu 40", "T disk 31"
+    avm.execute(prepare, textSource);
+
+    // then once per row of a table
+    Object first = avm.eval(label, cpuRow);    // "srv 40"
+    Object second = avm.eval(doubled, diskRow); // 62
+
+    // before the next text
+    avm.clearGlobals();
+}
+```
+
+- A script reads the globals by name, also through `SYMTAB`. A name that it uses and that no run has set is uninitialized, as in any AWK script.
+- What a script assigns stays: `count++` or `(seen[$1] = 1)` is visible to the next evaluation and to the next execution, also when the script exits or fails after the assignment.
+- A variable of `AwkSettings.putVariable()` is the initial value of the global of the same name: it is assigned the first time a script uses that global, and again after `clearGlobals()`. It does not replace what a script has assigned since, a blank included.
+- The per-call overrides of `eval(expression, source, overrides)` and `execute(program, source, arguments, overrides)` are assigned before the run, and stay like any other assignment.
+- The special variables (`NR`, `NF`, `FS`, `RSTART`, ...) start from their defaults at each `execute(...)` and each `eval(expression, source)`. `ARGV`, `ARGC`, `ENVIRON`, `SYMTAB` and `FUNCTAB` are not kept either.
+- The globals are not copied from one script to the next. A script that runs again goes on with its own slots; another script only binds the variables that it uses, so the cost of an evaluation does not depend on how many globals the program left. An array is the same object for the program, for every expression, and for `getVariable(...)`.
+- `avm.getVariable(name)` reads a global by name, and `avm.assignVariable(name, value)` changes it, also between two runs.
+
+`executePersistingGlobals(...)` and `clearPersistentGlobals()` are deprecated: every execution keeps the globals now, so they do the same as `execute(...)` and `clearGlobals()`.
+
+To carry the globals into another `AVM` instance, serialize `avm.snapshotPersistentMemory()` and restore it there with `restorePersistentMemory(...)`. A global that has a settings-level variable of the same name is not restored: that variable is its initial value, as `-v` wins over the persistent memory on the command line.
 
 ## Why Stateful Eval Is Powerful and Dangerous
 
@@ -86,6 +127,8 @@ try (AVM avm = awk.prepareEval("alpha beta")) {
 ```
 
 That second evaluation can see `RSTART` and `RLENGTH` produced by the first one because both expressions run inside the same mutable runtime.
+
+The same holds for the global variables, which an `AVM` keeps until `clearGlobals()`: `(n = $1)` in one expression is an `n` that the next expression reads.
 
 ## Strict Numbers
 

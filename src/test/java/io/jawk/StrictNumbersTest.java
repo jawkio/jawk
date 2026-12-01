@@ -786,6 +786,8 @@ public class StrictNumbersTest {
 		AwkExpression counter = awk.compileExpression("++n + $1");
 		try (AVM avm = awk.createAvm()) {
 			for (String record : Arrays.asList(RECORD, "5;", "0.5;;x")) {
+				// n starts anew for each record
+				avm.clearGlobals();
 				assertTrue(avm.prepareForEval(record));
 				try {
 					avm.eval(refused);
@@ -845,6 +847,8 @@ public class StrictNumbersTest {
 					assertEquals(used, e.getValue());
 				}
 			}
+			// total is not passed, and is no longer there from the previous evaluations
+			avm.clearGlobals();
 			try {
 				avm.eval(ratio, new RecordSource(""), variables("50", null));
 				fail("A variable that is not passed must be refused");

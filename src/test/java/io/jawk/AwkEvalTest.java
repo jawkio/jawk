@@ -350,18 +350,18 @@ public class AwkEvalTest {
 	}
 
 	@Test
-	public void testPrepareEvalRejectsDifferentStatefulTupleLayoutsWithoutReprepare() throws Exception {
+	public void testPreparedEvalRunsExpressionsOfDifferentLayouts() throws Exception {
 		Awk awk = new Awk();
 		AwkExpression firstIncrement = awk.compileExpression("a++");
-		AwkExpression secondIncrement = awk.compileExpression("b++");
+		AwkExpression secondIncrement = awk.compileExpression("b++ \":\" a");
 
+		// One record, several expressions: each one reads the globals by name,
+		// whatever its own layout
 		try (AVM prepared = awk.prepareEval("alpha beta")) {
 			assertEquals(0.0, JRT.toDouble(prepared.eval(firstIncrement)), 0.0);
-			AwkRuntimeException thrown = assertThrows(AwkRuntimeException.class, () -> prepared.eval(secondIncrement));
-			assertTrue(thrown.getCause() instanceof IllegalStateException);
-			assertEquals(
-					"AVM globals are already initialized for a different eval layout. Call prepareForEval(...) first.",
-					thrown.getCause().getMessage());
+			assertEquals("0:1", prepared.eval(secondIncrement));
+			assertEquals(1.0, JRT.toDouble(prepared.eval(firstIncrement)), 0.0);
+			assertEquals("1:2", prepared.eval(secondIncrement));
 		}
 	}
 
@@ -503,7 +503,7 @@ public class AwkEvalTest {
 	}
 
 	@Test
-	public void testVariableOverridesDoNotLeakAcrossReusedAvmEvalCalls() throws Exception {
+	public void testVariableOverridesStayUntilGlobalsAreCleared() throws Exception {
 		Awk awk = new Awk();
 		AwkExpression expression = awk.compileExpression("x == \"\"");
 		AVM avm = new AVM(new AwkSettings(), Collections.emptyMap());
@@ -514,6 +514,9 @@ public class AwkEvalTest {
 						expression,
 						new SingleRecordInputSource((String) null),
 						Collections.<String, Object>singletonMap("x", "set")));
+		// an override is an assignment: a reused AVM keeps it
+		assertEquals(0, avm.eval(expression, new SingleRecordInputSource((String) null)));
+		avm.clearGlobals();
 		assertEquals(1, avm.eval(expression, new SingleRecordInputSource((String) null)));
 	}
 

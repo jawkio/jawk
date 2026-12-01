@@ -13,6 +13,7 @@ Jawk separates compilation from execution. That gives you a small convenience AP
 | One expression, many records | `AwkExpression` + `eval(...)` | Pay the compile cost once |
 | One full script, many runs | `AwkProgram` + `script(program).execute(...)` | Reuse the compiled program |
 | One record, many expressions | `AVM.prepareForEval(...)` + `eval(...)` | Bind the record once |
+| One program, then many expressions on what it extracted | `AVM.execute(...)` + `eval(...)` | An `AVM` keeps its globals: the expressions read those of the program ([details](java-advanced.html#an-avm-keeps-its-global-variables)) |
 
 ## Simple Expression Evaluation
 

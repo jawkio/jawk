@@ -467,6 +467,22 @@ public class JRT {
 	}
 
 	/**
+	 * Returns whether the name is a JRT-managed special variable in the given
+	 * mode. Most special variables (NR, FS, FILENAME, ...) always are. The
+	 * gawk-only ERRNO and ARGIND are special outside POSIX mode only: with
+	 * {@code --posix} they are ordinary global variables, exactly like
+	 * {@code gawk --posix} treats them.
+	 *
+	 * @param name variable name to inspect
+	 * @param posix whether the script is in POSIX mode
+	 * @return {@code true} when reads and writes of the variable go through
+	 *         the JRT instead of a global slot
+	 */
+	public static boolean isJrtManagedSpecialVariable(String name, boolean posix) {
+		return isJrtManagedSpecialVariable(name) && !(posix && isGawkOnlySpecialVariable(name));
+	}
+
+	/**
 	 * Returns whether the name is a gawk-only special variable that POSIX
 	 * mode treats as an ordinary identifier, like {@code gawk --posix} does.
 	 * Shared by the parser and the interpreter so both stay in sync.

@@ -27,6 +27,8 @@
 	// JMH modes in which a lower score is better (time per operation)
 	var LOWER_IS_BETTER = { avgt: true, sample: true, ss: true };
 	var ALLOCATION_METRIC = 'gc.alloc.rate.norm';
+	// a change beyond the error margins and at least this large is highlighted
+	var MAJOR_CHANGE = 0.10;
 
 	function toNumber(value) {
 		// JMH writes NaN and infinities as strings
@@ -211,12 +213,26 @@
 			return (percent > 0 ? '+' : '') + percent.toFixed(1) + '%';
 		};
 
+		$ctrl.changeClass = function(row) {
+			var major = row.change !== null && Math.abs(row.change) >= MAJOR_CHANGE;
+			switch (row.verdict) {
+			case 'better':
+				return major ? 'bg-success text-success' : 'text-success';
+			case 'worse':
+				return major ? 'bg-danger text-danger' : 'text-danger';
+			default:
+				return 'text-muted';
+			}
+		};
+
 		$ctrl.changeTitle = function(row) {
 			switch (row.verdict) {
 			case 'better':
-				return 'Better than the baseline, beyond the error margins';
+				return 'Better than the baseline, beyond the error margins' +
+					(Math.abs(row.change) >= MAJOR_CHANGE ? ', by ' + Math.round(MAJOR_CHANGE * 100) + '% or more' : '');
 			case 'worse':
-				return 'Worse than the baseline, beyond the error margins';
+				return 'Worse than the baseline, beyond the error margins' +
+					(Math.abs(row.change) >= MAJOR_CHANGE ? ', by ' + Math.round(MAJOR_CHANGE * 100) + '% or more' : '');
 			case 'same':
 				return 'Within the error margins of the baseline';
 			case 'unknown':

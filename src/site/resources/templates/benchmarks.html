@@ -74,17 +74,24 @@
       <table class="table table-striped table-condensed benchmark-table">
         <thead>
           <tr>
-            <th>Benchmark</th>
-            <th>Params</th>
-            <th>Mode</th>
-            <th class="benchmark-number">Score</th>
-            <th class="benchmark-number">Error</th>
-            <th class="benchmark-number" ng-if="$ctrl.baselineRelease">{{$ctrl.baselineRelease.version}}</th>
-            <th class="benchmark-number" ng-if="$ctrl.baselineRelease">Change</th>
-            <th>Units</th>
+            <th rowspan="2">Benchmark</th>
+            <th rowspan="2">Params</th>
+            <th rowspan="2">Mode</th>
+            <th class="benchmark-group" colspan="{{$ctrl.hasAllocation ? 2 : 1}}" ng-if="$ctrl.baselineRelease">
+              {{$ctrl.baselineRelease.version}} <span class="benchmark-role">(baseline)</span>
+            </th>
+            <th class="benchmark-group" colspan="{{$ctrl.hasAllocation ? 2 : 1}}">
+              {{$ctrl.selectedRelease.version}}<span class="benchmark-role" ng-if="$ctrl.baselineRelease"> (selected)</span>
+            </th>
+            <th class="benchmark-number" rowspan="2" ng-if="$ctrl.baselineRelease">Change</th>
+            <th rowspan="2">Units</th>
+            <th class="benchmark-number" rowspan="2">Forks</th>
+          </tr>
+          <tr>
+            <th class="benchmark-number" ng-if="$ctrl.baselineRelease">Score &plusmn; error</th>
+            <th class="benchmark-number" ng-if="$ctrl.baselineRelease && $ctrl.hasAllocation">B/op</th>
+            <th class="benchmark-number">Score &plusmn; error</th>
             <th class="benchmark-number" ng-if="$ctrl.hasAllocation">B/op</th>
-            <th class="benchmark-number" ng-if="$ctrl.hasAllocation && $ctrl.baselineRelease">{{$ctrl.baselineRelease.version}} B/op</th>
-            <th class="benchmark-number">Forks</th>
           </tr>
         </thead>
         <tbody>
@@ -92,18 +99,19 @@
             <td><code>{{$ctrl.shortBenchmarkName(row.benchmark)}}</code></td>
             <td><code ng-if="row.params">{{row.params}}</code></td>
             <td>{{row.mode}}</td>
-            <td class="benchmark-number">{{row.current.score | number:3}}</td>
-            <td class="benchmark-number">{{row.current.error | number:3}}</td>
             <td class="benchmark-number" ng-if="$ctrl.baselineRelease">
-              <span ng-if="row.baseline">{{row.baseline.score | number:3}} <span class="text-muted" ng-if="row.baseline.error !== null">&plusmn; {{row.baseline.error | number:3}}</span></span>
+              <span ng-if="row.baseline">{{row.baseline.score | number:3}}<span class="text-muted" ng-if="row.baseline.error !== null"> &plusmn; {{row.baseline.error | number:3}}</span></span>
             </td>
-            <td class="benchmark-number" ng-if="$ctrl.baselineRelease" title="{{$ctrl.changeTitle(row)}}"
-              ng-class="{'text-success': row.verdict === 'better', 'text-danger': row.verdict === 'worse', 'text-muted': row.verdict !== 'better' && row.verdict !== 'worse'}">
+            <td class="benchmark-number" ng-if="$ctrl.baselineRelease && $ctrl.hasAllocation">{{row.baseline.allocation | number:0}}</td>
+            <td class="benchmark-number">
+              <span ng-if="row.current">{{row.current.score | number:3}}<span class="text-muted" ng-if="row.current.error !== null"> &plusmn; {{row.current.error | number:3}}</span></span>
+            </td>
+            <td class="benchmark-number" ng-if="$ctrl.hasAllocation">{{row.current.allocation | number:0}}</td>
+            <td class="benchmark-number benchmark-change" ng-if="$ctrl.baselineRelease" title="{{$ctrl.changeTitle(row)}}"
+              ng-class="$ctrl.changeClass(row)">
               {{$ctrl.changeLabel(row)}}
             </td>
             <td>{{(row.current || row.baseline).unit}}</td>
-            <td class="benchmark-number" ng-if="$ctrl.hasAllocation">{{row.current.allocation | number:0}}</td>
-            <td class="benchmark-number" ng-if="$ctrl.hasAllocation && $ctrl.baselineRelease">{{row.baseline.allocation | number:0}}</td>
             <td class="benchmark-number">{{(row.current || row.baseline).forks}}</td>
           </tr>
         </tbody>

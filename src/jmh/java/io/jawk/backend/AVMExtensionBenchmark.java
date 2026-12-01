@@ -175,14 +175,40 @@ public class AVMExtensionBenchmark {
 	 * @param stack the depth of the caller's stack
 	 * @return the exception the evaluation threw
 	 * @throws IOException if evaluation fails otherwise
+	 * @throws RuntimeException if the evaluation fails for another reason than
+	 *         the refusal of the extension
 	 */
 	@Benchmark
 	public Object extensionThrows(CallerStack stack) throws IOException {
 		try {
 			return evalAtDepth(this.throwing, stack.depth);
 		} catch (RuntimeException e) {
+			// only the refusal of the extension is the measured outcome: any
+			// other failure must fail the benchmark, not be timed
+			if (!causedBy(e, NoValueException.class)) {
+				throw e;
+			}
 			return e;
 		}
+	}
+
+	/**
+	 * Tells whether an exception, or one of its causes, is of the given type.
+	 *
+	 * @param exception the exception thrown by the evaluation
+	 * @param type the expected type
+	 * @return {@code true} when the exception or one of its causes has the type
+	 */
+	static boolean causedBy(Throwable exception, Class<? extends Throwable> type) {
+		for (Throwable t = exception; t != null; t = t.getCause()) {
+			if (type.isInstance(t)) {
+				return true;
+			}
+			if (t.getCause() == t) {
+				break;
+			}
+		}
+		return false;
 	}
 
 	private Object evalAtDepth(AwkExpression expression, int depth) throws IOException {

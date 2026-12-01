@@ -26,6 +26,7 @@ import java.io.IOException;
 import java.util.concurrent.TimeUnit;
 import io.jawk.Awk;
 import io.jawk.AwkExpression;
+import io.jawk.jrt.AwkNumberFormatException;
 import io.jawk.util.AwkSettings;
 import org.openjdk.jmh.annotations.Benchmark;
 import org.openjdk.jmh.annotations.BenchmarkMode;
@@ -130,12 +131,19 @@ public class AVMStrictNumbersBenchmark {
 	 * @param stack the depth of the caller's stack
 	 * @return the exception the evaluation threw
 	 * @throws IOException if evaluation fails otherwise
+	 * @throws RuntimeException if the evaluation fails for another reason than
+	 *         the refusal by strict numbers
 	 */
 	@Benchmark
 	public Object refusedValue(CallerStack stack) throws IOException {
 		try {
 			return evalAtDepth(stack.depth);
 		} catch (RuntimeException e) {
+			// only the refusal by strict numbers is the measured outcome: any
+			// other failure must fail the benchmark, not be timed
+			if (!AVMExtensionBenchmark.causedBy(e, AwkNumberFormatException.class)) {
+				throw e;
+			}
 			return e;
 		}
 	}

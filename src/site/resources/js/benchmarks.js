@@ -79,15 +79,19 @@
 	}
 
 	/*
-	 * The JMH settings that change what a score measures, e.g.
-	 * "2 forks, warmup 2 × 500 ms, measurement 3 × 500 ms, JVM -Xmx1g".
+	 * The JMH settings that change what a score measures, e.g. "JMH 1.37,
+	 * OpenJDK 64-Bit Server VM 21.0.5+11, 2 forks, warmup 2 × 500 ms,
+	 * measurement 3 × 500 ms, JVM -Xmx1g".
 	 */
 	function settingsLabel(result) {
 		function iterations(count, time, batchSize) {
 			return count + ' \u00d7 ' + time + (batchSize && batchSize !== 1 ? ' (batch ' + batchSize + ')' : '');
 		}
 		var options = jvmOptions(result);
-		return result.forks + ' forks, warmup ' +
+		// the harness and the forked JVM (which @Fork(jvm) can choose), not its
+		// path, which differs between runners for the same JVM
+		return 'JMH ' + result.jmhVersion + ', ' + [result.vmName, result.vmVersion].filter(Boolean).join(' ') + ', ' +
+			result.forks + ' forks, warmup ' +
 			iterations(result.warmupIterations, result.warmupTime, result.warmupBatchSize) + ', measurement ' +
 			iterations(result.measurementIterations, result.measurementTime, result.measurementBatchSize) +
 			(options ? ', JVM ' + options : '');

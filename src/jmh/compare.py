@@ -35,10 +35,21 @@ what they measured (7.3.00.json, main.json).
 """
 
 import json
+import math
 import os
 import sys
 
 ALLOC_METRIC = "gc.alloc.rate.norm"
+
+
+def to_float(value):
+    """Returns a metric as a float: JMH writes NaN and infinities as strings."""
+    if value is None:
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return float("nan")
 
 
 def load(path):
@@ -54,18 +65,18 @@ def load(path):
         primary = run["primaryMetric"]
         alloc = (run.get("secondaryMetrics") or {}).get(ALLOC_METRIC)
         results[(name, params)] = (
-            primary["score"],
-            primary.get("scoreError"),
+            to_float(primary["score"]),
+            to_float(primary.get("scoreError")),
             primary["scoreUnit"],
-            alloc["score"] if alloc else None,
+            to_float(alloc["score"]) if alloc else None,
         )
     return results
 
 
 def number(value):
     """Formats a score with three significant digits, at least."""
-    if value is None or value != value:  # None or NaN
-        return "?"
+    if value is None or not math.isfinite(value):
+        return "?" if value is None or value != value else str(value)
     if abs(value) >= 100:
         return f"{value:,.0f}"
     return f"{value:.3g}"
@@ -101,10 +112,10 @@ def main(paths):
             if value is None:
                 row.append("-")
             else:
-                error = f" ± {number(value[1])}" if value[1] == value[1] and value[1] is not None else ""
+                error = "" if value[1] is None or value[1] != value[1] else f" ± {number(value[1])}"
                 row.append(number(value[0]) + error)
             if index > 0:
-                if value is None or base is None or not base[0]:
+                if value is None or base is None or not base[0] or not math.isfinite(base[0]):
                     row.append("-")
                 else:
                     row.append(f"{value[0] / base[0]:.2f}")

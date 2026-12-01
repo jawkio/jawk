@@ -59,6 +59,7 @@ import org.openjdk.jmh.annotations.Warmup;
 @State(Scope.Thread)
 public class AwkExpressionShapeBenchmark {
 
+	private AwkExpression constant;
 	private AwkExpression field;
 	private AwkExpression arithmetic;
 
@@ -70,8 +71,20 @@ public class AwkExpressionShapeBenchmark {
 	@Setup(Level.Trial)
 	public void setup() throws IOException {
 		Awk awk = new Awk();
+		this.constant = awk.compileExpression("\"enclosure\"");
 		this.field = awk.compileExpression("$3");
 		this.arithmetic = awk.compileExpression("$2 / $3 * 100");
+	}
+
+	/**
+	 * Measures the classification of a constant ({@code "enclosure"}), and the
+	 * read of its value, as a host that skips its evaluation does.
+	 *
+	 * @return the value of the constant
+	 */
+	@Benchmark
+	public Object classifyConstant() {
+		return this.constant.isConstant() ? this.constant.getConstantValue() : null;
 	}
 
 	/**

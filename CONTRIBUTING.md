@@ -50,7 +50,7 @@ The expression-evaluation path of an embedding host is covered by:
 | `AVMGlobalsBenchmark` | Expressions with different variables alternating on one `AVM`, with and without clearing the globals, and expressions that read the scalar and the array a program left (with 0 or 200 other globals) |
 | `AVMExtensionBenchmark` | An extension function call, and an extension that throws to mean "no value", with 0 or 60 frames on the caller's stack |
 | `AVMStrictNumbersBenchmark` | Strict numbers: an accepted value, and a refused `N/A` with 0 or 60 frames on the caller's stack (after 7.3.00 only) |
-| `AwkExpressionShapeBenchmark` | The cost of `isConstant()` and `getFieldIndex()` (after 7.3.00 only) |
+| `AwkExpressionShapeBenchmark` | The cost of `isConstant()`, `getConstantValue()` and `getFieldIndex()` on a constant, a field and an arithmetic expression (after 7.3.00 only) |
 
 Each benchmark has a `@State(Scope.Thread)`: add `-t 16` to measure 16 threads, each with its own `AVM`.
 

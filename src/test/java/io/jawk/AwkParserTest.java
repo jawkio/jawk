@@ -828,6 +828,67 @@ public class AwkParserTest {
 	}
 
 	@Test
+	public void testForInKeyCanBeASpecialVariable() throws Exception {
+		String[][] cases = {
+				{ "arr[1]; for (NF in arr) print NF", "1" },
+				{ "arr[5]; for (NF in arr) ; print NF", "5" },
+				{ "arr[7]; for (NR in arr) print NR", "7" },
+				{ "arr[7]; for (FNR in arr) print FNR", "7" },
+				{ "arr[\":\"]; for (FS in arr) print \"[\" FS \"]\"", "[:]" },
+				{ "arr[\":\"]; for (OFS in arr) print \"a\", \"b\"", "a:b" },
+				{ "arr[\"!\"]; for (ORS in arr) print \"a\"; printf \"\\n\"", "a!" },
+				{ "arr[\"x\"]; for (RS in arr) print \"[\" RS \"]\"", "[x]" },
+				{ "arr[\"-\"]; for (SUBSEP in arr) { x[1,2]; for (k in x) print k }", "1-2" },
+				{ "arr[\"%.2g\"]; for (CONVFMT in arr) { x = 3.14159 \"\"; print x }", "3.1" },
+				{ "arr[\"%.2g\"]; for (OFMT in arr) print 3.14159", "3.1" },
+				{ "arr[4]; for (RSTART in arr) print RSTART", "4" },
+				{ "arr[4]; for (RLENGTH in arr) print RLENGTH", "4" },
+				{ "arr[\"f\"]; for (FILENAME in arr) print FILENAME", "f" },
+				{ "arr[1]; for (IGNORECASE in arr) print IGNORECASE, (\"A\" ~ /a/)", "1 1" },
+				{ "arr[\"e\"]; for (ERRNO in arr) print ERRNO", "e" },
+				{ "arr[3]; for (ARGIND in arr) print ARGIND", "3" },
+				{ "arr[9]; for (ARGC in arr) print ARGC", "9" } };
+		for (String[] c : cases) {
+			AwkTestSupport.awkTest("The key of for-in can be a special variable (#704): " + c[0])
+					.script("BEGIN { " + c[0] + " }")
+					.expectLines(c[1])
+					.runAndAssert();
+		}
+		AwkTestSupport.awkTest("The key of for-in can be a special variable in a function (#704)")
+				.script("function f(a) { for (NF in a) print NF } BEGIN { arr[1]; f(arr) }")
+				.expectLines("1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("NF as the key of for-in rebuilds the record (#704)")
+				.script("{ arr[2] } END { for (NF in arr) print NF \": \" $0 }")
+				.stdin("a b c\n")
+				.expectLines("2: a b")
+				.runAndAssert();
+		AwkTestSupport.awkTest("OFS as the key of for-in joins the rebuilt record (#704)")
+				.script("BEGIN { arr[\":\"] } { for (OFS in arr) ; $1 = $1; print }")
+				.stdin("a b c\n")
+				.expectLines("a:b:c")
+				.runAndAssert();
+		AwkTestSupport.awkTest("FS as the key of for-in splits the next record (#704)")
+				.script("BEGIN { arr[\":\"] } { for (FS in arr) ; $0 = $0; print $1 }")
+				.stdin("a:b c\n")
+				.expectLines("a")
+				.runAndAssert();
+		AwkTestSupport.awkTest("ENVIRON cannot be the key of for-in (#704)")
+				.script("BEGIN { arr[1]; for (ENVIRON in arr) print \"body\" }")
+				.expectThrow(AwkRuntimeException.class)
+				.runAndAssert();
+		AwkTestSupport.awkTest("ARGV cannot be the key of for-in (#704)")
+				.script("BEGIN { arr[1]; for (ARGV in arr) print \"body\" }")
+				.expectThrow(AwkRuntimeException.class)
+				.runAndAssert();
+		AwkTestSupport.awkTest("NF as the target of getline rebuilds the record (#704)")
+				.script("NR == 1 { getline NF; print NF \": \" $0 }")
+				.stdin("a b c\n2\n")
+				.expectLines("2: a b")
+				.runAndAssert();
+	}
+
+	@Test
 	public void testGron() throws Exception {
 		AwkTestSupport.awkTest("gron.awk must not trigger any parser exception")
 				.script(scriptResource("/xonixx/gron.awk"))
@@ -2482,6 +2543,7 @@ public class AwkParserTest {
 				"1 && 1 in x = 2",
 				"1 < x y = 2",
 				"1 < 2 < x = 2",
+				"1 < x = 2 < 3 < 4",
 				"1 == 2 != x = 1",
 				"1 && (x) = 2",
 				"1 < (x) = 2",
@@ -2495,6 +2557,60 @@ public class AwkParserTest {
 					.expectThrow(RuntimeException.class)
 					.runAndAssert();
 		}
+	}
+
+	@Test
+	public void testComparisonsAreNotAssociative() throws Exception {
+		String[] refused = {
+				"1 < 2 < 3",
+				"3 > 2 > 1",
+				"3 >= 2 >= 1",
+				"1 <= 2 <= 3",
+				"1 == 1 == 1",
+				"2 == 2 != 0",
+				"1 < 2 == 1",
+				"\"a\" ~ 1 < 2 < 3",
+				"\"x\" in a < 2 < 3" };
+		for (String expression : refused) {
+			AwkTestSupport.awkTest("A chain of comparisons is refused (#709): " + expression)
+					.script("BEGIN { x = " + expression + "; print x }")
+					.expectThrow(ParserException.class)
+					.runAndAssert();
+		}
+		AwkTestSupport.awkTest("A chain of comparisons is refused in a condition (#709)")
+				.script("BEGIN { if (1 < 2 < 3) print \"yes\"; else print \"no\" }")
+				.expectThrow(ParserException.class)
+				.runAndAssert();
+		AwkTestSupport.awkTest("Parentheses group a chain of comparisons either way (#709)")
+				.script("BEGIN { print (1 < 2) < 3, 1 < (2 < 3), (2 == 2) != 0 }")
+				.expectLines("1 0 1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A comparison next to a match is not a chain (#709)")
+				.script("BEGIN { print 1 < 2 ~ 1, \"1\" ~ 1 < 2 }")
+				.expectLines("1 1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("A comparison after a redirected print is not a chain (#709)")
+				.script("BEGIN { print 1 < 2 > \"/dev/stdout\" }")
+				.expectLines("1")
+				.runAndAssert();
+	}
+
+	@Test
+	public void testMatchesGroupToTheLeft() throws Exception {
+		AwkTestSupport.awkTest("A chain of matches is grouped to the left (#710)")
+				.script(
+						"BEGIN { print \"a\" ~ \"a\" ~ 1, \"a\" ~ \"b\" ~ 0, \"a\" ~ \"a\" !~ 0, "
+								+ "\"ab\" ~ \"b\" ~ \"^1$\", \"a\" !~ \"b\" ~ 1 }")
+				.expectLines("1 1 1 1 1")
+				.runAndAssert();
+		AwkTestSupport.awkTest("Parentheses group a chain of matches either way (#710)")
+				.script("BEGIN { print (\"a\" ~ \"a\") ~ 1, \"a\" ~ (\"a\" ~ 1) }")
+				.expectLines("1 0")
+				.runAndAssert();
+		AwkTestSupport.awkTest("The right operand of the second match of a chain can be an assignment (#710)")
+				.script("BEGIN { z = \"a\" ~ \"a\" ~ x = 1; print z, x }")
+				.expectLines("1 1")
+				.runAndAssert();
 	}
 
 	@Test

@@ -1862,8 +1862,8 @@ public class AwkParser {
 		while (token == Token.KW_IN) {
 			lexer();
 			result = new InExpressionAst(result, IN_ARRAY_OPERAND());
-			result = COMPARISON_TAIL(result, allowComparison, allowMultidimIndices, false);
-			result = MATCHING_TAIL(result, allowComparison, allowMultidimIndices, false);
+			result = COMPARISON_TAIL(result, allowComparison, allowMultidimIndices);
+			result = MATCHING_TAIL(result, allowComparison, allowMultidimIndices);
 		}
 		return result;
 	}
@@ -1880,52 +1880,38 @@ public class AwkParser {
 
 	// MATCHING_EXPRESSION = COMPARISON_EXPRESSION [ MATCHING_TAIL ]
 	private AST MATCHING_EXPRESSION(AST left, boolean allowComparison, boolean allowMultidimIndices) throws IOException {
-		return MATCHING_EXPRESSION(left, allowComparison, allowMultidimIndices, false);
-	}
-
-	// chained is true for the right operand of a match: the right operand of
-	// the second match of "a" ~ "b" ~ x is not taken as an assignment, since
-	// this production groups the chain as "a" ~ ("b" ~ x), where gawk reads
-	// ("a" ~ "b") ~ x
-	private AST MATCHING_EXPRESSION(AST left, boolean allowComparison, boolean allowMultidimIndices, boolean chained)
-			throws IOException {
 		AST result = COMPARISON_EXPRESSION(left, allowComparison, allowMultidimIndices);
-		return MATCHING_TAIL(result, allowComparison, allowMultidimIndices, chained);
+		return MATCHING_TAIL(result, allowComparison, allowMultidimIndices);
 	}
 
-	// MATCHING_TAIL = (~,!~) MATCHING_EXPRESSION
-	// chained is the one of the MATCHING_EXPRESSION that this tail ends, and
-	// false after "in", whose result starts a match of its own
-	private AST MATCHING_TAIL(AST left, boolean allowComparison, boolean allowMultidimIndices, boolean chained)
-			throws IOException {
+	// MATCHING_TAIL = { (~,!~) COMPARISON_EXPRESSION }
+	// A chain of matches is grouped to the left, as in gawk and mawk:
+	// "a" ~ "a" ~ 1 is ("a" ~ "a") ~ 1
+	private AST MATCHING_TAIL(AST left, boolean allowComparison, boolean allowMultidimIndices) throws IOException {
 		AST result = left;
 		while (token == Token.MATCHES || token == Token.NOT_MATCHES) {
 			Token op = token;
 			String txt = text.toString();
 			lexer();
 			boolean startsWithGroup = token == Token.OPEN_PAREN;
-			AST rhs = MATCHING_EXPRESSION(null, allowComparison, allowMultidimIndices, true);
-			if (!chained) {
-				rhs = rightOperandAssignment(startsWithGroup, rhs, allowComparison);
-			}
+			AST rhs = COMPARISON_EXPRESSION(null, allowComparison, allowMultidimIndices);
+			rhs = rightOperandAssignment(startsWithGroup, rhs, allowComparison);
 			result = new ComparisonExpressionAst(result, op, txt, rhs);
 		}
 		return result;
 	}
 
-	// COMPARISON_EXPRESSION = CONCAT_EXPRESSION { | GETLINE_EXPRESSION ... } [ COMPARISON_TAIL ]
+	// COMPARISON_EXPRESSION = COMPARISON_OPERAND [ COMPARISON_TAIL ]
 	// allowComparison is set false when within a print/printf statement;
 	// all other times it is set true
 	private AST COMPARISON_EXPRESSION(AST left, boolean allowComparison, boolean allowMultidimIndices)
 			throws IOException {
-		return COMPARISON_EXPRESSION(left, allowComparison, allowMultidimIndices, false);
+		AST result = COMPARISON_OPERAND(left, allowComparison, allowMultidimIndices);
+		return COMPARISON_TAIL(result, allowComparison, allowMultidimIndices);
 	}
 
-	// chained is true for the right operand of a comparison: a comparison is
-	// not associative in gawk, which refuses 1 < 2 < x = 2, so the right operand
-	// of the second comparison of a chain is not taken as an assignment
-	private AST COMPARISON_EXPRESSION(AST left, boolean allowComparison, boolean allowMultidimIndices, boolean chained)
-			throws IOException {
+	// COMPARISON_OPERAND = CONCAT_EXPRESSION { | GETLINE_EXPRESSION ... }
+	private AST COMPARISON_OPERAND(AST left, boolean allowComparison, boolean allowMultidimIndices) throws IOException {
 		AST result = CONCAT_EXPRESSION(left, allowComparison, allowMultidimIndices);
 		while (allowComparison && token == Token.PIPE) {
 			lexer();
@@ -1936,31 +1922,37 @@ public class AwkParser {
 			AST getline = GETLINE_EXPRESSION(result, allowComparison);
 			result = CONCAT_EXPRESSION(getline, allowComparison, allowMultidimIndices);
 		}
-		return COMPARISON_TAIL(result, allowComparison, allowMultidimIndices, chained);
+		return result;
 	}
 
-	// COMPARISON_TAIL = (==,>,>=,<,<=,!=) COMPARISON_EXPRESSION
-	// chained is the one of the COMPARISON_EXPRESSION that this tail ends, and
-	// false after "in", whose result starts a comparison of its own
-	private AST COMPARISON_TAIL(AST left, boolean allowComparison, boolean allowMultidimIndices, boolean chained)
-			throws IOException {
-		if (token == Token.EQ
+	private boolean isComparisonOperator(boolean allowComparison) {
+		return token == Token.EQ
 				|| token == Token.GE
 				|| token == Token.LT
 				|| token == Token.LE
 				|| token == Token.NE
-				|| (token == Token.GT && allowComparison)) {
-			Token op = token;
-			String txt = text.toString();
-			lexer();
-			boolean startsWithGroup = token == Token.OPEN_PAREN;
-			AST rhs = COMPARISON_EXPRESSION(null, allowComparison, allowMultidimIndices, true);
-			if (!chained) {
-				rhs = rightOperandAssignment(startsWithGroup, rhs, allowComparison);
-			}
-			return new ComparisonExpressionAst(left, op, txt, rhs);
+				|| (token == Token.GT && allowComparison);
+	}
+
+	// COMPARISON_TAIL = (==,>,>=,<,<=,!=) COMPARISON_OPERAND
+	// A comparison is not associative, as in gawk and POSIX: its operand cannot
+	// be another comparison without parentheses, so 1 < 2 < 3 is refused. The
+	// right operand can be an assignment, whose right-hand side is a whole
+	// expression of its own: 1 < x = 2 < 3 is 1 < (x = (2 < 3)).
+	private AST COMPARISON_TAIL(AST left, boolean allowComparison, boolean allowMultidimIndices) throws IOException {
+		if (!isComparisonOperator(allowComparison)) {
+			return left;
 		}
-		return left;
+		Token op = token;
+		String txt = text.toString();
+		lexer();
+		boolean startsWithGroup = token == Token.OPEN_PAREN;
+		AST rhs = COMPARISON_OPERAND(null, allowComparison, allowMultidimIndices);
+		if (isComparisonOperator(allowComparison)) {
+			throw parserException("A comparison cannot be the operand of another comparison: use parentheses");
+		}
+		rhs = rightOperandAssignment(startsWithGroup, rhs, allowComparison);
+		return new ComparisonExpressionAst(left, op, txt, rhs);
 	}
 
 	// CONCAT_EXPRESSION = EXPRESSION [ CONCAT_EXPRESSION ]
@@ -4286,7 +4278,7 @@ public class AwkParser {
 			tuples.dup();
 			tuples.getFirstAndRemoveFromList();
 			// assign it to the id
-			tuples.assign(((IDAst) getAst1()).offset, ((IDAst) getAst1()).isGlobal);
+			assignVariable(tuples, (IDAst) getAst1());
 			tuples.pop(); // remove the assignment result
 
 			if (getAst3() != null) {
@@ -6083,6 +6075,24 @@ public class AwkParser {
 		}
 	}
 
+	/**
+	 * Emits the tuples assigning the top of the stack to a variable, leaving
+	 * the value on the stack: a JRT-managed special variable through its
+	 * dedicated opcode, so that the assignment has its side effects (a new NF
+	 * rebuilds $0, a new RS applies to the input...), any other variable
+	 * through its slot.
+	 */
+	private void assignVariable(AwkTuples tuples, IDAst idAst) {
+		if (isJrtManagedSpecialName(idAst.id)) {
+			assignSpecialVariable(tuples, idAst.id);
+		} else {
+			tuples.assign(idAst.offset, idAst.isGlobal);
+		}
+		if ("RS".equals(idAst.id)) {
+			tuples.applyRS();
+		}
+	}
+
 	/*
 	 * Increments or decrements a JRT-managed special variable. Specials live in
 	 * the JRT rather than in a global slot, so the slot-based INC/DEC opcodes
@@ -6297,11 +6307,7 @@ public class AwkParser {
 				// stack still has the input, to be popped below...
 				// (all assignment results are placed on the stack)
 			} else if (getAst2() instanceof IDAst) {
-				IDAst idAst = (IDAst) getAst2();
-				tuples.assign(idAst.offset, idAst.isGlobal);
-				if (idAst.id.equals("RS")) {
-					tuples.applyRS();
-				}
+				assignVariable(tuples, (IDAst) getAst2());
 			} else if (getAst2() instanceof ArrayReferenceAst) {
 				ArrayReferenceAst arr = (ArrayReferenceAst) getAst2();
 				if (arr.getAst1() instanceof IDAst) {

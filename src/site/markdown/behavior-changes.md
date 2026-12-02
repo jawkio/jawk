@@ -20,6 +20,21 @@ released version automatically via .github/scripts/stamp-behavior-changes.sh.
 
 ## Unreleased
 
+- A special variable (`NF`, `NR`, `FS`, `OFS`, `RS`, `SUBSEP`, `CONVFMT`...) used as the key of
+  `for (key in array)` or as the target of `getline var` now takes the value, with the side
+  effects of an assignment, as in gawk: `for (NF in arr)` rebuilds `$0`, `for (OFS in arr)`
+  changes the output separator, `getline NF` sets the number of fields. The value used to land in
+  a hidden variable, and the special variable kept its previous value
+  ([#704](https://github.com/jawkio/jawk/issues/704)).
+- Jawk now refuses a chain of comparisons without parentheses, as gawk and POSIX do:
+  `1 < 2 < 3`, `1 == 1 == 1` and `1 < 2 == 1` are syntax errors. They used to be accepted and
+  grouped to the right, as `1 < (2 < 3)`, where mawk groups them to the left. `(1 < 2) < 3` and
+  `1 < (2 < 3)` keep working, and so does a comparison next to a match, as in `1 < 2 ~ 1`
+  ([#709](https://github.com/jawkio/jawk/issues/709)).
+- A chain of `~` and `!~` is now grouped to the left, as in gawk and mawk: `"a" ~ "a" ~ 1` is
+  `("a" ~ "a") ~ 1`, which is `1`. It used to be grouped to the right and give `0`. The right
+  operand of the second match can now be an assignment, as in `z = "a" ~ "a" ~ x = 1`, which used
+  to be refused ([#710](https://github.com/jawkio/jawk/issues/710)).
 - A reused `AVM` now keeps its user-defined global variables from one `execute()` or `eval()`
   to the next, until `clearGlobals()`. A program or an expression reads by name, scalars and
   arrays, what the previous ones left, without copying them, and what it assigns stays: a host

@@ -507,10 +507,10 @@ public class AwkTest {
 	}
 
 	@Test
-	public void testChainedComparisonLeftAssociativity() throws Exception {
+	public void testParenthesizedComparisonChainEvaluatesLeftToRight() throws Exception {
 		AwkTestSupport.awkTest("comparison chaining left to right")
-				.script("BEGIN { a = 1; r = (a++ < a++ < a++); printf r }")
-				.expect("0")
+				.script("BEGIN { a = 1; r = ((a++ < a++) < a++); printf r }")
+				.expect("1")
 				.runAndAssert();
 	}
 

@@ -23,6 +23,7 @@ package io.jawk;
  */
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -31,8 +32,10 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import org.junit.Test;
+import io.jawk.backend.AVM;
 import io.jawk.ext.AbstractExtension;
 import io.jawk.ext.annotations.JawkFunction;
+import io.jawk.jrt.AwkRuntimeException;
 import io.jawk.util.AwkSettings;
 
 /**
@@ -116,5 +119,18 @@ public class SharedExtensionTest {
 			return;
 		}
 		throw new AssertionError("toAwkString() outside a run must fail");
+	}
+
+	@Test
+	public void runDoesNotStayCurrentAfterwards() throws Exception {
+		Awk awk = new Awk(Collections.singletonList(new ConvertingExtension()), new AwkSettings());
+		assertEquals("0.333333", awk.script(awk.compile("BEGIN { printf \"%s\", text(1/3) }")).execute());
+		assertNull(AVM.current());
+		try {
+			awk.script(awk.compile("BEGIN { text(1/3); f = \"nope\"; @f() }")).execute();
+			throw new AssertionError("calling an undefined function must fail");
+		} catch (AwkRuntimeException expected) {
+			assertNull(AVM.current());
+		}
 	}
 }

@@ -52,6 +52,11 @@ released version automatically via .github/scripts/stamp-behavior-changes.sh.
     an `ArrayIndexOutOfBoundsException`), and `assignVariable()` then changes the restored
     global of that name: it used to set a settings-level variable instead
     ([#680](https://github.com/jawkio/jawk/issues/680)).
+- An extension function is now called through a method handle, so an exception it throws is no
+  longer wrapped in an `InvocationTargetException`, whose stack trace was filled and then dropped.
+  The exception still reaches the caller as it is. A value that the Java method cannot accept (a number passed to a `String` parameter) now
+  fails with a `ClassCastException` instead of an `IllegalArgumentException`
+  ([#720](https://github.com/jawkio/jawk/issues/720)).
 - A `LexerException` now reports the line of the offending character, as gawk does: an invalid
   character, a lone `&` or a misplaced `::` on line 2 used to be reported on line 1, unless the
   error was found on the newline that ends the line (as for a string that runs to the end of its

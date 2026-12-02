@@ -26,8 +26,9 @@ import java.io.IOException;
 import java.io.ObjectInputStream;
 import java.io.Serializable;
 import java.lang.annotation.Annotation;
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
 import java.lang.reflect.Array;
-import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Parameter;
 import java.util.ArrayList;
@@ -65,7 +66,14 @@ public final class ExtensionFunction implements Serializable {
 
 	/** Java parameter types of the extension method. */
 	private final Class<?>[] parameterTypes;
-	private transient Method method;
+
+	/**
+	 * Calls the method as {@code (Object target, Object[] args) -> Object}. A
+	 * method handle throws the exception of the method as it is, where
+	 * {@link Method#invoke} would wrap it in an exception that fills a stack
+	 * trace (issue #720).
+	 */
+	private transient MethodHandle handle;
 
 	/** Flags describing which parameters must receive associative arrays. */
 	private final boolean[] assocArrayParameters;
@@ -104,7 +112,7 @@ public final class ExtensionFunction implements Serializable {
 		this.declaringType = resolveDeclaringType(methodParam);
 		this.methodName = methodParam.getName();
 		this.parameterTypes = methodParam.getParameterTypes();
-		this.method = prepareMethod(methodParam);
+		this.handle = prepareHandle(methodParam);
 		this.varArgs = methodParam.isVarArgs();
 		this.assocArrayParameters = inspectParameters(methodParam, methodParam.getParameters());
 		int optionalCount = scanOptionalParameterCount(methodParam, methodParam.getParameters());
@@ -214,13 +222,18 @@ public final class ExtensionFunction implements Serializable {
 		return type;
 	}
 
-	private static Method prepareMethod(Method method) {
+	private static MethodHandle prepareHandle(Method method) {
 		if (java.lang.reflect.Modifier.isStatic(method.getModifiers())) {
 			throw new IllegalStateException(
 					"@" + JawkFunction.class.getSimpleName() + " does not support static methods: " + method.toGenericString());
 		}
 		method.setAccessible(true);
-		return method;
+		try {
+			MethodHandle direct = MethodHandles.lookup().unreflect(method).asFixedArity();
+			return direct.asType(direct.type().generic()).asSpreader(Object[].class, method.getParameterCount());
+		} catch (IllegalAccessException ex) {
+			throw new IllegalStateException("Unable to access extension function method " + method.toGenericString(), ex);
+		}
 	}
 
 	/*
@@ -317,7 +330,7 @@ public final class ExtensionFunction implements Serializable {
 		in.defaultReadObject();
 		try {
 			Method resolved = declaringType.getDeclaredMethod(methodName, parameterTypes);
-			this.method = prepareMethod(resolved);
+			this.handle = prepareHandle(resolved);
 			computeAnnotationMetadata(resolved);
 		} catch (NoSuchMethodException ex) {
 			throw new IllegalStateException(
@@ -443,7 +456,7 @@ public final class ExtensionFunction implements Serializable {
 	 * @param args arguments evaluated by the interpreter
 	 * @return result of the Java invocation
 	 * @throws IllegalAwkArgumentException when the arguments violate the metadata
-	 * @throws IllegalStateException when reflection cannot invoke the method
+	 * @throws IllegalStateException when the method throws a checked exception
 	 */
 	public Object invoke(AbstractExtension target, Object[] args) {
 		Objects.requireNonNull(target, "target");
@@ -455,21 +468,16 @@ public final class ExtensionFunction implements Serializable {
 		verifyArgCount(argCount);
 		enforceAssocArrayParameters(args);
 		Object[] invocationArgs = prepareArguments(args);
+		Object result;
 		try {
-			// a returned view must not escape the call: give back its AWK array
-			return PlainValueMap.unwrap(method.invoke(target, invocationArgs));
-		} catch (IllegalAccessException ex) {
-			throw new IllegalStateException("Unable to access extension function method for keyword '" + keyword + "'", ex);
-		} catch (InvocationTargetException ex) {
-			Throwable cause = ex.getCause();
-			if (cause instanceof RuntimeException) {
-				throw (RuntimeException) cause;
-			}
-			if (cause instanceof Error) {
-				throw (Error) cause;
-			}
-			throw new IllegalStateException("Invocation of extension function '" + keyword + "' failed", cause);
+			result = (Object) handle.invokeExact((Object) target, invocationArgs);
+		} catch (RuntimeException | Error ex) {
+			throw ex;
+		} catch (Throwable ex) {
+			throw new IllegalStateException("Invocation of extension function '" + keyword + "' failed", ex);
 		}
+		// a returned view must not escape the call: give back its AWK array
+		return PlainValueMap.unwrap(result);
 	}
 
 	private Object[] prepareArguments(Object[] args) {

@@ -27,10 +27,12 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotSame;
 import static org.junit.Assert.assertTrue;
 
+import java.util.Collections;
 import org.junit.Test;
 
 import io.jawk.ext.GawkExtension;
 import io.jawk.jrt.AwkRuntimeException;
+import io.jawk.util.AwkSettings;
 
 /**
  * Behavioral tests for the default gawk compatibility extension: asort(),
@@ -1001,6 +1003,17 @@ public class GawkExtensionTest {
 		AwkTestSupport.awkTest("strftime() without arguments uses PROCINFO[\"strftime\"]")
 				.script("BEGIN { PROCINFO[\"strftime\"] = \"fixed-format\"; print strftime() }")
 				.expectLines("fixed-format")
+				.runAndAssert();
+	}
+
+	@Test
+	public void strftimeReadsSettingsProcinfoChangedThroughSymtab() throws Exception {
+		AwkSettings settings = new AwkSettings();
+		settings.putVariable("PROCINFO", Collections.singletonMap("strftime", "old"));
+		AwkTestSupport.awkTest("a settings-level array read by name is the one that SYMTAB changes")
+				.withAwk(new Awk(settings))
+				.script("BEGIN { SYMTAB[\"PROCINFO\"][\"strftime\"] = \"new\"; print strftime() }")
+				.expectLines("new")
 				.runAndAssert();
 	}
 

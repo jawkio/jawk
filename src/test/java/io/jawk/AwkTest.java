@@ -51,6 +51,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.Callable;
 import org.junit.Test;
 import io.jawk.backend.AVM;
 import io.jawk.frontend.ast.ParserException;
@@ -2228,39 +2229,54 @@ public class AwkTest {
 	}
 
 	/**
-	 * A per-call array is copied once, whether the script uses it or not
-	 * (issue #726).
+	 * An array given to the script is copied once when the script uses it,
+	 * whether it is a per-call variable (issue #726) or a settings-level one
+	 * (issue #728), and a settings-level one is not copied at all when the
+	 * script does not use it.
 	 */
 	@Test
-	public void perCallArrayIsCopiedOnce() throws Exception {
+	public void variableArrayIsCopiedOnce() throws Exception {
 		java.lang.management.ThreadMXBean bean = java.lang.management.ManagementFactory.getThreadMXBean();
 		assumeTrue(bean instanceof com.sun.management.ThreadMXBean);
 		com.sun.management.ThreadMXBean threads = (com.sun.management.ThreadMXBean) bean;
 		assumeTrue(threads.isThreadAllocatedMemorySupported() && threads.isThreadAllocatedMemoryEnabled());
-		long thread = Thread.currentThread().getId();
 
 		List<List<String>> table = new ArrayList<>();
 		for (int r = 0; r < 20_000; r++) {
 			table.add(Arrays.asList("1", "2", "3", "4", "5", "6", "7", "8", "9", "10"));
 		}
 		Map<String, Object> variables = Collections.<String, Object>singletonMap("t", table);
-		Awk awk = new Awk();
-		AwkProgram unused = awk.compile("BEGIN { x = 1 }");
-		AwkProgram used = awk.compile("BEGIN { x = t[0][0] }");
+		AwkSettings settings = new AwkSettings();
+		settings.setVariables(variables);
+		Awk perCall = new Awk();
+		Awk settingsLevel = new Awk(settings);
+		AwkProgram unused = perCall.compile("BEGIN { x = 1 }");
+		AwkProgram used = perCall.compile("BEGIN { x = t[0][0] }");
 
-		long unusedBytes = Long.MAX_VALUE;
-		long usedBytes = Long.MAX_VALUE;
-		// the least of several runs: no JIT warm-up or stray allocation in it
+		long perCallUnused = leastAllocation(threads, () -> perCall.script(unused).variables(variables).execute());
+		long perCallUsed = leastAllocation(threads, () -> perCall.script(used).variables(variables).execute());
+		long settingsUnused = leastAllocation(threads, () -> settingsLevel.script(unused).execute());
+		long settingsUsed = leastAllocation(threads, () -> settingsLevel.script(used).execute());
+
+		// one copy: a per-call array is copied whether it is used or not
+		assertTrue(perCallUsed + " bytes allocated, against " + perCallUnused, perCallUsed < perCallUnused * 1.3);
+		assertTrue(settingsUsed + " bytes allocated, against " + perCallUsed, settingsUsed < perCallUsed * 1.3);
+		// no copy
+		assertTrue(settingsUnused + " bytes allocated, against " + perCallUnused, settingsUnused < perCallUnused * 0.3);
+	}
+
+	/**
+	 * Returns the least number of bytes that the current thread allocates in
+	 * one of several runs: no JIT warm-up or stray allocation in it.
+	 */
+	private static long leastAllocation(com.sun.management.ThreadMXBean threads, Callable<?> run) throws Exception {
+		long thread = Thread.currentThread().getId();
+		long least = Long.MAX_VALUE;
 		for (int i = 0; i < 5; i++) {
 			long start = threads.getThreadAllocatedBytes(thread);
-			awk.script(unused).variables(variables).execute();
-			long middle = threads.getThreadAllocatedBytes(thread);
-			awk.script(used).variables(variables).execute();
-			long end = threads.getThreadAllocatedBytes(thread);
-			unusedBytes = Math.min(unusedBytes, middle - start);
-			usedBytes = Math.min(usedBytes, end - middle);
+			run.call();
+			least = Math.min(least, threads.getThreadAllocatedBytes(thread) - start);
 		}
-		// twice as much when the array was copied again for the script
-		assertTrue(usedBytes + " bytes allocated, against " + unusedBytes, usedBytes < unusedBytes * 1.3);
+		return least;
 	}
 }

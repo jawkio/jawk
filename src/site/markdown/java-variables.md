@@ -53,6 +53,8 @@ Awk awk = new Awk(settings);
 Object result = awk.eval("threshold");
 ```
 
+A `Map` or `List` set there is copied into an AWK array by each run that uses it, from what it holds at that time, and not at all by a run whose script does not use it. Change its contents between runs, not while one is running.
+
 Values may be scalars such as `Long`, `Double`, `String`, `Boolean`, `BigDecimal`, and `BigInteger`, or associative-array-style values such as `Map` instances (including `AssocArray`) and `List` instances.
 
 AWK has no boolean type: a `Boolean`, as a variable or inside a `Map` or `List` at any depth, becomes the number 1 or 0, as gawk's `mkbool()` returns. It prints as `1` or `0`, works in conditions and arithmetic, and `typeof()` reports `number|bool`.

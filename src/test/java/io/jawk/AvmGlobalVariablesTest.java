@@ -1045,6 +1045,27 @@ public class AvmGlobalVariablesTest {
 	 * @throws IOException when the script fails
 	 * @throws ExitException when the script exits with a code
 	 */
+	@Test
+	public void settingsArrayIsCopiedWhenRunUsesIt() throws Exception {
+		List<String> values = new ArrayList<>(Arrays.asList("a"));
+		AwkSettings settings = new AwkSettings();
+		settings.putVariable("values", values);
+		Awk awk = new Awk(settings);
+		try (AVM avm = awk.createAvm()) {
+			values.add("b");
+			assertEquals("2 b\n", run(avm, awk, "BEGIN { print length(values), values[1] }"));
+			// the run's copy stays, apart from the caller's list
+			values.add("c");
+			assertEquals("2\n", run(avm, awk, "BEGIN { print length(values) }"));
+			// without the globals, the next run copies the list again
+			avm.clearGlobals();
+			assertEquals("3\n", run(avm, awk, "BEGIN { print length(values) }"));
+			// read by name before a run uses it, it is an AWK array too
+			avm.clearGlobals();
+			assertTrue(avm.getVariable("values") instanceof AssocArray);
+		}
+	}
+
 	private static String run(AVM avm, Awk awk, String script, String... input) throws IOException, ExitException {
 		StringBuilder out = new StringBuilder();
 		avm.setAwkSink(new AppendableAwkSink(out, Locale.US));

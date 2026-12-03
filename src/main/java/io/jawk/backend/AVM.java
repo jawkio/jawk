@@ -311,7 +311,8 @@ public class AVM implements VariableManager, Closeable {
 		arguments = Collections.emptyList();
 		sortedArrayKeys = this.settings.isUseSortedArrayKeys();
 		strictNumbers = this.settings.isStrictNumbers();
-		baseInitialVariables = new HashMap<String, Object>(this.settings.getVariables());
+		// already a copy
+		baseInitialVariables = this.settings.getVariables();
 		baseSpecialVariables = JRT.copySpecialVariables(baseInitialVariables);
 		executionInitialVariables = baseInitialVariables;
 		executionSpecialVariables = baseSpecialVariables;
@@ -1011,7 +1012,7 @@ public class AVM implements VariableManager, Closeable {
 		validateVariableOverrides(overrides);
 		if (runtimeStack.getNumGlobals() == null) {
 			runtimeStack.setNumGlobals(layout);
-			applyExecutionInitialVariablesToGlobalSlots(false);
+			applyExecutionInitialVariablesToGlobalSlots(overrides, false);
 			// a per-call variable that the script does not declare stays too
 			retainVariableOverrides(overrides, false);
 			installedGlobalLayout = layout;
@@ -1036,7 +1037,7 @@ public class AVM implements VariableManager, Closeable {
 			boundFrameLayout = layout;
 		}
 		assignInitialValues(slots);
-		applyExecutionInitialVariablesToGlobalSlots(true);
+		applyExecutionInitialVariablesToGlobalSlots(overrides, true);
 		// only now: a script whose binding failed has no layout (see releaseGlobals())
 		installedGlobalLayout = layout;
 	}
@@ -1203,11 +1204,18 @@ public class AVM implements VariableManager, Closeable {
 	 * that is bound to globals that the AVM kept only gets the variables that
 	 * never persist (a host-supplied {@code ARGV} or {@code ENVIRON}): the
 	 * user-defined globals were assigned when they were bound.
+	 * <p>
+	 * A per-call variable was normalized for this run alone, in
+	 * {@link #prepareExecutionInputs(List, Map)}: it is assigned as it is. A
+	 * settings-level variable is shared by every run, which gets a copy of it.
 	 *
+	 * @param overrides the per-call variables of this run, or {@code null}
 	 * @param skipPersistentEligibleGlobals whether persistent user globals should
 	 *        be skipped by this application pass
 	 */
-	private void applyExecutionInitialVariablesToGlobalSlots(boolean skipPersistentEligibleGlobals) {
+	private void applyExecutionInitialVariablesToGlobalSlots(
+			Map<String, Object> overrides,
+			boolean skipPersistentEligibleGlobals) {
 		if (executionInitialVariables.isEmpty()) {
 			return;
 		}
@@ -1222,7 +1230,10 @@ public class AVM implements VariableManager, Closeable {
 			Integer offsetObj = globalVariableOffsets.get(key);
 			Boolean arrayObj = globalVariableArrays.get(key);
 			if (offsetObj != null) {
-				Object obj = normalizeExternalVariableValue(entry.getValue());
+				Object value = entry.getValue();
+				// identity: assignVariable() may have replaced a per-call value with
+				// a settings-level one, which is shared
+				Object obj = overrides != null && overrides.get(key) == value ? value : normalizeExternalVariableValue(value);
 				if (arrayObj.booleanValue()) {
 					if (obj instanceof Map) {
 						runtimeStack.setFilelistVariable(offsetObj.intValue(), obj);

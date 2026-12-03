@@ -1060,9 +1060,17 @@ public class AvmGlobalVariablesTest {
 			// without the globals, the next run copies the list again
 			avm.clearGlobals();
 			assertEquals("3\n", run(avm, awk, "BEGIN { print length(values) }"));
-			// read by name before a run uses it, it is an AWK array too
+			// read by name before a run uses it, it is an AWK array too, the same
+			// for each lookup, until the globals are cleared
 			avm.clearGlobals();
-			assertTrue(avm.getVariable("values") instanceof AssocArray);
+			Object read = avm.getVariable("values");
+			assertTrue(read instanceof AssocArray);
+			assertSame(read, avm.getVariable("values"));
+			assertEquals("3\n", run(avm, awk, "BEGIN { print length(values) }"));
+			// the caller's list stays the initial value
+			values.add("d");
+			avm.clearGlobals();
+			assertEquals("4\n", run(avm, awk, "BEGIN { print length(values) }"));
 		}
 	}
 

@@ -143,9 +143,6 @@ public class AVM implements VariableManager, Closeable {
 	private List<String> arguments;
 	private boolean sortedArrayKeys;
 	private final Map<String, Object> baseInitialVariables;
-	// the settings-level variables whose value in baseInitialVariables is still
-	// the one the caller gave, not an AWK value yet (see getVariable())
-	private final Set<String> callerInitialVariables;
 	private final Map<String, Object> baseSpecialVariables;
 	private Map<String, Object> executionInitialVariables;
 	private Map<String, Object> executionSpecialVariables;
@@ -317,7 +314,6 @@ public class AVM implements VariableManager, Closeable {
 		// already a copy. Its values stay as the caller gave them: each run that
 		// assigns one to a slot normalizes it into an AWK value of its own
 		baseInitialVariables = this.settings.getVariables();
-		callerInitialVariables = new HashSet<>(baseInitialVariables.keySet());
 		baseSpecialVariables = JRT.copySpecialVariables(baseInitialVariables);
 		executionInitialVariables = baseInitialVariables;
 		executionSpecialVariables = baseSpecialVariables;
@@ -4393,15 +4389,18 @@ public class AVM implements VariableManager, Closeable {
 			return null;
 		}
 		Object value = executionInitialVariables.get(name);
-		if (callerInitialVariables.contains(name) && value == baseInitialVariables.get(name)) {
-			// a settings-level value, as the caller gave it: it becomes an AWK
-			// value, the same for the next lookups and for SYMTAB
-			value = normalizeExternalVariableValue(value);
-			baseInitialVariables.put(name, value);
-			executionInitialVariables.put(name, value);
-			callerInitialVariables.remove(name);
+		if (value == null || value != baseInitialVariables.get(name)) {
+			// none, or a per-call variable: already an AWK value
+			return value;
 		}
-		return value;
+		// a settings-level value, kept as the caller gave it for the next runs:
+		// the AWK value of the name is a global, which the next lookups and SYMTAB
+		// share, until clearGlobals()
+		Object normalized = normalizeExternalVariableValue(value);
+		if (isPersistentEligibleGlobal(name)) {
+			assignNewGlobal(name, normalized);
+		}
+		return normalized;
 	}
 
 	/**
@@ -4439,7 +4438,6 @@ public class AVM implements VariableManager, Closeable {
 				return;
 			}
 			baseInitialVariables.put(name, normalized);
-			callerInitialVariables.remove(name);
 			if (executionInitialVariables != baseInitialVariables) {
 				// the view of the last run, which had per-call variables, is a copy
 				if (executionInitialVariables == pendingVariableOverrides) {

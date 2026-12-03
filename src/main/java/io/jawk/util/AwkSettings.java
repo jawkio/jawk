@@ -65,7 +65,8 @@ public class AwkSettings {
 	 * at any depth, are copied into new AWK arrays (list indexes become
 	 * zero-based {@link java.lang.Long} keys, and nested strings become numeric
 	 * strings): the caller's map or list is never modified, and the script's
-	 * writes stay in the copy.
+	 * writes stay in the copy. Each run that uses one copies it, from what it
+	 * holds at that time; a run that does not use it does not copy it.
 	 */
 	private final Map<String, Object> variables = new HashMap<String, Object>();
 
@@ -190,7 +191,8 @@ public class AwkSettings {
 	 * at any depth, are copied into new AWK arrays (list indexes become
 	 * zero-based {@link java.lang.Long} keys, and nested strings become numeric
 	 * strings): the caller's map or list is never modified, and the script's
-	 * writes stay in the copy.
+	 * writes stay in the copy. Each run that uses one copies it, from what it
+	 * holds at that time; a run that does not use it does not copy it.
 	 *
 	 * @return the variables
 	 */
@@ -225,7 +227,8 @@ public class AwkSettings {
 	 * at any depth, are copied into new AWK arrays (list indexes become
 	 * zero-based {@link java.lang.Long} keys, and nested strings become numeric
 	 * strings): the caller's map or list is never modified, and the script's
-	 * writes stay in the copy.
+	 * writes stay in the copy. Each run that uses one copies it, from what it
+	 * holds at that time; a run that does not use it does not copy it.
 	 *
 	 * @param variables the variables to set
 	 */

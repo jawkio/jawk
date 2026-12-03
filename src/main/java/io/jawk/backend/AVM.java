@@ -311,17 +311,14 @@ public class AVM implements VariableManager, Closeable {
 		arguments = Collections.emptyList();
 		sortedArrayKeys = this.settings.isUseSortedArrayKeys();
 		strictNumbers = this.settings.isStrictNumbers();
-		// already a copy
+		// already a copy. Its values stay as the caller gave them: each run that
+		// assigns one to a slot normalizes it into an AWK value of its own
 		baseInitialVariables = this.settings.getVariables();
 		baseSpecialVariables = JRT.copySpecialVariables(baseInitialVariables);
 		executionInitialVariables = baseInitialVariables;
 		executionSpecialVariables = baseSpecialVariables;
 
 		jrt = createJrt();
-		// Normalized like per-run overrides and assignVariable(), so that a
-		// settings variable the script never references (read through SYMTAB, or
-		// by an extension through getVariable()) is an AWK value too
-		baseInitialVariables.replaceAll((name, value) -> normalizeExternalVariableValue(value));
 	}
 
 	/**
@@ -1366,15 +1363,16 @@ public class AVM implements VariableManager, Closeable {
 	}
 
 	/**
-	 * Validates that a normalized seeded global value is compatible with the
-	 * compiled metadata of the current program.
+	 * Validates that a seeded global value is compatible with the compiled
+	 * metadata of the current program.
 	 *
 	 * @param name variable name to validate
-	 * @param value proposed seeded value after normalization
+	 * @param value proposed seeded value: a settings-level one is not
+	 *        normalized yet, and may be a {@link List}
 	 */
 	private void validateSeededGlobalValue(String name, Object value) {
 		Boolean arrayObj = globalVariableArrays.get(name);
-		if (Boolean.TRUE.equals(arrayObj) && !(value instanceof Map)) {
+		if (Boolean.TRUE.equals(arrayObj) && !(value instanceof Map) && !(value instanceof List)) {
 			throw new IllegalArgumentException("Cannot assign a scalar to a non-scalar variable (" + name + ").");
 		}
 	}
@@ -4386,8 +4384,23 @@ public class AVM implements VariableManager, Closeable {
 		}
 		// Variables supplied through -v or the Java API but never referenced in
 		// the script have no compiled offset; they are still observable (e.g.
-		// IGNORECASE read by the gawk extension).
-		return executionInitialVariables == null ? null : executionInitialVariables.get(name);
+		// IGNORECASE read by the gawk extension), as AWK values.
+		if (executionInitialVariables == null) {
+			return null;
+		}
+		Object value = executionInitialVariables.get(name);
+		if (value == null || value != baseInitialVariables.get(name)) {
+			// none, or a per-call variable: already an AWK value
+			return value;
+		}
+		// a settings-level value, kept as the caller gave it for the next runs:
+		// the AWK value of the name is a global, which the next lookups and SYMTAB
+		// share, until clearGlobals()
+		Object normalized = normalizeExternalVariableValue(value);
+		if (isPersistentEligibleGlobal(name)) {
+			assignNewGlobal(name, normalized);
+		}
+		return normalized;
 	}
 
 	/**

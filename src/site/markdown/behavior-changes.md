@@ -20,6 +20,11 @@ released version automatically via .github/scripts/stamp-behavior-changes.sh.
 
 ## Unreleased
 
+- A `Map` or `List` set as a variable in `AwkSettings` is now copied into an AWK array when a run
+  uses it, from what it holds at that time, and only then. It used to be copied when the `AVM`
+  was created (by every `Awk.execute()`), and copied again by the run that used it, so an `AVM`
+  reused with `createAvm()` did not see later changes to its contents
+  ([#728](https://github.com/jawkio/jawk/issues/728)).
 - A special variable (`NF`, `NR`, `FS`, `OFS`, `RS`, `SUBSEP`, `CONVFMT`...) used as the key of
   `for (key in array)` or as the target of `getline var` now takes the value, with the side
   effects of an assignment, as in gawk: `for (NF in arr)` rebuilds `$0`, `for (OFS in arr)`

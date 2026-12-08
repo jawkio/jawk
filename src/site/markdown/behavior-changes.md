@@ -20,6 +20,10 @@ released version automatically via .github/scripts/stamp-behavior-changes.sh.
 
 ## Unreleased
 
+- New `AVM.setStrictNumbers(boolean)`: strict numbers can now change between two executions or
+  evaluations of one `AVM`, so a lenient script and strict expressions can share its variables.
+  They used to be fixed by `AwkSettings.setStrictNumbers()` for the life of the `AVM`
+  ([#730](https://github.com/jawkio/jawk/issues/730)).
 - A `Map` or `List` set as a variable in `AwkSettings` is now copied into an AWK array when a run
   uses it, from what it holds at that time, and only then. It used to be copied when the `AVM`
   was created (by every `Awk.execute()`), and copied again by the run that used it, so an `AVM`

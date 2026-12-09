@@ -350,6 +350,8 @@ public class AwkSettings {
 	 * functions, {@code printf} and {@code strtonum()} are not affected.
 	 * <p>
 	 * An AVM reads this setting when it is created.
+	 * {@link io.jawk.backend.AVM#setStrictNumbers(boolean)} changes it for the
+	 * next executions and evaluations of that AVM.
 	 * </p>
 	 *
 	 * @param strictNumbers {@code true} to refuse arithmetic on a value that

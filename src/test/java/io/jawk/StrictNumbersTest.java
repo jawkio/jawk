@@ -831,6 +831,78 @@ public class StrictNumbersTest {
 	}
 
 	@Test
+	public void testStrictNumbersChangeBetweenRunsOfOneAvm() throws Exception {
+		for (boolean optimize : new boolean[] { true, false }) {
+			Awk awk = awk(false, optimize);
+			AwkProgram script = awk.compile("{ total += $2 + $3; errors = $3 } END { mean = total / NR }");
+			AwkExpression mean = awk.compileExpression("mean * 2");
+			AwkExpression errors = awk.compileExpression("errors * 2");
+			try (AVM avm = awk.createAvm()) {
+				avm.setStrictNumbers(true);
+				try {
+					avm.execute(script, new RecordSource("a;8;N/A"));
+					fail("A strict script must refuse N/A");
+				} catch (AwkNumberFormatException e) {
+					assertEquals(NOT_A_NUMBER, e.getValue());
+				}
+
+				// A lenient script, then strict expressions on what it left
+				avm.clearGlobals();
+				avm.setStrictNumbers(false);
+				avm.execute(script, new RecordSource("a;8;N/A"));
+				avm.setStrictNumbers(true);
+				assertEquals(16L, avm.eval(mean));
+				try {
+					avm.eval(errors);
+					fail("A strict expression must refuse N/A");
+				} catch (AwkNumberFormatException e) {
+					assertEquals(NOT_A_NUMBER, e.getValue());
+				}
+				avm.setStrictNumbers(false);
+				assertEquals(0L, avm.eval(errors));
+			}
+		}
+	}
+
+	@Test
+	public void testStrictNumbersCannotChangeDuringARun() throws Exception {
+		Awk awk = awk(false, true);
+		try (AVM avm = awk.createAvm()) {
+			InputSource changingSource = new InputSource() {
+				@Override
+				public boolean nextRecord() {
+					avm.setStrictNumbers(true);
+					return false;
+				}
+
+				@Override
+				public String getRecordText() {
+					return null;
+				}
+
+				@Override
+				public List<String> getFields() {
+					return null;
+				}
+
+				@Override
+				public boolean isFromFilenameList() {
+					return false;
+				}
+			};
+			try {
+				avm.execute(awk.compile("{ print }"), changingSource);
+				fail("The strictness must not change during a run");
+			} catch (AwkRuntimeException e) {
+				assertTrue(e.getCause() instanceof IllegalStateException);
+				assertEquals("This AVM is already running a script.", e.getCause().getMessage());
+			}
+			// Still lenient, and usable
+			assertEquals(0L, avm.eval(awk.compileExpression("x * 2")));
+		}
+	}
+
+	@Test
 	public void testVariablesOfAnEvaluationBehaveLikeFields() throws Exception {
 		Awk awk = awk(true, true);
 		AwkExpression ratio = awk.compileExpression("used / total * 100");

@@ -209,7 +209,7 @@ public class AVM implements VariableManager, Closeable {
 	}
 
 	private final AwkSettings settings;
-	private final boolean strictNumbers;
+	private boolean strictNumbers;
 	private final boolean profiling;
 	private final Map<Opcode, ProfilingReport.Accumulator> tupleProfilingStats;
 	private final Map<String, ProfilingReport.Accumulator> functionProfilingStats;
@@ -666,6 +666,24 @@ public class AVM implements VariableManager, Closeable {
 		// the per-call variables of the last run went with its globals
 		pendingVariableOverrides = null;
 		executionInitialVariables = baseInitialVariables;
+	}
+
+	/**
+	 * Enables or disables strict numbers for the next executions and
+	 * evaluations of this AVM (see
+	 * {@link AwkSettings#setStrictNumbers(boolean)}). An AVM starts with the
+	 * value of its settings. One AVM can thus run a lenient script on external
+	 * data, then evaluate strict expressions against the global variables that
+	 * the script left.
+	 *
+	 * @param strictNumbers {@code true} to refuse arithmetic on a value that
+	 *        is not a number
+	 * @throws IllegalStateException when it is called from the script that this
+	 *         AVM is running (an extension function, an input source)
+	 */
+	public void setStrictNumbers(boolean strictNumbers) {
+		ensureNoScriptIsRunning();
+		this.strictNumbers = strictNumbers;
 	}
 
 	/**

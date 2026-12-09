@@ -147,7 +147,18 @@ try {
 }
 ```
 
-The setting is off by default, and an `AVM` reads it when it is created. `eval()` and `execute()` throw the [`AwkNumberFormatException`](apidocs/io/jawk/jrt/AwkNumberFormatException.html) as it is (it is an `AwkRuntimeException`), and the `Awk` or the `AVM` that threw it remains usable.
+The setting is off by default, and an `AVM` reads it when it is created. `AVM.setStrictNumbers()` changes it for the next executions and evaluations of that `AVM`, between two runs (not from an extension function or an input source of a running script). One `AVM` can thus run a lenient script on external data, then evaluate strict expressions against the variables that the script left:
+
+```java
+try (AVM avm = awk.createAvm()) {
+    avm.setStrictNumbers(false);
+    avm.execute(parser, input);         // { total += $2 } END { mean = total / NR }
+    avm.setStrictNumbers(true);
+    avm.eval(awk.compileExpression("mean * 2"));
+}
+```
+
+`eval()` and `execute()` throw the [`AwkNumberFormatException`](apidocs/io/jawk/jrt/AwkNumberFormatException.html) as it is (it is an `AwkRuntimeException`), and the `Awk` or the `AVM` that threw it remains usable.
 
 A value that is not a number is an expected outcome on external data, so the exception is cheap to throw: it has no stack trace (`getStackTrace()` is empty). Its message, `getValue()` and `getLineNumber()` tell where it comes from. Likewise, the `AwkRuntimeException` that reports the line of any other failure of a script has no stack trace of its own: `getCause()` returns the original exception, with its stack trace.
 

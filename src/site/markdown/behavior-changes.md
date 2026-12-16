@@ -20,6 +20,10 @@ released version automatically via .github/scripts/stamp-behavior-changes.sh.
 
 ## Unreleased
 
+- New `AwkRunBuilder.avm(AVM)`: `awk.script(...)` can run on an `AVM` created by
+  `awk.createAvm()`, which it neither creates nor closes, so its globals stay for the next run or
+  for `snapshotPersistentMemory()`. The builder always ran on a fresh `AVM` before
+  ([#736](https://github.com/jawkio/jawk/issues/736)).
 - New `AVM.setStrictNumbers(boolean)`: strict numbers can now change between two executions or
   evaluations of one `AVM`, so a lenient script and strict expressions can share its variables.
   They used to be fixed by `AwkSettings.setStrictNumbers()` for the life of the `AVM`

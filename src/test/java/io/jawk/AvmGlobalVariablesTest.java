@@ -1074,6 +1074,50 @@ public class AvmGlobalVariablesTest {
 		}
 	}
 
+	/**
+	 * The run builder runs on a caller-owned AVM: it keeps the globals from one
+	 * run to the next, leaves the AVM open, and a snapshot carries the globals
+	 * into another AVM.
+	 *
+	 * @throws Exception when the runs fail
+	 */
+	@Test
+	public void runBuilderKeepsGlobalsOfCallerAvm() throws Exception {
+		AwkProgram counting = AWK.compile("{ count++ } END { print count; exit 0 }");
+		Map<String, Object> globals;
+		try (AVM avm = AWK.createAvm()) {
+			assertEquals("2\n", AWK.script(counting).input("a\nb\n").avm(avm).execute());
+			assertEquals("3\n", AWK.script(counting).input("c\n").avm(avm).execute());
+			// the builder did not close the AVM
+			assertEquals("30", eval(avm, "count * 10", ""));
+			globals = avm.snapshotPersistentMemory();
+		}
+		try (AVM avm = AWK.createAvm()) {
+			avm.restorePersistentMemory(globals);
+			StringBuilder out = new StringBuilder();
+			AWK.script(counting).input(record("d")).avm(avm).execute(out);
+			assertEquals("4\n", out.toString());
+		}
+	}
+
+	/**
+	 * The run builder refuses an AVM created by another {@link Awk}, so that a
+	 * sandboxed engine cannot run on a runtime that is not sandboxed.
+	 *
+	 * @throws Exception when the AVMs cannot be closed
+	 */
+	@Test
+	public void runBuilderRejectsAvmOfAnotherAwk() throws Exception {
+		SandboxedAwk sandboxed = new SandboxedAwk();
+		try (AVM other = new Awk().createAvm(); AVM notSandboxed = new AVM(sandboxed.getSettings(), null)) {
+			assertThrows(IllegalArgumentException.class, () -> AWK.script("BEGIN {}").avm(other));
+			assertThrows(IllegalArgumentException.class, () -> sandboxed.script("BEGIN {}").avm(notSandboxed));
+		}
+		try (AVM own = sandboxed.createAvm()) {
+			assertEquals("ok\n", sandboxed.script("BEGIN { print \"ok\" }").avm(own).execute());
+		}
+	}
+
 	private static String run(AVM avm, Awk awk, String script, String... input) throws IOException, ExitException {
 		StringBuilder out = new StringBuilder();
 		avm.setAwkSink(new AppendableAwkSink(out, Locale.US));

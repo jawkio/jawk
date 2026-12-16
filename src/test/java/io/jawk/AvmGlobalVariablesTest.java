@@ -30,7 +30,9 @@ import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -41,6 +43,7 @@ import java.util.Locale;
 import java.util.Map;
 import org.junit.Test;
 import io.jawk.backend.AVM;
+import io.jawk.ext.JawkExtension;
 import io.jawk.jrt.AppendableAwkSink;
 import io.jawk.jrt.AssocArray;
 import io.jawk.jrt.AwkRuntimeException;
@@ -1072,6 +1075,89 @@ public class AvmGlobalVariablesTest {
 			avm.clearGlobals();
 			assertEquals("4\n", run(avm, awk, "BEGIN { print length(values) }"));
 		}
+	}
+
+	/**
+	 * The run builder runs on a caller-owned AVM: it keeps the globals from one
+	 * run to the next, leaves the AVM open, and a snapshot carries the globals
+	 * into another AVM.
+	 *
+	 * @throws Exception when the runs fail
+	 */
+	@Test
+	public void runBuilderKeepsGlobalsOfCallerAvm() throws Exception {
+		AwkProgram counting = AWK.compile("{ count++ } END { print count; exit 0 }");
+		Map<String, Object> globals;
+		try (AVM avm = AWK.createAvm()) {
+			assertEquals("2\n", AWK.script(counting).input("a\nb\n").avm(avm).execute());
+			assertEquals("3\n", AWK.script(counting).input("c\n").avm(avm).execute());
+			// the builder did not close the AVM
+			assertEquals("30", eval(avm, "count * 10", ""));
+			globals = avm.snapshotPersistentMemory();
+		}
+		try (AVM avm = AWK.createAvm()) {
+			avm.restorePersistentMemory(globals);
+			StringBuilder out = new StringBuilder();
+			AWK.script(counting).input(record("d")).avm(avm).execute(out);
+			assertEquals("4\n", out.toString());
+		}
+	}
+
+	/**
+	 * The run builder refuses an AVM created by another {@link Awk}, so that a
+	 * sandboxed engine cannot run on a runtime that is not sandboxed.
+	 *
+	 * @throws Exception when the AVMs cannot be closed
+	 */
+	@Test
+	public void runBuilderRejectsAvmOfAnotherAwk() throws Exception {
+		SandboxedAwk sandboxed = new SandboxedAwk();
+		AwkSettings shared = new AwkSettings();
+		Awk withGawk = new Awk(shared);
+		try (
+				AVM other = new Awk().createAvm();
+				AVM otherExtensions = new Awk(Collections.<JawkExtension>emptyList(), shared).createAvm();
+				AVM notSandboxed = new AVM(sandboxed.getSettings(), sandboxed.getExtensionInstances())) {
+			assertThrows(IllegalArgumentException.class, () -> AWK.script("BEGIN {}").avm(other));
+			assertThrows(IllegalArgumentException.class, () -> withGawk.script("BEGIN {}").avm(otherExtensions));
+			assertThrows(IllegalArgumentException.class, () -> sandboxed.script("BEGIN {}").avm(notSandboxed));
+		}
+		try (AVM own = sandboxed.createAvm()) {
+			assertEquals("ok\n", sandboxed.script("BEGIN { print \"ok\" }").avm(own).execute());
+		}
+	}
+
+	/**
+	 * On a caller-owned AVM, the run builder finishes the output pipes of the
+	 * run before it returns, as it does when it closes a fresh AVM.
+	 *
+	 * @throws Exception when the run fails
+	 */
+	@Test
+	public void runBuilderFinishesPipesOnCallerAvm() throws Exception {
+		String command = System.getProperty("os.name").contains("Windows") ? "more" : "cat";
+		try (AVM avm = AWK.createAvm()) {
+			String out = AWK.script("BEGIN { print \"piped\" | \"" + command + "\" }").avm(avm).execute();
+			assertEquals("piped", out.trim());
+		}
+	}
+
+	/**
+	 * On a caller-owned AVM, a run without an error stream writes its
+	 * diagnostics to {@link System#err} again, not to the error stream of a
+	 * previous run.
+	 *
+	 * @throws Exception when the runs fail
+	 */
+	@Test
+	public void runBuilderResetsWarningStreamOnCallerAvm() throws Exception {
+		ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+		PrintStream first = new PrintStream(bytes, true, "UTF-8");
+		try (AVM avm = AWK.createAvm()) {
+			AWK.script("BEGIN { print \"one\" > \"/dev/stderr\" }").avm(avm).errorStream(first).execute();
+			AWK.script("BEGIN { print \"two\" > \"/dev/stderr\" }").avm(avm).execute();
+		}
+		assertEquals("one", bytes.toString("UTF-8").trim());
 	}
 
 	private static String run(AVM avm, Awk awk, String script, String... input) throws IOException, ExitException {

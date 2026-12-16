@@ -348,6 +348,16 @@ public class AVM implements VariableManager, Closeable {
 	}
 
 	/**
+	 * Returns the extensions this interpreter calls, keyed by extension class
+	 * name.
+	 *
+	 * @return an unmodifiable view of the extension instances
+	 */
+	public Map<String, JawkExtension> getExtensionInstances() {
+		return Collections.unmodifiableMap(extensionInstances);
+	}
+
+	/**
 	 * Returns the JRT (Jawk Runtime) instance associated with this interpreter.
 	 *
 	 * @return the JRT instance, never {@code null}

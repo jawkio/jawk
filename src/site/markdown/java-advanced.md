@@ -110,6 +110,16 @@ try (AVM avm = awk.createAvm()) {
 
 To carry the globals into another `AVM` instance, serialize `avm.snapshotPersistentMemory()` and restore it there with `restorePersistentMemory(...)`. A global that has a settings-level variable of the same name is not restored: that variable is its initial value, as `-v` wins over the persistent memory on the command line.
 
+The run builder can run on such an `AVM` with `avm(...)`: it sets the sink, the error stream, the input, the arguments and the variables as usual, but neither creates nor closes the `AVM`, which keeps the globals of the run. Output pipes and redirections are closed at the end of the run, as with a fresh `AVM`. The `AVM` must be created by the same `Awk` (same settings and extensions), so that a `SandboxedAwk` still runs sandboxed:
+
+```java
+try (AVM avm = awk.createAvm()) {
+    avm.restorePersistentMemory(globals);
+    awk.script(program).input(text).variables(variables).avm(avm).execute(sink);
+    globals = avm.snapshotPersistentMemory();
+}
+```
+
 ## Why Stateful Eval Is Powerful and Dangerous
 
 Raw repeated eval against one runtime is intentionally stateful:

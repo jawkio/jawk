@@ -40,6 +40,7 @@ import java.util.Map;
 import java.util.Objects;
 import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 import io.jawk.backend.AVM;
+import io.jawk.backend.SandboxedAVM;
 import io.jawk.ext.ExtensionFunction;
 import io.jawk.ext.ExtensionRegistry;
 import io.jawk.ext.GawkExtension;
@@ -797,6 +798,7 @@ public class Awk {
 		private List<String> arguments;
 		private Map<String, Object> variableOverrides;
 		private PrintStream errorStream;
+		private AVM callerAvm;
 
 		AwkRunBuilder() {}
 
@@ -911,6 +913,45 @@ public class Awk {
 		}
 
 		/**
+		 * Runs the script on the given {@link AVM} instead of a fresh one. The
+		 * builder neither creates nor closes it, so the AVM keeps its global
+		 * variables for the next run, and {@link AVM#snapshotPersistentMemory()}
+		 * reads them afterwards.
+		 * <p>
+		 * Everything else is the same as with a fresh AVM: the output sink, the
+		 * error and warning streams, the input, the arguments, the variables, and
+		 * the exit code. The sink and the error stream are set on the AVM, and stay
+		 * set after the run.
+		 * </p>
+		 *
+		 * <pre>{@code
+		 * try (AVM avm = awk.createAvm()) {
+		 * 	avm.restorePersistentMemory(globals);
+		 * 	awk.script(program).input(text).avm(avm).execute(sink);
+		 * 	globals = avm.snapshotPersistentMemory();
+		 * }
+		 * }</pre>
+		 *
+		 * @param avm runtime created by {@link Awk#createAvm()} on this
+		 *        {@link Awk} instance
+		 * @return this builder
+		 * @throws IllegalArgumentException if {@code avm} was created by another
+		 *         {@link Awk} instance (other settings, other extensions, or not
+		 *         sandboxed like this one)
+		 */
+		@SuppressFBWarnings("EI_EXPOSE_REP2")
+		public AwkRunBuilder avm(AVM avm) {
+			Objects.requireNonNull(avm, "avm");
+			if (avm.getSettings() != settings
+					|| !avm.getExtensionInstances().equals(extensionInstances)
+					|| (avm instanceof SandboxedAVM) != (Awk.this instanceof SandboxedAwk)) {
+				throw new IllegalArgumentException("The AVM must be created by this Awk instance");
+			}
+			this.callerAvm = avm;
+			return this;
+		}
+
+		/**
 		 * Sets per-call variable overrides applied on top of the settings-level
 		 * variables.
 		 *
@@ -999,34 +1040,47 @@ public class Awk {
 
 		private void doExecute(AwkSink sink) throws IOException, ExitException {
 			AwkProgram program = resolveProgram();
-			List<String> resolvedArguments = arguments == null ? Collections.<String>emptyList() : arguments;
+			if (callerAvm != null) {
+				run(callerAvm, program, sink);
+				return;
+			}
 			try (AVM avm = createAvm(settings)) {
-				avm.setAwkSink(sink);
-				if (errorStream != null) {
-					avm.setErrorStream(errorStream);
-					avm.setWarningStream(errorStream);
+				run(avm, program, sink);
+			}
+		}
+
+		private void run(AVM avm, AwkProgram program, AwkSink sink) throws IOException, ExitException {
+			List<String> resolvedArguments = arguments == null ? Collections.<String>emptyList() : arguments;
+			avm.setAwkSink(sink);
+			if (errorStream != null) {
+				avm.setErrorStream(errorStream);
+				avm.setWarningStream(errorStream);
+			} else {
+				// process stderr keeps its historical sink fallback, but
+				// warnings stay on System.err so they can never leak into
+				// the script output a host captures (also on a caller-owned
+				// AVM that a previous run gave another stream)
+				avm.setErrorStream(sink.getPrintStream());
+				avm.setWarningStream(System.err);
+			}
+			try {
+				InputSource resolvedSource;
+				if (inputSource != null) {
+					resolvedSource = inputSource;
 				} else {
-					// process stderr keeps its historical sink fallback, but
-					// warnings stay on System.err so they can never leak into
-					// the script output a host captures
-					avm.setErrorStream(sink.getPrintStream());
+					InputStream in = inputStream != null ? inputStream : new ByteArrayInputStream(new byte[0]);
+					resolvedSource = new StreamInputSource(in, avm, avm.getJrt());
 				}
-				try {
-					InputSource resolvedSource;
-					if (inputSource != null) {
-						resolvedSource = inputSource;
-					} else {
-						InputStream in = inputStream != null ? inputStream : new ByteArrayInputStream(new byte[0]);
-						resolvedSource = new StreamInputSource(in, avm, avm.getJrt());
-					}
-					avm.execute(program, resolvedSource, resolvedArguments, variableOverrides);
-				} catch (ExitException e) {
-					if (e.getCode() != 0) {
-						throw e;
-					}
-				} finally {
-					sink.flush();
+				avm.execute(program, resolvedSource, resolvedArguments, variableOverrides);
+			} catch (ExitException e) {
+				if (e.getCode() != 0) {
+					throw e;
 				}
+			} finally {
+				// a caller-owned AVM stays open: finish the output pipes and
+				// redirections of this run before the caller reads its output
+				avm.getJrt().jrtCloseAll();
+				sink.flush();
 			}
 		}
 

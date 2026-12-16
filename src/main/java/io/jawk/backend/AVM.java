@@ -724,7 +724,10 @@ public class AVM implements VariableManager, Closeable {
 			for (int i = 0; i < layout.getUserGlobalCount(); i++) {
 				String name = layout.getUserGlobalName(i);
 				Object value = frame[layout.getUserGlobalOffset(i)];
-				if (value != null || snapshot.containsKey(name)) {
+				if (value instanceof UninitializedObject) {
+					// never assigned by this run nor by the previous ones
+					snapshot.remove(name);
+				} else if (value != null || snapshot.containsKey(name)) {
 					snapshot.put(name, value);
 				}
 			}
@@ -1316,7 +1319,9 @@ public class AVM implements VariableManager, Closeable {
 
 	/**
 	 * Filters the given map to retain only entries whose keys are
-	 * persistent-eligible globals.
+	 * persistent-eligible globals. A global that was never assigned (an
+	 * {@link UninitializedObject}) is left out: the next run starts it
+	 * unassigned, free to become a scalar or an array.
 	 *
 	 * @param source source map to filter
 	 * @return insertion-ordered map containing only persistent-eligible entries
@@ -1324,7 +1329,7 @@ public class AVM implements VariableManager, Closeable {
 	private Map<String, Object> filterToPersistentEligible(Map<String, Object> source) {
 		Map<String, Object> result = new LinkedHashMap<>();
 		for (Map.Entry<String, Object> entry : source.entrySet()) {
-			if (isPersistentEligibleGlobal(entry.getKey())) {
+			if (isPersistentEligibleGlobal(entry.getKey()) && !(entry.getValue() instanceof UninitializedObject)) {
 				result.put(entry.getKey(), entry.getValue());
 			}
 		}

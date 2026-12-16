@@ -20,6 +20,11 @@ released version automatically via .github/scripts/stamp-behavior-changes.sh.
 
 ## Unreleased
 
+- A global that a run only reads, and never assigns, is no longer part of the persistent memory
+  (`--persist`, `AVM.snapshotPersistentMemory()`): the next run starts it unassigned, so it can
+  become an array there. It used to be saved as an unassigned scalar, and the next run failed
+  with "Attempting to use a scalar as an array" when it used it as an array. Restoring a memory
+  saved before skips such globals too ([#738](https://github.com/jawkio/jawk/issues/738)).
 - New `AwkRunBuilder.avm(AVM)`: `awk.script(...)` can run on an `AVM` created by
   `awk.createAvm()`, which it neither creates nor closes, so its globals stay for the next run or
   for `snapshotPersistentMemory()`. The builder always ran on a fresh `AVM` before

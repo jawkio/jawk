@@ -44,6 +44,7 @@ import java.util.Map;
 import org.junit.Test;
 import io.jawk.backend.AVM;
 import io.jawk.ext.JawkExtension;
+import io.jawk.intermediate.UninitializedObject;
 import io.jawk.jrt.AppendableAwkSink;
 import io.jawk.jrt.AssocArray;
 import io.jawk.jrt.AwkRuntimeException;
@@ -283,8 +284,8 @@ public class AvmGlobalVariablesTest {
 	}
 
 	@Test
-	public void snapshotHoldsEveryGlobalThatExpressionUsed() throws Exception {
-		// an uninitialized value is retained too: it may have been assigned
+	public void snapshotHoldsEveryGlobalThatExpressionAssigned() throws Exception {
+		// a blank value is left out (#738): the next run starts it unassigned
 		AwkExpression assign = AWK.compileExpression("(fresh = 7) + (blank = unset) + (0 && skipped)");
 
 		try (AVM avm = AWK.createAvm()) {
@@ -293,9 +294,8 @@ public class AvmGlobalVariablesTest {
 			Map<String, Object> snapshot = avm.snapshotPersistentMemory();
 			assertEquals(7L, JRT.toLong(snapshot.get("fresh")));
 			assertEquals("srv", snapshot.get("name"));
-			assertTrue(snapshot.containsKey("blank"));
-			assertTrue(snapshot.containsKey("unset"));
-			// never read nor assigned
+			assertFalse(snapshot.containsKey("blank"));
+			assertFalse(snapshot.containsKey("unset"));
 			assertFalse(snapshot.containsKey("skipped"));
 			assertFalse(snapshot.containsKey("NR"));
 			assertFalse(snapshot.containsKey("ENVIRON"));
@@ -1100,6 +1100,67 @@ public class AvmGlobalVariablesTest {
 			StringBuilder out = new StringBuilder();
 			AWK.script(counting).input(record("d")).avm(avm).execute(out);
 			assertEquals("4\n", out.toString());
+		}
+	}
+
+	/**
+	 * A global that a run only reads is not part of the persistent memory: the
+	 * next run, on another AVM, can still make it an array (#738).
+	 *
+	 * @throws Exception when the runs fail
+	 */
+	@Test
+	public void snapshotLeavesOutGlobalsThatWereNeverAssigned() throws Exception {
+		String counting = "{ seen[$1] = 1 } END { print length(seen), x + 0 }";
+		Map<String, Object> globals;
+		try (AVM avm = AWK.createAvm()) {
+			assertEquals("0 0\n", run(avm, AWK, counting));
+			globals = avm.snapshotPersistentMemory();
+		}
+		assertFalse(globals.containsKey("seen"));
+		assertFalse(globals.containsKey("x"));
+		try (AVM avm = AWK.createAvm()) {
+			avm.restorePersistentMemory(globals);
+			assertEquals("1 0\n", run(avm, AWK, counting, "a"));
+		}
+	}
+
+	/**
+	 * A snapshot taken while the script runs leaves out the globals that the
+	 * script has not assigned yet (#738).
+	 *
+	 * @throws Exception when the run fails
+	 */
+	@Test
+	public void snapshotTakenDuringARunLeavesOutGlobalsThatWereNeverAssigned() throws Exception {
+		AwkProgram reading = AWK.compile("{ total += x }");
+		final List<Map<String, Object>> snapshots = new ArrayList<Map<String, Object>>();
+		try (AVM avm = AWK.createAvm()) {
+			retainNameAndTemp(avm);
+			avm.setAwkSink(new AppendableAwkSink(new StringBuilder(), Locale.US));
+			avm.execute(reading, duringRun(() -> snapshots.add(avm.snapshotPersistentMemory()), "a"));
+		}
+		Map<String, Object> last = snapshots.get(snapshots.size() - 1);
+		assertFalse(last.containsKey("x"));
+		assertEquals(0L, JRT.toLong(last.get("total")));
+		assertEquals("srv", last.get("name"));
+	}
+
+	/**
+	 * A snapshot saved before #738 may hold a global that was never assigned:
+	 * restoring it leaves that global unassigned.
+	 *
+	 * @throws Exception when the run fails
+	 */
+	@Test
+	public void restoreSkipsGlobalsThatWereNeverAssigned() throws Exception {
+		Map<String, Object> legacy = new LinkedHashMap<String, Object>();
+		legacy.put("seen", new UninitializedObject());
+		legacy.put("count", Long.valueOf(2L));
+		try (AVM avm = AWK.createAvm()) {
+			avm.restorePersistentMemory(legacy);
+			assertFalse(avm.snapshotPersistentMemory().containsKey("seen"));
+			assertEquals("1 3\n", run(avm, AWK, "{ seen[$1] = 1; count++ } END { print length(seen), count }", "a"));
 		}
 	}
 

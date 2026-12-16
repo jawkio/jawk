@@ -613,6 +613,26 @@ public class CliOptionTest {
 	}
 
 	@Test
+	public void persistOptionLetsAGlobalThatWasOnlyReadBecomeAnArray() throws Exception {
+		File memory = new File(tempFolder.getRoot(), "unassigned-memory.bin");
+		String script = "{ seen[$1] = 1 } END { print length(seen) }";
+
+		AwkTestSupport.cliTest("CLI persist run that only reads an array")
+				.argument("--persist", memory.getAbsolutePath())
+				.script(script)
+				.expect("0\n")
+				.expectExit(0)
+				.runAndAssert();
+		AwkTestSupport.cliTest("CLI persist next run assigns the array")
+				.argument("--persist", memory.getAbsolutePath())
+				.script(script)
+				.stdin("a\n")
+				.expect("1\n")
+				.expectExit(0)
+				.runAndAssert();
+	}
+
+	@Test
 	public void persistOptionExcludesRuntimeMetaTables() throws Exception {
 		File memory = new File(tempFolder.getRoot(), "symtab-memory.bin");
 

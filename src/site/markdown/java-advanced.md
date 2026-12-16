@@ -108,7 +108,7 @@ try (AVM avm = awk.createAvm()) {
 
 `executePersistingGlobals(...)` and `clearPersistentGlobals()` are deprecated: every execution keeps the globals now, so they do the same as `execute(...)` and `clearGlobals()`.
 
-To carry the globals into another `AVM` instance, serialize `avm.snapshotPersistentMemory()` and restore it there with `restorePersistentMemory(...)`. A global that has a settings-level variable of the same name is not restored: that variable is its initial value, as `-v` wins over the persistent memory on the command line.
+To carry the globals into another `AVM` instance, serialize `avm.snapshotPersistentMemory()` and restore it there with `restorePersistentMemory(...)`. A global that has a settings-level variable of the same name is not restored: that variable is its initial value, as `-v` wins over the persistent memory on the command line. A global that no run has assigned yet, only read, is not part of the snapshot: the next run starts it unassigned.
 
 The run builder can run on such an `AVM` with `avm(...)`: it sets the sink, the error stream, the input, the arguments and the variables as usual, but neither creates nor closes the `AVM`, which keeps the globals of the run. Output pipes and redirections are closed at the end of the run, as with a fresh `AVM`. The `AVM` must be created by the same `Awk` (same settings and extensions), so that a `SandboxedAwk` still runs sandboxed:
 

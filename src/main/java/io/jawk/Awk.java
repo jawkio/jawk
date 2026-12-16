@@ -936,13 +936,15 @@ public class Awk {
 		 *        {@link Awk} instance
 		 * @return this builder
 		 * @throws IllegalArgumentException if {@code avm} was created by another
-		 *         {@link Awk} instance (other settings, or not sandboxed like this
-		 *         one)
+		 *         {@link Awk} instance (other settings, other extensions, or not
+		 *         sandboxed like this one)
 		 */
 		@SuppressFBWarnings("EI_EXPOSE_REP2")
 		public AwkRunBuilder avm(AVM avm) {
 			Objects.requireNonNull(avm, "avm");
-			if (avm.getSettings() != settings || (avm instanceof SandboxedAVM) != (Awk.this instanceof SandboxedAwk)) {
+			if (avm.getSettings() != settings
+					|| !avm.getExtensionInstances().equals(extensionInstances)
+					|| (avm instanceof SandboxedAVM) != (Awk.this instanceof SandboxedAwk)) {
 				throw new IllegalArgumentException("The AVM must be created by this Awk instance");
 			}
 			this.callerAvm = avm;
@@ -1073,6 +1075,9 @@ public class Awk {
 					throw e;
 				}
 			} finally {
+				// a caller-owned AVM stays open: finish the output pipes and
+				// redirections of this run before the caller reads its output
+				avm.getJrt().jrtCloseAll();
 				sink.flush();
 			}
 		}

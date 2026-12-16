@@ -41,6 +41,7 @@ import java.util.Locale;
 import java.util.Map;
 import org.junit.Test;
 import io.jawk.backend.AVM;
+import io.jawk.ext.JawkExtension;
 import io.jawk.jrt.AppendableAwkSink;
 import io.jawk.jrt.AssocArray;
 import io.jawk.jrt.AwkRuntimeException;
@@ -1109,12 +1110,33 @@ public class AvmGlobalVariablesTest {
 	@Test
 	public void runBuilderRejectsAvmOfAnotherAwk() throws Exception {
 		SandboxedAwk sandboxed = new SandboxedAwk();
-		try (AVM other = new Awk().createAvm(); AVM notSandboxed = new AVM(sandboxed.getSettings(), null)) {
+		AwkSettings shared = new AwkSettings();
+		Awk withGawk = new Awk(shared);
+		try (
+				AVM other = new Awk().createAvm();
+				AVM otherExtensions = new Awk(Collections.<JawkExtension>emptyList(), shared).createAvm();
+				AVM notSandboxed = new AVM(sandboxed.getSettings(), sandboxed.getExtensionInstances())) {
 			assertThrows(IllegalArgumentException.class, () -> AWK.script("BEGIN {}").avm(other));
+			assertThrows(IllegalArgumentException.class, () -> withGawk.script("BEGIN {}").avm(otherExtensions));
 			assertThrows(IllegalArgumentException.class, () -> sandboxed.script("BEGIN {}").avm(notSandboxed));
 		}
 		try (AVM own = sandboxed.createAvm()) {
 			assertEquals("ok\n", sandboxed.script("BEGIN { print \"ok\" }").avm(own).execute());
+		}
+	}
+
+	/**
+	 * On a caller-owned AVM, the run builder finishes the output pipes of the
+	 * run before it returns, as it does when it closes a fresh AVM.
+	 *
+	 * @throws Exception when the run fails
+	 */
+	@Test
+	public void runBuilderFinishesPipesOnCallerAvm() throws Exception {
+		String command = System.getProperty("os.name").contains("Windows") ? "more" : "cat";
+		try (AVM avm = AWK.createAvm()) {
+			String out = AWK.script("BEGIN { print \"piped\" | \"" + command + "\" }").avm(avm).execute();
+			assertEquals("piped", out.trim());
 		}
 	}
 

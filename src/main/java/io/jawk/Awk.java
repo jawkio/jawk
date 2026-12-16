@@ -1058,8 +1058,10 @@ public class Awk {
 			} else {
 				// process stderr keeps its historical sink fallback, but
 				// warnings stay on System.err so they can never leak into
-				// the script output a host captures
+				// the script output a host captures (also on a caller-owned
+				// AVM that a previous run gave another stream)
 				avm.setErrorStream(sink.getPrintStream());
+				avm.setWarningStream(System.err);
 			}
 			try {
 				InputSource resolvedSource;

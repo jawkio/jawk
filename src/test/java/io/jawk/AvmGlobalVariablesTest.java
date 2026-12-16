@@ -30,7 +30,9 @@ import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -1138,6 +1140,24 @@ public class AvmGlobalVariablesTest {
 			String out = AWK.script("BEGIN { print \"piped\" | \"" + command + "\" }").avm(avm).execute();
 			assertEquals("piped", out.trim());
 		}
+	}
+
+	/**
+	 * On a caller-owned AVM, a run without an error stream writes its
+	 * diagnostics to {@link System#err} again, not to the error stream of a
+	 * previous run.
+	 *
+	 * @throws Exception when the runs fail
+	 */
+	@Test
+	public void runBuilderResetsWarningStreamOnCallerAvm() throws Exception {
+		ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+		PrintStream first = new PrintStream(bytes, true, "UTF-8");
+		try (AVM avm = AWK.createAvm()) {
+			AWK.script("BEGIN { print \"one\" > \"/dev/stderr\" }").avm(avm).errorStream(first).execute();
+			AWK.script("BEGIN { print \"two\" > \"/dev/stderr\" }").avm(avm).execute();
+		}
+		assertEquals("one", bytes.toString("UTF-8").trim());
 	}
 
 	private static String run(AVM avm, Awk awk, String script, String... input) throws IOException, ExitException {

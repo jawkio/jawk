@@ -298,7 +298,7 @@ jobs:
 
       - name: Create pull request for next development version
         if: always() && steps.release.outcome == 'success'
-        uses: devops-infra/action-pull-request@v1.4.0
+        uses: devops-infra/action-pull-request@v1.4.1
         with:
           github_token: ${{ github.token }}
           source_branch: release/v${{ inputs.releaseVersion }}

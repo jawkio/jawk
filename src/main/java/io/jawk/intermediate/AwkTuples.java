@@ -784,6 +784,14 @@ public class AwkTuples implements Serializable {
 	}
 
 	/**
+	 * Divides the top two elements of the stack, and keeps the integer part of
+	 * the exact quotient: {@code int(x1 / x2)}.
+	 */
+	public void divideToInteger() {
+		queue.add(new Tuple.NoOperandTuple(Opcode.DIVIDE_TO_INTEGER));
+	}
+
+	/**
 	 * <p>
 	 * sqrt.
 	 * </p>
@@ -2526,10 +2534,7 @@ public class AwkTuples implements Serializable {
 		case MULTIPLY:
 			return JRT.multiply(left, right);
 		case DIVIDE:
-			// A quotient that also knows its exact integer part is left to the
-			// interpreter: no constant holds it
-			Object quotient = JRT.divide(left, right);
-			return quotient instanceof Long || quotient instanceof Double || quotient instanceof BigInteger ? quotient : null;
+			return JRT.divide(left, right);
 		case MOD:
 			return JRT.mod(left, right);
 		case POW:

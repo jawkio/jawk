@@ -27,7 +27,8 @@ released version automatically via .github/scripts/stamp-behavior-changes.sh.
   `18446744073709551617` and `print 12345678901234567890 % 97` prints `3`. Any integer beyond 64
   bits, and any `^`, used to be a double, rounded to 53 bits, and gave `18446744073709551616` and
   `57`. An integer literal of 20 digits or more is now an integer constant (`1e20` stays a double).
-  A division that does not come out even is still a double, but `int(a / b)` is exact, and `a - int(a / b) * b` is `a % b`, for all integers.
+  A division that does not come out even is still a double, but the expression `int(a / b)` is
+  exact, and `a - int(a / b) * b` is `a % b`, for all integers.
   Consequences to know:
     - An integer that keeps growing gets slower and larger, instead of losing its low digits. A hash
       such as `h = h * 31 + c` needs a modulo (`% 2^32`), which now gives the exact result. Past

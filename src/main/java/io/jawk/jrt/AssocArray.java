@@ -90,9 +90,6 @@ public interface AssocArray extends Map<Object, Object> {
 		if (key instanceof StrNum) {
 			return key.toString();
 		}
-		if (key instanceof RoundedQuotient) {
-			return normalizeKey(Double.valueOf(((Number) key).doubleValue()));
-		}
 		if (key instanceof Double || key instanceof Float) {
 			double numericKey = ((Number) key).doubleValue();
 			if (JRT.isActuallyLong(numericKey)) {

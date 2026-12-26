@@ -121,9 +121,9 @@ public class BigArithmeticTest {
 						assertEquals(
 								operands,
 								quotientAndRemainder[0].toString(),
-								AwkPrintf.toAwkString(JRT.truncate(quotient), "%.6g", Locale.US));
+								AwkPrintf.toAwkString(JRT.divideToInteger(x, y), "%.6g", Locale.US));
 						// a - int(a / b) * b is a % b
-						Object product = JRT.multiply(JRT.truncate(quotient), y);
+						Object product = JRT.multiply(JRT.divideToInteger(x, y), y);
 						assertTrue(operands, JRT.compare2(JRT.subtract(x, product), JRT.mod(x, y), 0));
 					}
 				}
@@ -209,7 +209,7 @@ public class BigArithmeticTest {
 		// Neither operand fits in a double, but the quotient does
 		assertEquals(Double.valueOf(0.4), JRT.divide(JRT.pow(10L, 400L), JRT.multiply(25L, JRT.pow(10L, 399L))));
 		assertEquals(922337203685477632L, JRT.toJavaScalar(JRT.divide(Long.MAX_VALUE, 10L)));
-		assertEquals(922337203685477580L, JRT.truncate(JRT.divide(Long.MAX_VALUE, 10L)));
+		assertEquals(922337203685477580L, JRT.divideToInteger(Long.MAX_VALUE, 10L));
 		assertEquals(Double.POSITIVE_INFINITY, JRT.divide(JRT.pow(10L, 30L), 0L));
 		assertEquals(Double.NEGATIVE_INFINITY, JRT.divide(decimal("-1.5"), 0L));
 		assertTrue(((Double) JRT.mod(JRT.pow(10L, 30L), 0L)).isNaN());
@@ -253,7 +253,7 @@ public class BigArithmeticTest {
 	public void decimalIntegersComputeExactly() {
 		Object a = decimal("999999999999999999999999999999999999999999999999999999999999");
 		Object b = decimal("70000000000000000000000000000000000000000001");
-		Object quotient = JRT.truncate(JRT.divide(a, b));
+		Object quotient = JRT.divideToInteger(a, b);
 		assertNumberEquals(integer(a.toString()).divide(integer(b.toString())).toString(), quotient);
 		assertTrue(JRT.compare2(JRT.subtract(a, JRT.multiply(quotient, b)), JRT.mod(a, b), 0));
 		assertEquals(integer(a.toString()).pow(3).toString(), JRT.pow(a, 3L).toString());
@@ -267,14 +267,8 @@ public class BigArithmeticTest {
 		Object quotient = JRT.divide(999999999999999999L, 1000000000L);
 		assertEquals("1000000000", toAwkString(quotient));
 		assertEquals(1000000000L, JRT.toJavaScalar(quotient));
-		assertEquals(999999999L, JRT.truncate(quotient));
-		// Anything else than int() takes it for the double it is
-		assertEquals(Double.valueOf(1000000001), JRT.add(quotient, 1L));
-		assertEquals(Double.valueOf(-1000000000), JRT.negate(quotient));
-		assertTrue(JRT.compare2(quotient, 1000000000L, 0));
-		assertTrue(JRT.compare2(quotient, JRT.pow(10L, 30L), -1));
-		assertEquals("999999999 1e+09", AwkPrintf.sprintf(Locale.US, "%.6g", "%d %g", quotient, 1e9));
-		assertEquals(Double.valueOf(1e9), JRT.toPlainNumber((Number) quotient));
+		assertEquals(Double.valueOf(1e9), quotient);
+		assertEquals(999999999L, JRT.divideToInteger(999999999999999999L, 1000000000L));
 		assertEquals(Double.valueOf(0), JRT.toNumber(JRT.divide(1L, JRT.pow(10L, 400L))));
 	}
 
@@ -350,12 +344,39 @@ public class BigArithmeticTest {
 			if (b == 0 || a == Long.MIN_VALUE && b == -1) {
 				continue;
 			}
-			Object quotient = JRT.divide(a, b);
-			assertEquals(a + " / " + b, a / b, JRT.toJavaScalar(JRT.truncate(quotient)));
-			Object ofTexts = JRT.divide(Long.toString(a), Long.toString(b));
-			assertEquals(a + " / " + b, JRT.toJavaScalar(quotient), JRT.toJavaScalar(ofTexts));
-			assertEquals(a + " / " + b, JRT.truncate(quotient), JRT.truncate(ofTexts));
+			Object quotient = JRT.divideToInteger(a, b);
+			assertEquals(a + " / " + b, a / b, quotient);
+			assertEquals(a + " / " + b, JRT.divide(a, b), JRT.divide(Long.toString(a), Long.toString(b)));
+			assertEquals(a + " / " + b, quotient, JRT.divideToInteger(Long.toString(a), Long.toString(b)));
 		}
+	}
+
+	@Test
+	public void integerPartsOfBigQuotientsAreExact() {
+		Random random = new Random(13);
+		for (int i = 0; i < 20_000; i++) {
+			BigInteger y = new BigInteger(1 + random.nextInt(170), random).add(BigInteger.ONE);
+			BigInteger expected = new BigInteger(1 + random.nextInt(170), random).add(BigInteger.ONE);
+			// Just below a multiple, where rounding gives the next integer
+			BigInteger x = expected.multiply(y).subtract(BigInteger.ONE);
+			expected = x.divide(y);
+			assertEquals(canonical(expected), JRT.divideToInteger(canonical(x), canonical(y)));
+			assertEquals(canonical(expected.negate()), JRT.divideToInteger(canonical(x.negate()), canonical(y)));
+			assertNumberEquals(expected.toString(), JRT.divideToInteger(new BigDecimal(x), canonical(y)));
+			// Also from the quotient, when it is a decimal number
+			assertNumberEquals(expected.toString(), JRT.truncate(JRT.divide(new BigDecimal(x), canonical(y))));
+			int scale = random.nextInt(40) - 20;
+			assertNumberEquals(expected.toString(), JRT.divideToInteger(new BigDecimal(x, scale), new BigDecimal(y, scale)));
+		}
+		assertNumberEquals("99999999000000009999999900000000", JRT.divideToInteger(decimal("1E+40"), 100000001L));
+		assertNumberEquals("7", JRT.divideToInteger(decimal("0.75"), 0.1));
+		assertNumberEquals("0", JRT.divideToInteger(decimal("-0.75"), 1L));
+		assertEquals(integer("9223372036854775808"), JRT.divideToInteger(Long.MIN_VALUE, -1L));
+		assertEquals(-5L, JRT.divideToInteger(5L, -1L));
+		assertEquals(3L, JRT.divideToInteger(7.5, 2L));
+		assertEquals(Double.POSITIVE_INFINITY, JRT.divideToInteger(5L, 0L));
+		assertEquals(Double.NEGATIVE_INFINITY, JRT.divideToInteger(decimal("-5"), 0L));
+		assertEquals("1E+400000", toAwkString(JRT.divideToInteger(decimal("1E+400000"), 1L)));
 	}
 
 	@Test
@@ -390,8 +411,7 @@ public class BigArithmeticTest {
 		assertEquals(300_001, toAwkString(JRT.add(huge, 0L)).length());
 		assertNumberEquals("1", JRT.mod(JRT.add(huge, 1L), 10L));
 		Object power = JRT.pow(10L, 300_000L);
-		Object quotient = JRT.divide(JRT.add(JRT.multiply(3L, power), 1L), 3L);
-		assertEquals(power.toString(), toAwkString(JRT.truncate(quotient)));
+		assertEquals(power, JRT.divideToInteger(JRT.add(JRT.multiply(3L, power), 1L), 3L));
 		assertEquals(0L, JRT.toJavaScalar(JRT.divide(1L, power)));
 		assertEquals("1E-300000", toAwkString(JRT.divide(decimal("1"), power)));
 		assertEquals("1E-300000", toAwkString(JRT.pow(new BigDecimal((BigInteger) power), -1L)));

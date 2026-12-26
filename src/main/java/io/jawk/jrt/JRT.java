@@ -1081,9 +1081,6 @@ public class JRT {
 	/** Slightly less than 2^63, for the error of {@link Math#pow(double, double)}. */
 	private static final double MAX_SAFE_POWER = 9.2e18;
 
-	/** A double holds every integer with that many bits. */
-	private static final int DOUBLE_INTEGER_BITS = 53;
-
 	/** Number of digits that always fit in 64 bits, as an unsigned number for the last one. */
 	private static final int MAX_SMALL_NUMBER_DIGITS = 19;
 
@@ -1300,9 +1297,8 @@ public class JRT {
 	/**
 	 * Divides two AWK scalars. The quotient of two integers is an exact integer
 	 * when there is no remainder: a {@link Long}, or a {@link BigInteger} when it
-	 * does not fit. Otherwise it is a double, as any other quotient: a number of a
-	 * type of its own when it is rounded to an integer, as beyond 2^53, for
-	 * {@link #truncate(Object)} to give the integer part of {@code x / y} exactly.
+	 * does not fit. Otherwise it is a double, as any other quotient, and
+	 * {@link #divideToInteger(Object, Object)} gives its exact integer part.
 	 * A quotient with a {@link BigDecimal} is a {@link BigDecimal}.
 	 *
 	 * @param o1 the dividend
@@ -1330,17 +1326,12 @@ public class JRT {
 		if (isExactIntegral(n1) && isExactIntegral(n2)) {
 			long l1 = n1.longValue();
 			long l2 = n2.longValue();
-			double quotient = n1.doubleValue() / n2.doubleValue();
-			if ((Math.abs(l1) | Math.abs(l2)) >>> DOUBLE_INTEGER_BITS == 0) {
-				// divide() already looked for a remainder, but not that of two texts
-				boolean fraction = l2 == 0 || n1 == o1 && n2 == o2 || l1 % l2 != 0;
-				return fraction ? (Object) quotient : (Object) (l1 / l2);
+			// divide() already looked for a remainder, but not that of two texts
+			boolean fraction = l2 == 0 || n1 == o1 && n2 == o2 && l2 != -1 || l1 % l2 != 0;
+			if (fraction) {
+				return n1.doubleValue() / n2.doubleValue();
 			}
-			if (l2 == 0 || l1 % l2 != 0 && l1 / l2 == (long) quotient && !isActuallyLong(quotient)) {
-				return quotient;
-			}
-			// An integer, or a double that rounding made one or moved past one
-			return BigArithmetic.divide(n1, n2);
+			return l1 == Long.MIN_VALUE && l2 == -1 ? BigArithmetic.divide(n1, n2) : (Object) (l1 / l2);
 		}
 		return isAnyBig(n1, n2) ? BigArithmetic.divide(n1, n2) : (Object) (n1.doubleValue() / n2.doubleValue());
 	}
@@ -1450,6 +1441,36 @@ public class JRT {
 	}
 
 	/**
+	 * Divides two AWK scalars, and truncates the quotient toward zero, as
+	 * {@code int(o1 / o2)} does. The integer part of the quotient of two integers,
+	 * or of two decimal numbers, is exact, whatever its size:
+	 * {@code o1 - int(o1 / o2) * o2} is {@code o1 % o2}.
+	 *
+	 * @param o1 the dividend
+	 * @param o2 the divisor
+	 * @return {@code int(o1 / o2)} as a canonical AWK scalar
+	 */
+	public static Object divideToInteger(Object o1, Object o2) {
+		if (isExactIntegral(o1) && isExactIntegral(o2)) {
+			long divisor = ((Number) o2).longValue();
+			// Long.MIN_VALUE / -1 does not fit
+			if (divisor != 0 && divisor != -1) {
+				return ((Number) o1).longValue() / divisor;
+			}
+		}
+		return divideNumbersToInteger(o1, o2);
+	}
+
+	/** Divides two scalars to an integer, but for two integers with a 64-bit quotient. */
+	private static Object divideNumbersToInteger(Object o1, Object o2) {
+		Number n1 = toNumber(o1);
+		Number n2 = toNumber(o2);
+		boolean integers = isExactIntegral(n1) && isExactIntegral(n2);
+		Number quotient = integers || isAnyBig(n1, n2) ? BigArithmetic.divideToInteger(n1, n2) : null;
+		return quotient == null ? truncate(divide(n1, n2)) : quotient;
+	}
+
+	/**
 	 * Truncates an AWK scalar toward zero, as {@code int()} does. An integer of
 	 * any size is unchanged, and a {@link BigDecimal} stays one, so that what is
 	 * computed from it stays a decimal number.
@@ -1458,9 +1479,14 @@ public class JRT {
 	 * @return {@code int(o)} as a canonical AWK scalar
 	 */
 	public static Object truncate(Object o) {
-		if (o instanceof RoundedQuotient) {
-			return ((RoundedQuotient) o).integerPart();
+		if (o instanceof Double) {
+			return truncateToScalar(((Double) o).doubleValue());
 		}
+		return o instanceof Long ? o : truncateOther(o);
+	}
+
+	/** Truncates a scalar that is not one of the usual numbers. */
+	private static Object truncateOther(Object o) {
 		Number number = toNumber(o);
 		if (isExactIntegral(number)) {
 			return number;
@@ -1826,7 +1852,7 @@ public class JRT {
 		if (value instanceof StrNum) {
 			return ((StrNum) value).toJavaValue();
 		}
-		if (value instanceof Double || value instanceof Float || value instanceof RoundedQuotient) {
+		if (value instanceof Double || value instanceof Float) {
 			return toScalarNumber(((Number) value).doubleValue());
 		}
 		if (value instanceof BigDecimal && BigArithmetic.stripFractionZeros((BigDecimal) value).scale() <= 0) {
@@ -1834,17 +1860,6 @@ public class JRT {
 			return integer == null ? value : BigArithmetic.toLongIfFits(integer);
 		}
 		return value;
-	}
-
-	/**
-	 * Returns a number as the Java type an extension function expects: a double
-	 * that the runtime represents with a type of its own becomes a {@link Double}.
-	 *
-	 * @param number number of the runtime
-	 * @return a {@link Double}, or the number itself
-	 */
-	public static Number toPlainNumber(Number number) {
-		return number instanceof RoundedQuotient ? (Number) Double.valueOf(number.doubleValue()) : number;
 	}
 
 	/**

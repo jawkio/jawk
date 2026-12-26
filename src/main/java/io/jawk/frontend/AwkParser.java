@@ -5034,8 +5034,7 @@ public class AwkParser {
 				tuples.sqrt();
 				break;
 			case INT:
-				populateArgumentsTuples(tuples, 1, "int requires only 1 argument");
-				tuples.intFunc();
+				populateIntTuples(tuples);
 				break;
 			case LOG:
 				populateArgumentsTuples(tuples, 1, "log requires only 1 argument");
@@ -5108,6 +5107,27 @@ public class AwkParser {
 			if (ast1Result != expectedCount) {
 				throw new SemanticException(errorMessage);
 			}
+		}
+
+		/**
+		 * Populates the tuples of {@code int()}. {@code int(a / b)} is an operation of
+		 * its own, as the quotient may have more digits than a double holds.
+		 *
+		 * @param tuples the tuples to populate
+		 */
+		private void populateIntTuples(AwkTuples tuples) {
+			AST arguments = getAst1();
+			if (arguments != null && arguments.getAst2() == null && arguments.getAst1() instanceof BinaryExpressionAst) {
+				BinaryExpressionAst argument = (BinaryExpressionAst) arguments.getAst1();
+				if (argument.op == Token.DIVIDE) {
+					argument.getAst1().populateTuples(tuples);
+					argument.getAst2().populateTuples(tuples);
+					tuples.divideToInteger();
+					return;
+				}
+			}
+			populateArgumentsTuples(tuples, 1, "int requires only 1 argument");
+			tuples.intFunc();
 		}
 
 		/**

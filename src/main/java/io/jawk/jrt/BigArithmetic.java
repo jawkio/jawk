@@ -46,7 +46,6 @@ import java.util.List;
  * <li>{@link Double}: a number with a fractional part or an exponent, as in any
  * AWK. An operation between an integer and a {@code Double} is a
  * {@code Double};</li>
- * <li>{@link RoundedQuotient}: a {@code Double}, but for {@code int()};</li>
  * <li>{@link BigDecimal}: a decimal number handed over by Java, and whatever is
  * computed from it, also with a {@code Double}, which is then taken for the
  * decimal number it prints as ({@code 0.1} is a tenth). Results are rounded to
@@ -309,12 +308,8 @@ final class BigArithmetic {
 
 	/**
 	 * Divides two numbers, at least one of which is big, or two integers whose
-	 * quotient neither a {@code long} nor a {@code double} represents.
-	 * <p>
-	 * The quotient of two integers is an integer when there is no remainder, and
-	 * a double otherwise: a {@link RoundedQuotient} when a double does not hold
-	 * any of its fractional part, and is an integer.
-	 * </p>
+	 * quotient does not fit in 64 bits. The quotient of two integers is an integer
+	 * when there is no remainder, and a double otherwise.
 	 *
 	 * @param a dividend
 	 * @param b divisor
@@ -333,11 +328,9 @@ final class BigArithmetic {
 					a.doubleValue() / b.doubleValue() :
 					divideIntegers(dividend, divisor);
 		}
-		// All the digits of an integer part, and some more for the quotient of two
-		// integers not to be rounded up to the next one
-		long integerPart = areIntegers(x, y) ?
-				integerDigits(x) - integerDigits(y) + 1 :
-				Math.min(x.precision(), integerDigits(x));
+		// Enough digits for the quotient of two integers not to be rounded up to
+		// the next one
+		long integerPart = areIntegers(x, y) ? integerDigits(x) : Math.min(x.precision(), integerDigits(x));
 		int digits = (int) Math.max(integerPart + QUOTIENT_GUARD_DIGITS, Math.max(x.precision(), y.precision()));
 		try {
 			return divide(x, y, decimalContext(digits));
@@ -353,9 +346,40 @@ final class BigArithmetic {
 		}
 		// More digits than a double holds: it is only rounded once in effect
 		double quotient = new BigDecimal(dividend).divide(new BigDecimal(divisor), DOUBLE_CONTEXT).doubleValue();
-		return quotient == Math.rint(quotient) ?
-				new RoundedQuotient(quotient, quotientAndRemainder[0]) :
-				(Number) Double.valueOf(quotient);
+		return Double.valueOf(quotient);
+	}
+
+	/**
+	 * Computes the integer part of a quotient, exactly.
+	 *
+	 * @param a dividend
+	 * @param b divisor
+	 * @return the quotient truncated toward zero, or {@code null} when an operand
+	 *         is not exact, the divisor is zero, or the quotient is too large
+	 */
+	static Number divideToInteger(Number a, Number b) {
+		if (!(a instanceof BigDecimal) && !(b instanceof BigDecimal)) {
+			BigInteger x = integerOf(a);
+			BigInteger y = integerOf(b);
+			return x == null || y == null || y.signum() == 0 ? null : integerResult(x.divide(y));
+		}
+		BigDecimal x = decimalOf(a);
+		BigDecimal y = decimalOf(b);
+		if (x == null || y == null || y.signum() == 0) {
+			return null;
+		}
+		if (x.abs().compareTo(y.abs()) < 0) {
+			return BigDecimal.ZERO;
+		}
+		if (integerDigits(x) - integerDigits(y) >= MAX_INTEGER_DIGITS) {
+			return null;
+		}
+		int scale = Math.max(x.scale(), y.scale());
+		try {
+			return new BigDecimal(x.setScale(scale).unscaledValue().divide(y.setScale(scale).unscaledValue()));
+		} catch (ArithmeticException outOfRange) {
+			return null;
+		}
 	}
 
 	/**

@@ -1962,6 +1962,14 @@ public class AVM implements VariableManager, Closeable {
 					position.next();
 					break;
 				}
+				case DIVIDE_TO_INTEGER: {
+					// stack[0] = divisor
+					// stack[1] = dividend
+					Object divisor = popNumber();
+					push(JRT.divideToInteger(popNumber(), divisor));
+					position.next();
+					break;
+				}
 				case SQRT: {
 					// stack[0] = arg to sqrt() function
 					push(JRT.sqrt(popNumber()));

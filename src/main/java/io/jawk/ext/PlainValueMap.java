@@ -35,7 +35,6 @@ import java.util.Set;
 import io.jawk.intermediate.UninitializedObject;
 import io.jawk.jrt.AssocArray;
 import io.jawk.jrt.AwkRuntimeException;
-import io.jawk.jrt.JRT;
 import io.jawk.jrt.SortedAssocArray;
 import io.jawk.jrt.StrNum;
 
@@ -80,9 +79,6 @@ final class PlainValueMap extends AbstractMap<Object, Object> {
 	static Object plain(Object value, Map<Map<Object, Object>, PlainValueMap> views) {
 		if (value instanceof StrNum) {
 			return ((StrNum) value).toJavaValue();
-		}
-		if (value instanceof Number) {
-			return JRT.toPlainNumber((Number) value);
 		}
 		if (value instanceof UninitializedObject) {
 			// an unassigned or untyped value reads as AWK's empty string

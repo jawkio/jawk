@@ -994,6 +994,9 @@ public class JRT {
 			zero &= s.charAt(index) == '0';
 			index++;
 		}
+		if (index == end && zero && sign != '-') {
+			return LONG_ZERO;
+		}
 		if (index == end && !zero) {
 			return BigArithmetic.parseInteger(s.substring(sign == '+' ? firstDigit : start, end), 10);
 		}
@@ -1297,11 +1300,10 @@ public class JRT {
 	/**
 	 * Divides two AWK scalars. The quotient of two integers is an exact integer
 	 * when there is no remainder: a {@link Long}, or a {@link BigInteger} when it
-	 * does not fit. Otherwise it is a {@link Double}, unless that one would be an
-	 * integer, as beyond 2^53: it is then a {@link BigDecimal}, so that
-	 * {@code int(x / y)} is exact. A quotient with a {@link BigDecimal} is a
-	 * {@link BigDecimal}, and any other one, or a division by zero, is computed in
-	 * floating point.
+	 * does not fit. Otherwise it is a double, as any other quotient: a number of a
+	 * type of its own when it is rounded to an integer, as beyond 2^53, for
+	 * {@link #truncate(Object)} to give the integer part of {@code x / y} exactly.
+	 * A quotient with a {@link BigDecimal} is a {@link BigDecimal}.
 	 *
 	 * @param o1 the dividend
 	 * @param o2 the divisor
@@ -1456,6 +1458,9 @@ public class JRT {
 	 * @return {@code int(o)} as a canonical AWK scalar
 	 */
 	public static Object truncate(Object o) {
+		if (o instanceof RoundedQuotient) {
+			return ((RoundedQuotient) o).integerPart();
+		}
 		Number number = toNumber(o);
 		if (isExactIntegral(number)) {
 			return number;
@@ -1821,7 +1826,7 @@ public class JRT {
 		if (value instanceof StrNum) {
 			return ((StrNum) value).toJavaValue();
 		}
-		if (value instanceof Double || value instanceof Float) {
+		if (value instanceof Double || value instanceof Float || value instanceof RoundedQuotient) {
 			return toScalarNumber(((Number) value).doubleValue());
 		}
 		if (value instanceof BigDecimal && BigArithmetic.stripFractionZeros((BigDecimal) value).scale() <= 0) {
@@ -1829,6 +1834,17 @@ public class JRT {
 			return integer == null ? value : BigArithmetic.toLongIfFits(integer);
 		}
 		return value;
+	}
+
+	/**
+	 * Returns a number as the Java type an extension function expects: a double
+	 * that the runtime represents with a type of its own becomes a {@link Double}.
+	 *
+	 * @param number number of the runtime
+	 * @return a {@link Double}, or the number itself
+	 */
+	public static Number toPlainNumber(Number number) {
+		return number instanceof RoundedQuotient ? (Number) Double.valueOf(number.doubleValue()) : number;
 	}
 
 	/**

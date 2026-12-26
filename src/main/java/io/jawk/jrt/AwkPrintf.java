@@ -919,7 +919,8 @@ public final class AwkPrintf {
 		}
 
 		private void renderSignedInteger(Flags flags, int width, int precision, Object arg) {
-			Number number = JRT.toNumber(arg);
+			// %d truncates as int() does, which knows the exact integer part of x / y
+			Number number = JRT.toNumber(arg instanceof RoundedQuotient ? JRT.truncate(arg) : arg);
 			BigInteger integer = BigArithmetic.isBig(number) ? BigArithmetic.toInteger(number) : null;
 			double d = integer == null ? number.doubleValue() : 0;
 			if (renderNonFinite('d', flags, width, d)) {

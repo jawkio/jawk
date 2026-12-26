@@ -46,6 +46,7 @@ import java.util.List;
  * <li>{@link Double}: a number with a fractional part or an exponent, as in any
  * AWK. An operation between an integer and a {@code Double} is a
  * {@code Double};</li>
+ * <li>{@link RoundedQuotient}: a {@code Double}, but for {@code int()};</li>
  * <li>{@link BigDecimal}: a decimal number handed over by Java, and whatever is
  * computed from it, also with a {@code Double}, which is then taken for the
  * decimal number it prints as ({@code 0.1} is a tenth). Results are rounded to
@@ -75,6 +76,9 @@ final class BigArithmetic {
 
 	/** Digits a {@link BigDecimal} division keeps past those of the integer part of its dividend. */
 	private static final int QUOTIENT_GUARD_DIGITS = 3;
+
+	/** Twice the digits of a double, and more. */
+	private static final MathContext DOUBLE_CONTEXT = new MathContext(40, RoundingMode.HALF_EVEN);
 
 	private static final MathContext DECIMAL_CONTEXT = new MathContext(DECIMAL_DIGITS, RoundingMode.HALF_EVEN);
 
@@ -308,9 +312,8 @@ final class BigArithmetic {
 	 * quotient neither a {@code long} nor a {@code double} represents.
 	 * <p>
 	 * The quotient of two integers is an integer when there is no remainder, and
-	 * a double otherwise. When a double does not hold any of its fractional part,
-	 * and would be an integer, the quotient is a {@link BigDecimal}:
-	 * {@code int(x / y)} is exact whatever the size of {@code x} and {@code y}.
+	 * a double otherwise: a {@link RoundedQuotient} when a double does not hold
+	 * any of its fractional part, and is an integer.
 	 * </p>
 	 *
 	 * @param a dividend
@@ -318,37 +321,64 @@ final class BigArithmetic {
 	 * @return the quotient
 	 */
 	static Number divide(Number a, Number b) {
-		boolean decimal = a instanceof BigDecimal || b instanceof BigDecimal;
-		if (!decimal) {
-			BigInteger x = integerOf(a);
-			BigInteger y = integerOf(b);
-			if (x == null || y == null || y.signum() == 0) {
-				return a.doubleValue() / b.doubleValue();
-			}
-			BigInteger[] quotientAndRemainder = x.divideAndRemainder(y);
-			if (quotientAndRemainder[1].signum() == 0) {
-				return integerResult(quotientAndRemainder[0]);
-			}
-		}
 		BigDecimal x = decimalOf(a);
 		BigDecimal y = decimalOf(b);
 		if (x == null || y == null || y.signum() == 0) {
 			return a.doubleValue() / b.doubleValue();
 		}
-		BigDecimal quotient;
+		if (!(a instanceof BigDecimal) && !(b instanceof BigDecimal)) {
+			BigInteger dividend = integerOf(a);
+			BigInteger divisor = integerOf(b);
+			return dividend == null || divisor == null ?
+					a.doubleValue() / b.doubleValue() :
+					divideIntegers(dividend, divisor);
+		}
+		// All the digits of an integer part, and some more for the quotient of two
+		// integers not to be rounded up to the next one
+		long integerPart = areIntegers(x, y) ?
+				integerDigits(x) - integerDigits(y) + 1 :
+				Math.min(x.precision(), integerDigits(x));
+		int digits = (int) Math.max(integerPart + QUOTIENT_GUARD_DIGITS, Math.max(x.precision(), y.precision()));
 		try {
-			// Enough digits for the quotient of two integers not to be rounded up
-			// to the next integer
-			long integerPart = Math.min(x.precision(), integerDigits(x)) + QUOTIENT_GUARD_DIGITS;
-			quotient = x.divide(y, decimalContext((int) Math.max(integerPart, Math.max(x.precision(), y.precision()))));
+			return divide(x, y, decimalContext(digits));
 		} catch (ArithmeticException outOfRange) {
 			return a.doubleValue() / b.doubleValue();
 		}
-		if (decimal) {
-			return quotient;
+	}
+
+	private static Number divideIntegers(BigInteger dividend, BigInteger divisor) {
+		BigInteger[] quotientAndRemainder = dividend.divideAndRemainder(divisor);
+		if (quotientAndRemainder[1].signum() == 0) {
+			return integerResult(quotientAndRemainder[0]);
 		}
-		double d = quotient.doubleValue();
-		return d == Math.rint(d) ? quotient : (Number) Double.valueOf(d);
+		// More digits than a double holds: it is only rounded once in effect
+		double quotient = new BigDecimal(dividend).divide(new BigDecimal(divisor), DOUBLE_CONTEXT).doubleValue();
+		return quotient == Math.rint(quotient) ?
+				new RoundedQuotient(quotient, quotientAndRemainder[0]) :
+				(Number) Double.valueOf(quotient);
+	}
+
+	/**
+	 * Divides two decimal numbers. {@link BigDecimal#divide(BigDecimal, MathContext)}
+	 * removes the trailing zeros of the quotient one by one, in a time that grows
+	 * with the square of the number of digits.
+	 */
+	private static BigDecimal divide(BigDecimal x, BigDecimal y, MathContext context) {
+		if (context.getPrecision() <= DIGITS_AT_ONCE) {
+			return x.divide(y, context);
+		}
+		int shift = Math.max(0, context.getPrecision() + QUOTIENT_GUARD_DIGITS + y.precision() - x.precision());
+		BigInteger[] quotientAndRemainder = x.unscaledValue()
+				.multiply(BigInteger.TEN.pow(shift))
+				.divideAndRemainder(y.unscaledValue());
+		BigInteger quotient = quotientAndRemainder[0];
+		long scale = (long) x.scale() - y.scale() + shift;
+		if (quotientAndRemainder[1].signum() != 0) {
+			// One more digit, for the quotient to round as with all the others
+			quotient = quotient.multiply(BigInteger.TEN).add(BigInteger.valueOf(quotient.signum()));
+			scale++;
+		}
+		return stripFractionZeros(new BigDecimal(quotient, Math.toIntExact(scale)).round(context));
 	}
 
 	/**
@@ -411,9 +441,13 @@ final class BigArithmetic {
 				long exponent = toLong(y);
 				if (Math.abs(exponent) <= MAX_DECIMAL_EXPONENT && BigDecimal.valueOf(exponent).compareTo(y) == 0) {
 					try {
-						return x.scale() <= 0 && exponent >= 0 && integerDigits(x) * exponent <= MAX_INTEGER_DIGITS ?
-								x.pow((int) exponent) :
-								x.pow((int) exponent, decimalContext(x.precision()));
+						if (x.scale() <= 0 && exponent >= 0 && integerDigits(x) * exponent <= MAX_INTEGER_DIGITS) {
+							return x.pow((int) exponent);
+						}
+						MathContext context = decimalContext(x.precision());
+						return exponent < 0 && x.precision() > DIGITS_AT_ONCE ?
+								divide(BigDecimal.ONE, x.pow((int) -exponent, context), context) :
+								x.pow((int) exponent, context);
 					} catch (ArithmeticException outOfRange) {
 						return Math.pow(a.doubleValue(), b.doubleValue());
 					}
@@ -482,10 +516,10 @@ final class BigArithmetic {
 	 */
 	static Number sqrt(Number number) {
 		double d = Math.sqrt(number.doubleValue());
-		if (!(number instanceof BigInteger) || ((BigInteger) number).signum() < 0) {
+		BigInteger value = number instanceof BigDecimal && ((BigDecimal) number).scale() > 0 ? null : toInteger(number);
+		if (value == null || value.signum() <= 0) {
 			return Double.valueOf(d);
 		}
-		BigInteger value = (BigInteger) number;
 		// Newton's method, from a power of two above the root
 		BigInteger root = BigInteger.ONE.shiftLeft((value.bitLength() + 1) / 2);
 		if (d < TWO_POW_53) {
@@ -719,6 +753,13 @@ final class BigArithmetic {
 			return shortest.toString();
 		}
 		BigInteger integer = toInteger(shortest);
-		return integer == null ? shortest.toString() : integer.toString();
+		if (integer != null) {
+			return integer.toString();
+		}
+		try {
+			return shortest.stripTrailingZeros().toString();
+		} catch (ArithmeticException outOfRange) {
+			return shortest.toString();
+		}
 	}
 }

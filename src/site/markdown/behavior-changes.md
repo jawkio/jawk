@@ -27,15 +27,14 @@ released version automatically via .github/scripts/stamp-behavior-changes.sh.
   `18446744073709551617` and `print 12345678901234567890 % 97` prints `3`. Any integer beyond 64
   bits, and any `^`, used to be a double, rounded to 53 bits, and gave `18446744073709551616` and
   `57`. An integer literal of 20 digits or more is now an integer constant (`1e20` stays a double).
-  A division that does not come out even is still a double, unless a double would round it to an
-  integer: `int(a / b)` is exact, and `a - int(a / b) * b` is `a % b`, for all integers.
+  A division that does not come out even is still a double, but `int(a / b)` is exact, and `a - int(a / b) * b` is `a % b`, for all integers.
   Consequences to know:
     - An integer that keeps growing gets slower and larger, instead of losing its low digits. A hash
       such as `h = h * 31 + c` needs a modulo (`% 2^32`), which now gives the exact result. Past
       1,048,576 bits (315,652 digits), a result is a double again, that is `inf`.
     - `2^1024` is an integer of 309 digits, which used to be `inf`.
-    - `%x`, `%X`, `%o` and `%u` print all the digits of an integer beyond 64 bits. They used to
-      fall back to `%g`, as gawk does.
+    - `%x`, `%X`, `%o` and `%u` print all the digits of a positive integer beyond 64 bits. They
+      used to fall back to `%g`, as gawk does, and still do for a negative one.
     - `eval()` returns a `java.math.BigInteger` when the result does not fit in a `Long`. It used
       to return a `Double`.
 - A `java.math.BigDecimal` given by Java code now computes in decimal, not in doubles, and so does

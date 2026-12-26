@@ -142,6 +142,26 @@ public class BigNumberTest {
 	}
 
 	@Test
+	public void quotientsOfIntegersAreDoubles() throws Exception {
+		AwkTestSupport.awkTest("Only int() and %d see the exact integer part of a quotient")
+				.script(
+						"BEGIN { OFMT = \"%.2f\"; t = int(1766700000123456789 / 10); print t, t / 1e8, 176670000012345678 / 1e8;"
+								+ " x = 10 ^ 17 / 7; print x, typeof(x), int(x); printf \"%d\\n\", x; a[x] = 1; for (k in a) print k;"
+								+ " y = int(10 ^ 30 / 7); print (sqrt(y * y) == y), y * 0.1 }")
+				.withExtensions(new GawkExtension())
+				.expectLines(
+						"176670000012345678 1766700000.12 1766700000.12",
+						"14285714285714286 number 14285714285714285",
+						"14285714285714285",
+						"14285714285714286",
+						"1 14285714285714287003619557376")
+				.runAndAssert();
+		Awk awk = new Awk();
+		assertEquals(14285714285714286L, awk.eval("10 ^ 17 / 7"));
+		assertEquals(Double.valueOf(Math.pow(2, 70) / 3), awk.eval("2 ^ 70 / 3"));
+	}
+
+	@Test
 	public void bigIntegersWorkWhereverNumbersDo() throws Exception {
 		AwkTestSupport.awkTest("Subscripts, strings, truth, fields and types")
 				.script(

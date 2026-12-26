@@ -211,8 +211,7 @@ Jawk differs from `gawk -M` as follows:
   `PREC` nor `ROUNDMODE`. Decimal arithmetic is available to the values that Java code gives as
   `BigDecimal` (see [Variables and Arguments](java-variables.html#big-numbers)).
 - An operation between an integer and a double is computed in double.
-- A division that does not come out even is a double, unless a double would round it to an integer.
-  `int(a / b)` is therefore always exact.
+- A division that does not come out even is a double, but `int(a / b)` is always exact.
 - `sqrt()` of the square of an integer is exact. The other math functions compute in double.
 - Integers are limited to 1,048,576 bits (315,652 digits). A larger result is a double, that is
   `inf`, so that a number growing by mistake does not exhaust the memory.
@@ -241,8 +240,8 @@ numbers with `CONVFMT` (integral values print without a fractional part), `%c` p
 character of a numeric code point or the first character of a string, `%i` is an alias for `%d`,
 dynamic `*` width and precision consume arguments (a negative width left-justifies, a negative
 precision means no precision), gawk positional specifiers (`%2$s`) and the `'` grouping flag are
-honored, integers of any size print all their digits with every integer conversion,
-other out-of-range numbers wrap or fall back exactly as in gawk, halfway cases round to even
+honored, integers of any size print all their digits (except a negative integer beyond 64 bits with
+`%x`, `%X`, `%o` or `%u`), other out-of-range numbers wrap or fall back exactly as in gawk, halfway cases round to even
 (`printf "%.0f", 2.5` prints `2`), too few arguments is a fatal error, and unknown conversion
 specifiers print verbatim without consuming an argument.
 

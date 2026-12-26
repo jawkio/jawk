@@ -208,7 +208,8 @@ public class BigArithmeticTest {
 		assertEquals(Long.valueOf(10L), JRT.divide(JRT.pow(10L, 30L), JRT.pow(10L, 29L)));
 		// Neither operand fits in a double, but the quotient does
 		assertEquals(Double.valueOf(0.4), JRT.divide(JRT.pow(10L, 400L), JRT.multiply(25L, JRT.pow(10L, 399L))));
-		assertNumberEquals("922337203685477580.7", JRT.divide(Long.MAX_VALUE, 10L));
+		assertEquals(922337203685477632L, JRT.toJavaScalar(JRT.divide(Long.MAX_VALUE, 10L)));
+		assertEquals(922337203685477580L, JRT.truncate(JRT.divide(Long.MAX_VALUE, 10L)));
 		assertEquals(Double.POSITIVE_INFINITY, JRT.divide(JRT.pow(10L, 30L), 0L));
 		assertEquals(Double.NEGATIVE_INFINITY, JRT.divide(decimal("-1.5"), 0L));
 		assertTrue(((Double) JRT.mod(JRT.pow(10L, 30L), 0L)).isNaN());
@@ -256,15 +257,25 @@ public class BigArithmeticTest {
 		assertNumberEquals(integer(a.toString()).divide(integer(b.toString())).toString(), quotient);
 		assertTrue(JRT.compare2(JRT.subtract(a, JRT.multiply(quotient, b)), JRT.mod(a, b), 0));
 		assertEquals(integer(a.toString()).pow(3).toString(), JRT.pow(a, 3L).toString());
+		assertNumberEquals("1428571428571428571428571428571428571428", JRT.truncate(JRT.divide(decimal("1E+40"), 7L)));
+		assertEquals("1E+400000", toAwkString(JRT.add(decimal("1E+400000"), 1L)));
 	}
 
 	@Test
 	public void quotientsAreNotRoundedToAnInteger() {
 		// The nearest double is 1000000000
 		Object quotient = JRT.divide(999999999999999999L, 1000000000L);
-		assertNumberEquals("999999999.999999999", quotient);
-		assertNumberEquals("999999999", JRT.truncate(quotient));
-		assertNumberEquals("1E-400", JRT.divide(1L, JRT.pow(10L, 400L)));
+		assertEquals("1000000000", toAwkString(quotient));
+		assertEquals(1000000000L, JRT.toJavaScalar(quotient));
+		assertEquals(999999999L, JRT.truncate(quotient));
+		// Anything else than int() takes it for the double it is
+		assertEquals(Double.valueOf(1000000001), JRT.add(quotient, 1L));
+		assertEquals(Double.valueOf(-1000000000), JRT.negate(quotient));
+		assertTrue(JRT.compare2(quotient, 1000000000L, 0));
+		assertTrue(JRT.compare2(quotient, JRT.pow(10L, 30L), -1));
+		assertEquals("999999999 1e+09", AwkPrintf.sprintf(Locale.US, "%.6g", "%d %g", quotient, 1e9));
+		assertEquals(Double.valueOf(1e9), JRT.toPlainNumber((Number) quotient));
+		assertEquals(Double.valueOf(0), JRT.toNumber(JRT.divide(1L, JRT.pow(10L, 400L))));
 	}
 
 	@Test
@@ -284,7 +295,8 @@ public class BigArithmeticTest {
 				{ "-.5x", "-0.5" },
 				{ ".", "0" },
 				{ "-0", "-0.0" },
-				{ "0000000000000000000000", "0.0" },
+				{ "0000000000000000000000", "0" },
+				{ "-0000000000000000000000", "-0.0" },
 				{ "9223372036854775807", "9223372036854775807" },
 				{ "9223372036854775808", "9223372036854775808" },
 				{ "-9223372036854775808", "-9223372036854775808" },
@@ -340,7 +352,9 @@ public class BigArithmeticTest {
 			}
 			Object quotient = JRT.divide(a, b);
 			assertEquals(a + " / " + b, a / b, JRT.toJavaScalar(JRT.truncate(quotient)));
-			assertEquals(a + " / " + b, quotient, JRT.divide(Long.toString(a), Long.toString(b)));
+			Object ofTexts = JRT.divide(Long.toString(a), Long.toString(b));
+			assertEquals(a + " / " + b, JRT.toJavaScalar(quotient), JRT.toJavaScalar(ofTexts));
+			assertEquals(a + " / " + b, JRT.truncate(quotient), JRT.truncate(ofTexts));
 		}
 	}
 
@@ -378,8 +392,31 @@ public class BigArithmeticTest {
 		Object power = JRT.pow(10L, 300_000L);
 		Object quotient = JRT.divide(JRT.add(JRT.multiply(3L, power), 1L), 3L);
 		assertEquals(power.toString(), toAwkString(JRT.truncate(quotient)));
+		assertEquals(0L, JRT.toJavaScalar(JRT.divide(1L, power)));
+		assertEquals("1E-300000", toAwkString(JRT.divide(decimal("1"), power)));
+		assertEquals("1E-300000", toAwkString(JRT.pow(new BigDecimal((BigInteger) power), -1L)));
+		assertEquals("1", toAwkString(JRT.divide(new BigDecimal((BigInteger) power), power)));
 		assertEquals("0.5", toAwkString(new BigDecimal("0.5").setScale(200_000)));
 		assertEquals("25", toAwkString(new BigDecimal("25").setScale(200_000)));
+	}
+
+	@Test
+	public void longDecimalQuotientsRoundAsBigDecimalDoes() {
+		Random random = new Random(11);
+		for (int i = 0; i < 200; i++) {
+			BigDecimal x = new BigDecimal(
+					new BigInteger(3500 + random.nextInt(600), random).add(BigInteger.ONE),
+					random.nextInt(50) - 25);
+			BigDecimal y = new BigDecimal(
+					new BigInteger(1 + random.nextInt(4000), random).add(BigInteger.ONE),
+					random.nextInt(50) - 25);
+			Object quotient = JRT.divide(i % 2 == 0 ? x : x.negate(), y);
+			BigDecimal exact = (i % 2 == 0 ? x : x.negate())
+					.divide(y, ((BigDecimal) quotient).scale() + 5, RoundingMode.HALF_EVEN);
+			BigDecimal error = exact.subtract((BigDecimal) quotient).abs();
+			assertTrue(error.compareTo(((BigDecimal) quotient).ulp()) <= 0);
+			assertTrue(((BigDecimal) quotient).precision() <= Math.max(x.precision(), y.precision()) + 30);
+		}
 	}
 
 	@Test

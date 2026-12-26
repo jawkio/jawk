@@ -102,7 +102,10 @@ public class AwkDecimalTest {
 			Number actual = AwkDecimal.multiply(a, b);
 			check(operands, product, a.doubleValue() * b.doubleValue(), actual);
 			boolean integers = isInteger(a) && isInteger(b);
-			assertEquals(operands, integers || fits(product), !(actual instanceof Double));
+			assertEquals(
+					operands,
+					integers || fits(product) || product.stripTrailingZeros().scale() <= 0,
+					!(actual instanceof Double));
 			if (actual instanceof AwkDecimal) {
 				exact++;
 			}
@@ -159,7 +162,7 @@ public class AwkDecimalTest {
 				found++;
 			}
 			check(a + " / " + b, quotient, a.doubleValue() / b.doubleValue(), actual);
-			if (a instanceof Long && b instanceof Long) {
+			if (a instanceof Long && b instanceof Long && a.longValue() % b.longValue() != 0) {
 				assertEquals(actual, AwkDecimal.divide(a.longValue(), b.longValue()));
 			}
 		}
@@ -226,12 +229,73 @@ public class AwkDecimalTest {
 	}
 
 	@Test
+	public void bigIntegersAndDecimalsGiveNumbersThatFit() {
+		int exact = 0;
+		for (int i = 0; i < ROUNDS / 4; i++) {
+			BigInteger a = BigInteger.TEN.pow(19 + random.nextInt(8)).multiply(BigInteger.valueOf(random.nextInt(900) + 1));
+			AwkDecimal b = new AwkDecimal(random.nextInt(2000) - 1000, random.nextInt(19));
+			BigDecimal x = new BigDecimal(a);
+			BigDecimal y = b.toBigDecimal();
+			Object[] results = { JRT.multiply(a, b), JRT.multiply(b, a), JRT.add(a, b), JRT.subtract(b, a) };
+			BigDecimal[] expected = { x.multiply(y), x.multiply(y), x.add(y), y.subtract(x) };
+			for (int j = 0; j < results.length; j++) {
+				boolean isInteger = expected[j].signum() == 0 || expected[j].stripTrailingZeros().scale() <= 0;
+				assertEquals(a + " " + b, isInteger || fits(expected[j]), !(results[j] instanceof Double));
+				if (!(results[j] instanceof Double)) {
+					assertEquals(a + " " + b, 0, expected[j].compareTo(exactResult(results[j])));
+					exact++;
+				}
+			}
+		}
+		assertTrue("exact results: " + exact, exact > ROUNDS / 4);
+		assertEquals(new AwkDecimal(1, 1), JRT.divide(JRT.pow(2L, 70L), JRT.multiply(10L, JRT.pow(2L, 70L))));
+		assertEquals(1000000000000000001L, JRT.add(JRT.multiply(JRT.pow(10L, 20L), "0.01"), 1L));
+	}
+
+	@Test
+	public void integersDivideExactlyWhateverTheyComeFrom() {
+		assertEquals(751473880895586339L, JRT.divide("751473880895586339", "1.0"));
+		assertEquals(18014398509481983L, JRT.divide(JRT.multiply("0.5", 36028797018963966L), 1L));
+		assertEquals(10000000000000000L, JRT.divide(1L, "0.0000000000000001"));
+		assertEquals(10000000000000000L, JRT.pow("0.01", -8L));
+		assertEquals(10000000000000000L, JRT.pow("0.0001", -4L));
+		assertEquals(new BigInteger("100000000000000000000"), JRT.pow("0.00001", -4L));
+		assertEquals(new BigInteger("9223372036854775808"), JRT.negate(new AwkDecimal(Long.MIN_VALUE, 0)));
+		assertEquals(new AwkDecimal(16777216, 9), JRT.divide("1.000000000000000000", "59.604644775390625"));
+	}
+
+	@Test
+	public void smallestDigitsCompute() {
+		AwkDecimal smallest = new AwkDecimal(Long.MIN_VALUE, 4);
+		assertEquals(new AwkDecimal(0, 0), JRT.mod(smallest, smallest));
+		assertEquals(1L, JRT.divideToInteger(smallest, smallest));
+		assertEquals(new AwkDecimal(1, 0), JRT.divide(smallest, smallest));
+		assertEquals(
+				0,
+				exactResult(JRT.divideToInteger(smallest, new AwkDecimal(-1, 4))).compareTo(BigDecimal.valueOf(2).pow(63)));
+	}
+
+	@Test
+	public void otherIntegersOfJavaAreIntegers() {
+		assertEquals(3L, JRT.toNumber(Short.valueOf((short) 3)));
+		assertEquals(-3L, JRT.toNumber(Byte.valueOf((byte) -3)));
+		assertFalse(JRT.compare2(new GawkBool(true), JRT.toNumber("1.00000000000000001"), 0));
+		assertTrue(JRT.compare2(new GawkBool(true), 1L, 0));
+	}
+
+	@Test
 	public void trailingZerosDoNotMatter() {
+		assertEquals(new AwkDecimal(12345678901L, 1), JRT.toNumber("1234567890.1000000000"));
+		assertEquals(new AwkDecimal(1, 1), JRT.toNumber("0.10000000000000000000"));
+		assertEquals(new AwkDecimal(185700801854892550L, 0), JRT.toNumber("185700801854892550.00"));
+		// So does a BigDecimal computed with a quotient, or a double from Java
+		assertEquals(new BigDecimal("1.990"), JRT.multiply(new BigDecimal("19.90"), AwkDecimal.fromDouble(0.1)));
+		assertEquals(new BigDecimal("20.15"), JRT.add(new BigDecimal("19.90"), JRT.divide(1L, 4L)));
 		assertEquals("978082.282943545563", JRT.multiply("322.35", "3034.22454767658").toString());
 		assertEquals(new AwkDecimal(125, 3), JRT.divide("1.200000000000000000", "9.60000000000000000"));
 		assertEquals(new AwkDecimal(0, 0), JRT.mod("10.5", "0.300000000000000000"));
 		assertEquals(1999999999999L, JRT.divideToInteger("999999999999.99999", "0.5000000"));
-		assertEquals(new AwkDecimal(95367431640625L, 0), JRT.pow("0.2", -20L));
+		assertEquals(95367431640625L, JRT.pow("0.2", -20L));
 	}
 
 	@Test
@@ -260,14 +324,15 @@ public class AwkDecimalTest {
 			check(base + " ^ " + exponent, expected, Math.pow(base.doubleValue(), exponent), actual);
 			Number inverse = AwkDecimal.pow(base, -exponent);
 			if (inverse != null) {
-				assertEquals(0, exact(inverse).multiply(expected).compareTo(BigDecimal.ONE));
+				assertEquals(0, exactResult(inverse).multiply(expected).compareTo(BigDecimal.ONE));
 			}
 		}
 		assertNull(AwkDecimal.pow(new AwkDecimal(0, 1), -1));
 		assertNull(AwkDecimal.pow(new AwkDecimal(15, 1), Long.MIN_VALUE));
 		assertNull(AwkDecimal.pow(new AwkDecimal(15, 1), Long.MAX_VALUE));
 		assertEquals(new AwkDecimal(1, 0), AwkDecimal.pow(new AwkDecimal(0, 0), 0));
-		assertEquals(new AwkDecimal(4, 0), AwkDecimal.pow(new AwkDecimal(5, 1), -2));
+		assertEquals(4L, AwkDecimal.pow(new AwkDecimal(5, 1), -2));
+		assertEquals(new AwkDecimal(59604644775390625L, 16), AwkDecimal.pow(new AwkDecimal(8, 1), -8));
 	}
 
 	@Test

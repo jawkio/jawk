@@ -883,6 +883,9 @@ public class JRT {
 		if (o instanceof GawkBool) {
 			return ((GawkBool) o).longValue();
 		}
+		if (o instanceof Short || o instanceof Byte) {
+			return ((Number) o).longValue();
+		}
 		if (o instanceof Number || o instanceof Character) {
 			// A Float from Java
 			return Double.valueOf(toDouble(o));
@@ -1911,6 +1914,9 @@ public class JRT {
 		if (areDecimals(o1, o2)) {
 			return compareNumbers(AwkDecimal.compare(o1, o2), 0, mode);
 		}
+		if (o1 instanceof GawkBool || o2 instanceof GawkBool) {
+			return compareNumbers(toNumber(o1), toNumber(o2), mode);
+		}
 		return isAnyBig(o1, o2) ?
 				BigArithmetic.compare(o1, o2, mode) :
 				compareNumbers(o1.doubleValue(), o2.doubleValue(), mode);
@@ -1947,7 +1953,10 @@ public class JRT {
 		}
 		if (value instanceof AwkDecimal) {
 			AwkDecimal decimal = (AwkDecimal) value;
-			return decimal.isIntegral() ? (Object) decimal.longValue() : (Object) decimal.doubleValue();
+			// As it prints: a double has no fractional part from 2^53
+			return decimal.isIntegral() || Math.abs(decimal.longValue()) >= TWO_POW_53 ?
+					(Object) decimal.roundedValue() :
+					(Object) toScalarNumber(decimal.doubleValue());
 		}
 		if (value instanceof BigDecimal && BigArithmetic.stripFractionZeros((BigDecimal) value).scale() <= 0) {
 			BigInteger integer = BigArithmetic.toInteger((BigDecimal) value);

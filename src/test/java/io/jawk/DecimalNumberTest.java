@@ -193,8 +193,9 @@ public class DecimalNumberTest {
 	public void functionsOfJawkReceiveTheExactNumber() throws Exception {
 		check(
 				"BEGIN { CONVFMT = \"%.2f\"; x = 2.675; print x \"\", gensub(/z/, \"\", 1, x), toupper(x);"
-						+ " x = 1234567890.12345678; print strtonum(x) == x; a[1] = x; asort(a); print a[1] == x }",
+						+ " x = 1234567890.12345678; print strtonum(x) == x; y = sqrt(0.01); print strtonum(y) * 3 == y * 3; a[1] = x; asort(a); print a[1] == x }",
 				"2.68 2.68 2.68",
+				"1",
 				"1",
 				"1");
 	}
@@ -225,6 +226,9 @@ public class DecimalNumberTest {
 		assertEquals(2.5, awk.eval("5 / 2"));
 		assertEquals(2L, awk.eval("0.5 * 4"));
 		assertEquals(0.1, awk.compileExpression("0.10").getConstantValue());
+		// A double beyond 2^53 has no fractional part
+		assertEquals(9007199254740994L, awk.eval("9007199254740993.5"));
+		assertEquals(876528000061728394L, awk.eval("$1 * 0.5", "1753056000123456789"));
 	}
 
 	@Test

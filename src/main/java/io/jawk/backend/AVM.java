@@ -3467,7 +3467,8 @@ public class AVM implements VariableManager, Closeable {
 		if (result == null) {
 			return "";
 		}
-		if (result instanceof BigDecimal && function.returnsRawValue()) {
+		if (result instanceof BigDecimal && function.returnsRawValue()
+				|| result instanceof Double && function.isPartOfJawk()) {
 			return result;
 		}
 		if (isHostScalar(result) || result instanceof Map && !(result instanceof AssocArray)) {

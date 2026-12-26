@@ -531,13 +531,23 @@ public final class ExtensionFunction implements Serializable {
 	}
 
 	/**
+	 * Returns whether this function is one of Jawk, which computes with the
+	 * numbers of the script as the script does.
+	 *
+	 * @return {@code false} for a function of the host application
+	 */
+	public boolean isPartOfJawk() {
+		return declaringType.getName().startsWith(JAWK_EXTENSIONS);
+	}
+
+	/**
 	 * Converts an argument to a plain Java value unless its parameter opted in to
 	 * raw values. Only {@code @JawkAssocArray} parameters receive arrays: an
 	 * array reaching a plain scalar parameter is an array used in a scalar
 	 * context.
 	 */
 	private Object argumentValue(int parameterIndex, Object arg, Map<Map<Object, Object>, PlainValueMap> views) {
-		if (arg instanceof AwkDecimal && declaringType.getName().startsWith(JAWK_EXTENSIONS)) {
+		if (arg instanceof AwkDecimal && isPartOfJawk()) {
 			// The functions of Jawk compute as the script does
 			return arg;
 		}

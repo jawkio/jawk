@@ -215,7 +215,7 @@ public final class AwkPrintf {
 		}
 		if (Math.abs(number.longValue()) >= MAX_DOUBLE_INTEGER) {
 			// As a double, which has no fractional part from there
-			return number.toBigDecimal().setScale(0, RoundingMode.HALF_EVEN).toString();
+			return Long.toString(number.roundedValue());
 		}
 		String format = conversionFormat == null ? DEFAULT_CONVFMT : conversionFormat;
 		return sprintf(locale, DEFAULT_CONVFMT, format, number);

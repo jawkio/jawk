@@ -52,6 +52,11 @@ released version automatically via .github/scripts/stamp-behavior-changes.sh.
     - `printf` rounds the number that is written: `printf "%.1f", 0.15` prints `0.2`, the closest
       even digit, instead of `0.1`.
     - Many large results are exact integers, and print as such: `100000000.5 * 2` is one.
+    - A number with a small fraction prints with `OFMT` or `CONVFMT`, even when a double loses this
+      fraction: `4503599627370497.3` prints as `4.5036e+15`, instead of `4503599627370497`. From
+      2^53, it still prints as an integer.
+    - A double that `--persist` saves, such as `sqrt(0.01)`, is restored as the decimal number that
+      it prints as, when this one has 15 digits at most.
     - A negative number times `0` is `0` for decimal numbers too, no longer `-0`.
     - Java code still receives a `Double` from `eval()`, `getVariable()`, sinks and extension
       functions, and a `Double` that it gives counts as the decimal number that it prints as. The

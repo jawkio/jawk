@@ -208,7 +208,7 @@ public class BigArithmeticTest {
 		assertEquals(Double.valueOf(1e30 / 7e29), JRT.divide(JRT.pow(10L, 30L), JRT.multiply(7L, JRT.pow(10L, 29L))));
 		assertEquals(Long.valueOf(10L), JRT.divide(JRT.pow(10L, 30L), JRT.pow(10L, 29L)));
 		// Neither operand fits in a double, but the quotient does
-		assertEquals(Double.valueOf(0.4), JRT.divide(JRT.pow(10L, 400L), JRT.multiply(25L, JRT.pow(10L, 399L))));
+		assertEquals(new AwkDecimal(4, 1), JRT.divide(JRT.pow(10L, 400L), JRT.multiply(25L, JRT.pow(10L, 399L))));
 		assertEquals(922337203685477632L, JRT.toJavaScalar(JRT.divide(Long.MAX_VALUE, 10L)));
 		assertEquals(922337203685477580L, JRT.divideToInteger(Long.MAX_VALUE, 10L));
 		assertEquals(Double.POSITIVE_INFINITY, JRT.divide(JRT.pow(10L, 30L), 0L));

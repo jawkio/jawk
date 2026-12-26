@@ -200,7 +200,8 @@ final class BigArithmetic {
 			return BigDecimal.valueOf(number.longValue());
 		}
 		if (number instanceof AwkDecimal) {
-			return ((AwkDecimal) number).toBigDecimal();
+			// The zeros that computing left would show in the results
+			return ((AwkDecimal) number).strip().toBigDecimal();
 		}
 		double d = number.doubleValue();
 		return Double.isNaN(d) || Double.isInfinite(d) ? null : BigDecimal.valueOf(d);
@@ -254,6 +255,12 @@ final class BigArithmetic {
 			if (x != null && y != null) {
 				return integerResult(x.add(y));
 			}
+			if (hasDigits(a) && hasDigits(b)) {
+				return digitsResult(
+						alignedDigits(a, b).add(alignedDigits(b, a)),
+						Math.max(AwkDecimal.scaleOf(a), AwkDecimal.scaleOf(b)),
+						a.doubleValue() + b.doubleValue());
+			}
 		}
 		return a.doubleValue() + b.doubleValue();
 	}
@@ -283,6 +290,12 @@ final class BigArithmetic {
 			if (x != null && y != null) {
 				return integerResult(x.subtract(y));
 			}
+			if (hasDigits(a) && hasDigits(b)) {
+				return digitsResult(
+						alignedDigits(a, b).subtract(alignedDigits(b, a)),
+						Math.max(AwkDecimal.scaleOf(a), AwkDecimal.scaleOf(b)),
+						a.doubleValue() - b.doubleValue());
+			}
 		}
 		return a.doubleValue() - b.doubleValue();
 	}
@@ -310,8 +323,15 @@ final class BigArithmetic {
 			BigInteger x = integerOf(a);
 			BigInteger y = integerOf(b);
 			// The product has at least one bit less than its operands together
-			if (x != null && y != null && x.bitLength() + y.bitLength() - 1 <= MAX_INTEGER_BITS) {
-				return integerResult(x.multiply(y));
+			if (x != null && y != null) {
+				if (x.bitLength() + y.bitLength() - 1 <= MAX_INTEGER_BITS) {
+					return integerResult(x.multiply(y));
+				}
+			} else if (hasDigits(a) && hasDigits(b)) {
+				return digitsResult(
+						AwkDecimal.digitsOf(a).multiply(AwkDecimal.digitsOf(b)),
+						AwkDecimal.scaleOf(a) + AwkDecimal.scaleOf(b),
+						a.doubleValue() * b.doubleValue());
 			}
 		}
 		return a.doubleValue() * b.doubleValue();
@@ -333,11 +353,9 @@ final class BigArithmetic {
 			return a.doubleValue() / b.doubleValue();
 		}
 		if (!(a instanceof BigDecimal) && !(b instanceof BigDecimal)) {
-			BigInteger dividend = integerOf(a);
-			BigInteger divisor = integerOf(b);
-			return dividend == null || divisor == null ?
-					a.doubleValue() / b.doubleValue() :
-					divideIntegers(dividend, divisor);
+			return hasDigits(a) && hasDigits(b) ?
+					divideIntegers(alignedDigits(a, b), alignedDigits(b, a)) :
+					a.doubleValue() / b.doubleValue();
 		}
 		// Enough digits for the quotient of two integers not to be rounded up to
 		// the next one
@@ -357,7 +375,37 @@ final class BigArithmetic {
 		}
 		// More digits than a double holds: it is only rounded once in effect
 		double quotient = new BigDecimal(dividend).divide(new BigDecimal(divisor), DOUBLE_CONTEXT).doubleValue();
-		return Double.valueOf(quotient);
+		Number exact = AwkDecimal.fromDouble(quotient);
+		boolean isExact = exact instanceof AwkDecimal
+				&& AwkDecimal.digitsOf(exact)
+						.multiply(divisor)
+						.equals(dividend.multiply(BigInteger.TEN.pow(AwkDecimal.scaleOf(exact))));
+		return isExact ? exact : (Number) Double.valueOf(quotient);
+	}
+
+	/**
+	 * Returns a computed number.
+	 *
+	 * @param digits digits of the number
+	 * @param scale number of digits after the decimal point
+	 * @param rounded the number as a double
+	 * @return an integer, an {@link AwkDecimal} when the digits fit, or {@code rounded}
+	 */
+	private static Number digitsResult(BigInteger digits, int scale, double rounded) {
+		BigInteger stripped = digits;
+		int decimals = scale;
+		while (decimals > 0 && !stripped.testBit(0)) {
+			BigInteger[] tenth = stripped.divideAndRemainder(BigInteger.TEN);
+			if (tenth[1].signum() != 0) {
+				break;
+			}
+			stripped = tenth[0];
+			decimals--;
+		}
+		if (decimals == 0) {
+			return integerResult(stripped);
+		}
+		return AwkDecimal.fits(stripped, decimals) ? new AwkDecimal(stripped.longValue(), decimals) : (Number) rounded;
 	}
 
 	/** Returns the digits of a number, with as many decimals as another one when it has more. */

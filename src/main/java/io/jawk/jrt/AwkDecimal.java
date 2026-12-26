@@ -24,6 +24,7 @@ package io.jawk.jrt;
 
 import java.math.BigDecimal;
 import java.math.BigInteger;
+import java.math.RoundingMode;
 
 /**
  * Decimal number of a script: {@code 19.90} is 1990 with a scale of 2, and not
@@ -53,6 +54,12 @@ public final class AwkDecimal extends Number implements Comparable<AwkDecimal> {
 	private static final int MAX_TEXT_LENGTH = 40;
 
 	private static final int MAX_EXPONENT_DIGITS = 4;
+
+	/** A little more than 2^63. */
+	private static final double MAX_DIGITS = 9.3e18;
+
+	/** A little less than 2^63. */
+	private static final double MAX_QUOTIENT = 9.2e18;
 
 	private static final long[] POWERS = new long[MAX_SCALE + 1];
 
@@ -130,7 +137,7 @@ public final class AwkDecimal extends Number implements Comparable<AwkDecimal> {
 			// Only a double has a negative zero
 			return text.charAt(0) == '-' ? null : new AwkDecimal(0, 0);
 		}
-		if (value.scale() > MAX_SCALE && value.precision() <= MAX_SCALE + 1) {
+		if (value.scale() > MAX_SCALE || value.scale() > 0 && value.precision() > MAX_SCALE) {
 			value = value.stripTrailingZeros();
 		}
 		if (value.scale() > MAX_SCALE || (long) value.precision() - Math.min(value.scale(), 0) > MAX_SCALE) {
@@ -228,16 +235,21 @@ public final class AwkDecimal extends Number implements Comparable<AwkDecimal> {
 		return number instanceof BigInteger ? (BigInteger) number : BigInteger.valueOf(unscaledOf(number));
 	}
 
+	/** Returns whether an {@link AwkDecimal} holds a number. */
+	static boolean fits(BigInteger digits, int decimals) {
+		return decimals <= MAX_SCALE && digits.bitLength() < Long.SIZE;
+	}
+
 	/** Returns whether a number still fits in 64 bits with that many more zeros. */
 	private static boolean fits(long value, int zeros) {
-		return value <= LIMITS[zeros] && value >= -LIMITS[zeros];
+		return zeros == 0 || value <= LIMITS[zeros] && value >= -LIMITS[zeros];
 	}
 
 	/**
 	 * Removes the trailing zeros of the fractional part. The constants matter:
 	 * dividing by one takes no division, unlike dividing by an element of an array.
 	 */
-	private AwkDecimal strip() {
+	AwkDecimal strip() {
 		long digits = unscaled;
 		int decimals = scale;
 		// A multiple of 10^n is one of 2^n
@@ -308,7 +320,7 @@ public final class AwkDecimal extends Number implements Comparable<AwkDecimal> {
 			Number y = strip(b);
 			sum = add(unscaledOf(x), scaleOf(x), unscaledOf(y), scaleOf(y));
 		}
-		return sum == null ? BigArithmetic.add(a, b) : sum;
+		return sum == null ? longSum(a, b) : sum;
 	}
 
 	private static AwkDecimal add(long a, int scaleOfA, long b, int scaleOfB) {
@@ -329,6 +341,17 @@ public final class AwkDecimal extends Number implements Comparable<AwkDecimal> {
 		}
 		long sum = x + y;
 		return ((x ^ sum) & (y ^ sum)) < 0 ? null : new AwkDecimal(sum, scale);
+	}
+
+	/** Adds two numbers whose digits do not fit once they have as many decimals. */
+	private static Number longSum(Number a, Number b) {
+		int scaleOfA = scaleOf(strip(a));
+		int scaleOfB = scaleOf(strip(b));
+		double sum = a.doubleValue() + b.doubleValue();
+		// Numbers with different decimals have a sum that keeps the longest ones
+		return scaleOfA != scaleOfB && Math.abs(sum) * DOUBLE_POWERS[Math.max(scaleOfA, scaleOfB)] > MAX_DIGITS ?
+				Double.valueOf(sum) :
+				BigArithmetic.add(a, b);
 	}
 
 	/**
@@ -352,10 +375,7 @@ public final class AwkDecimal extends Number implements Comparable<AwkDecimal> {
 	 */
 	static Number multiply(Number a, Number b) {
 		AwkDecimal product = product(a, b);
-		if (product == null) {
-			product = strippedProduct(a, b);
-		}
-		return product == null ? BigArithmetic.multiply(a, b) : product;
+		return product == null ? strippedProduct(a, b) : product;
 	}
 
 	private static AwkDecimal product(Number a, Number b) {
@@ -366,7 +386,7 @@ public final class AwkDecimal extends Number implements Comparable<AwkDecimal> {
 	}
 
 	/** Multiplies two numbers without the trailing zeros of the product: each one comes from a 2 and a 5. */
-	private static AwkDecimal strippedProduct(Number a, Number b) {
+	private static Number strippedProduct(Number a, Number b) {
 		long x = unscaledOf(a);
 		long y = unscaledOf(b);
 		int scale = scaleOf(a) + scaleOf(b);
@@ -385,7 +405,12 @@ public final class AwkDecimal extends Number implements Comparable<AwkDecimal> {
 			}
 			scale--;
 		}
-		return scale <= MAX_SCALE && JRT.isLongProduct(x, y) ? new AwkDecimal(x * y, scale) : null;
+		if (scale <= MAX_SCALE && JRT.isLongProduct(x, y)) {
+			return new AwkDecimal(x * y, scale);
+		}
+		return scale == 0 ?
+				BigArithmetic.multiply(Long.valueOf(x), Long.valueOf(y)) :
+				Double.valueOf(a.doubleValue() * b.doubleValue());
 	}
 
 	/**
@@ -397,6 +422,9 @@ public final class AwkDecimal extends Number implements Comparable<AwkDecimal> {
 	 */
 	static Number divide(Number a, Number b) {
 		double quotient = a.doubleValue() / b.doubleValue();
+		if (Math.abs(quotient) >= DOUBLE_DIGITS_LIMIT) {
+			return longQuotient(a, b, quotient);
+		}
 		long dividend = unscaledOf(a);
 		long divisor = unscaledOf(b);
 		int shift = scaleOf(b) - scaleOf(a);
@@ -404,11 +432,22 @@ public final class AwkDecimal extends Number implements Comparable<AwkDecimal> {
 			dividend *= POWERS[shift];
 		} else if (shift < 0) {
 			if (!fits(divisor, -shift)) {
-				return divideByLong(((AwkDecimal) a).strip(), strip(b), quotient);
+				Number x = strip(a);
+				Number y = strip(b);
+				return x == a && y == b ? divideByLong((AwkDecimal) a, b, quotient) : divide(x, y);
 			}
 			divisor *= POWERS[-shift];
 		}
 		return quotient(dividend, divisor, quotient);
+	}
+
+	/** Returns a quotient from 10^15: it is exact when it is an integer. */
+	private static Number longQuotient(Number a, Number b, double quotient) {
+		if (unscaledOf(b) == 0 || unscaledOf(mod(a, b)) != 0) {
+			return Double.valueOf(quotient);
+		}
+		Long integer = divideToInteger(a, b);
+		return integer == null ? BigArithmetic.divide(a, b) : integer;
 	}
 
 	/**
@@ -422,15 +461,15 @@ public final class AwkDecimal extends Number implements Comparable<AwkDecimal> {
 		int digits = scaleFor(Math.abs(quotient));
 		int zeros = digits - a.scale + scaleOf(b);
 		long candidate = (long) Math.rint(quotient * DOUBLE_POWERS[digits]);
-		return zeros >= 0 && zeros <= MAX_SCALE && candidate * unscaledOf(b) == a.unscaled * POWERS[zeros] ?
+		return zeros >= 0 && candidate * unscaledOf(b) == a.unscaled * POWERS[zeros] ?
 				new AwkDecimal(candidate, digits).strip() :
 				Double.valueOf(quotient);
 	}
 
 	/**
-	 * Divides two integers.
+	 * Divides two integers that have a remainder.
 	 *
-	 * @param dividend the dividend
+	 * @param dividend the dividend, not a multiple of the divisor
 	 * @param divisor the divisor
 	 * @return the quotient, exact when it has 15 digits at most
 	 */
@@ -482,15 +521,38 @@ public final class AwkDecimal extends Number implements Comparable<AwkDecimal> {
 	 * @return the remainder
 	 */
 	static Number mod(Number a, Number b) {
-		int scale = Math.max(scaleOf(a), scaleOf(b));
-		if (unscaledOf(b) == 0 || !fits(unscaledOf(a), scale - scaleOf(a)) || !fits(unscaledOf(b), scale - scaleOf(b))) {
-			Number x = strip(a);
-			Number y = strip(b);
-			return x == a && y == b ? BigArithmetic.mod(a, b) : mod(x, y);
+		int zeros = scaleOf(b) - scaleOf(a);
+		long dividend = unscaledOf(a);
+		long divisor = unscaledOf(b);
+		if (divisor == 0) {
+			return Double.valueOf(a.doubleValue() % b.doubleValue());
 		}
-		return new AwkDecimal(
-				unscaledOf(a) * POWERS[scale - scaleOf(a)] % (unscaledOf(b) * POWERS[scale - scaleOf(b)]),
-				scale);
+		if (zeros <= 0) {
+			// A divisor that does not fit is larger than the dividend
+			return fits(divisor, -zeros) ? new AwkDecimal(dividend % (divisor * POWERS[-zeros]), scaleOf(a)) : a;
+		}
+		if (fits(dividend, zeros)) {
+			return new AwkDecimal(dividend * POWERS[zeros] % divisor, scaleOf(b));
+		}
+		int step = zerosThatFit(divisor);
+		if (step == 0) {
+			return BigArithmetic.mod(a, b);
+		}
+		// A long division, some digits at a time
+		long remainder = dividend % divisor;
+		for (int left = zeros; left > 0; left -= step) {
+			remainder = remainder * POWERS[Math.min(left, step)] % divisor;
+		}
+		return new AwkDecimal(remainder, scaleOf(b));
+	}
+
+	/** Returns how many zeros a number, or any smaller one, can take in 64 bits. */
+	private static int zerosThatFit(long value) {
+		int zeros = 0;
+		while (zeros < MAX_SCALE && fits(value, zeros + 1)) {
+			zeros++;
+		}
+		return zeros;
 	}
 
 	/**
@@ -499,14 +561,39 @@ public final class AwkDecimal extends Number implements Comparable<AwkDecimal> {
 	 * @param a {@linkplain #isExact(Number) exact} dividend
 	 * @param b exact divisor
 	 * @return the quotient truncated toward zero, or {@code null} when the divisor
-	 *         is zero, or the operands take more than 64 bits with as many decimals
+	 *         is zero, or this method cannot compute with 64 bits only
 	 */
 	static Long divideToInteger(Number a, Number b) {
-		int scale = Math.max(scaleOf(a), scaleOf(b));
-		if (unscaledOf(b) == 0 || !fits(unscaledOf(a), scale - scaleOf(a)) || !fits(unscaledOf(b), scale - scaleOf(b))) {
+		int zeros = scaleOf(b) - scaleOf(a);
+		long dividend = unscaledOf(a);
+		long divisor = unscaledOf(b);
+		if (divisor == 0) {
 			return null;
 		}
-		return unscaledOf(a) * POWERS[scale - scaleOf(a)] / (unscaledOf(b) * POWERS[scale - scaleOf(b)]);
+		if (zeros <= 0) {
+			// A divisor that does not fit is larger than the dividend
+			return fits(divisor, -zeros) ? quotientThatFits(dividend, divisor * POWERS[-zeros]) : Long.valueOf(0);
+		}
+		if (fits(dividend, zeros)) {
+			return quotientThatFits(dividend * POWERS[zeros], divisor);
+		}
+		int step = zerosThatFit(divisor);
+		if (step == 0 || Math.abs(a.doubleValue() / b.doubleValue()) > MAX_QUOTIENT) {
+			return null;
+		}
+		// A long division, some digits at a time
+		long quotient = dividend / divisor;
+		long remainder = dividend % divisor;
+		for (int left = zeros; left > 0; left -= step) {
+			long power = POWERS[Math.min(left, step)];
+			quotient = quotient * power + remainder * power / divisor;
+			remainder = remainder * power % divisor;
+		}
+		return quotient;
+	}
+
+	private static Long quotientThatFits(long dividend, long divisor) {
+		return dividend == Long.MIN_VALUE && divisor == -1 ? null : Long.valueOf(dividend / divisor);
 	}
 
 	/**
@@ -518,15 +605,7 @@ public final class AwkDecimal extends Number implements Comparable<AwkDecimal> {
 	 */
 	static Number pow(Number base, long exponent) {
 		if (exponent < 0) {
-			if (exponent == Long.MIN_VALUE || unscaledOf(base) == 0) {
-				return null;
-			}
-			Number power = pow(base, -exponent);
-			Number inverse = divide(Long.valueOf(1), power == null ? base : power);
-			if (!(inverse instanceof AwkDecimal)) {
-				return null;
-			}
-			return power == null ? pow(inverse, -exponent) : inverse;
+			return exponent == Long.MIN_VALUE || unscaledOf(base) == 0 ? null : inversePower(base, -exponent);
 		}
 		AwkDecimal result = new AwkDecimal(1, 0);
 		Number square = strip(base);
@@ -540,6 +619,14 @@ public final class AwkDecimal extends Number implements Comparable<AwkDecimal> {
 			square = square == null ? null : product(square, square);
 		}
 		return result;
+	}
+
+	/** Raises the inverse of a number to a positive power, {@code null} when it is not exact. */
+	private static Number inversePower(Number base, long exponent) {
+		// When the inverse has too many decimals, its powers have even more
+		Number inverse = divide(Long.valueOf(1), base);
+		Object result = inverse instanceof Double ? inverse : JRT.pow(inverse, exponent);
+		return result instanceof Double ? null : (Number) result;
 	}
 
 	/**
@@ -570,7 +657,11 @@ public final class AwkDecimal extends Number implements Comparable<AwkDecimal> {
 	 * @return the opposite
 	 */
 	Number negate() {
-		return unscaled == Long.MIN_VALUE ? (Number) Double.valueOf(-doubleValue()) : new AwkDecimal(-unscaled, scale);
+		if (unscaled != Long.MIN_VALUE) {
+			return new AwkDecimal(-unscaled, scale);
+		}
+		// Its last digit is 8: only an integer without decimals has one more bit
+		return scale == 0 ? BigArithmetic.negate(this) : (Number) Double.valueOf(-doubleValue());
 	}
 
 	/**
@@ -580,6 +671,16 @@ public final class AwkDecimal extends Number implements Comparable<AwkDecimal> {
 	 */
 	public boolean isIntegral() {
 		return scale == 0 || unscaled % POWERS[scale] == 0;
+	}
+
+	/**
+	 * Returns the integer that is the closest to this number, the even one when
+	 * there are two.
+	 *
+	 * @return the rounded number
+	 */
+	long roundedValue() {
+		return toBigDecimal().setScale(0, RoundingMode.HALF_EVEN).longValue();
 	}
 
 	/**

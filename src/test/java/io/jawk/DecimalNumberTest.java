@@ -174,10 +174,14 @@ public class DecimalNumberTest {
 	@Test
 	public void numbersBeyondDoublesPrintAsIntegers() throws Exception {
 		check(
-				"BEGIN { x = 1234567890123456789 * 0.1; print x; a[x]; a[x + 1]; print length(a); print 4503599627370497.25 }",
+				"BEGIN { x = 1234567890123456789 * 0.1; print x; a[x]; a[x + 1]; print length(a) }",
 				"123456789012345679",
-				"2",
-				"4.5036e+15");
+				"2");
+		// So do those whose fraction is too small for a double
+		check(
+				"BEGIN { print 4500000.7 * 1073741824, 4503599627370497.25, 4503599627370495.5; x = 4503599627370497.3; a[x]; a[x + 1]; print length(a) }",
+				"4831838959619277 4503599627370497 4.5036e+15",
+				"2");
 	}
 
 	@Test
@@ -217,6 +221,28 @@ public class DecimalNumberTest {
 			}
 		});
 		assertEquals("0.2 0.10000000000000000 9007199254740993", results.toString());
+	}
+
+	@Test
+	public void sinksFormatNumbersAsTheScriptDoes() throws Exception {
+		StringBuilder results = new StringBuilder();
+		new Awk().script(
+				"BEGIN { OFMT = \"%.1f\"; printf \"%.1f %.2f\", 0.15, 2.675; print sprintf(\"%.1f %.2f\", 0.15, 2.675); print 0.15, 7;"
+						+ " print sprintf(\"%.17f\", sqrt(0.01)) }")
+				.execute(new TypesSink() {
+					@Override
+					public void print(String ofs, String ors, String ofmt, Object... values) {
+						for (Object value : values) {
+							results.append(formatPrintArgument(value, ofmt)).append('|');
+						}
+					}
+
+					@Override
+					public void printf(String ofs, String ors, String ofmt, String convfmt, String format, Object... values) {
+						results.append(sprintf(convfmt, format, values)).append('|');
+					}
+				});
+		assertEquals("0.2 2.68|0.2 2.68|0.2|7|0.10000000000000001|", results.toString());
 	}
 
 	@Test

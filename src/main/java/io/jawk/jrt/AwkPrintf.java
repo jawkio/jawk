@@ -213,8 +213,8 @@ public final class AwkPrintf {
 		if (number.isIntegral()) {
 			return Long.toString(number.longValue());
 		}
-		if (Math.abs(number.longValue()) >= MAX_DOUBLE_INTEGER) {
-			// As a double, which has no fractional part from there
+		if (Math.abs(number.longValue()) >= MAX_DOUBLE_INTEGER || JRT.isActuallyLong(number.doubleValue())) {
+			// As the double, which cannot hold this fractional part
 			return Long.toString(number.roundedValue());
 		}
 		String format = conversionFormat == null ? DEFAULT_CONVFMT : conversionFormat;

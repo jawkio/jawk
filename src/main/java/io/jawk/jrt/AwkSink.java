@@ -319,6 +319,7 @@ public abstract class AwkSink {
 	 * Numeric values are rendered with {@code OFMT} (or as integers when they
 	 * hold an integral value). String values — including numeric strings that
 	 * originate from input — are printed verbatim, as required by POSIX.
+	 * A {@link Double} counts as the decimal number that it prints as.
 	 * </p>
 	 *
 	 * @param value operand to format
@@ -326,7 +327,7 @@ public abstract class AwkSink {
 	 * @return the textual representation AWK would print for this operand
 	 */
 	protected final String formatPrintArgument(Object value, String ofmt) {
-		return AwkPrintf.toAwkString(value, ofmt, locale);
+		return AwkPrintf.toAwkString(printsDecimals() ? value : JRT.fromJavaNumber(value), ofmt, locale);
 	}
 
 	/**
@@ -339,6 +340,8 @@ public abstract class AwkSink {
 	 * {@link AwkPrintf#sprintf(Locale, String, String, Object...)}. The
 	 * built-in sinks render {@code printf} output through this method, so
 	 * overriding it keeps {@code printf} and {@code sprintf} consistent.
+	 * A {@link Double} counts as the decimal number that it prints as, so that
+	 * {@code 0.15} is rounded as the script does.
 	 * </p>
 	 *
 	 * @param convfmt number-to-string conversion format ({@code CONVFMT})
@@ -348,6 +351,21 @@ public abstract class AwkSink {
 	 */
 	public String sprintf(String convfmt, String format, Object... values) {
 		Object[] safeValues = values == null ? new Object[0] : values;
-		return AwkPrintf.sprintf(locale, convfmt, format, safeValues);
+		return AwkPrintf.sprintf(locale, convfmt, format, printsDecimals() ? safeValues : JRT.fromJavaNumbers(safeValues));
+	}
+
+	/**
+	 * Formats the values of the script as they are, for a sink that
+	 * {@linkplain #formatsDecimals() can}: its doubles are not decimal numbers.
+	 *
+	 * @param convfmt number-to-string conversion format ({@code CONVFMT})
+	 * @param format format string
+	 * @param values arguments supplied after the format string
+	 * @return formatted text
+	 */
+	final String formatDecimals(String convfmt, String format, Object... values) {
+		return printsDecimals() ?
+				sprintf(convfmt, format, values) :
+				AwkPrintf.sprintf(locale, convfmt, format, values == null ? new Object[0] : values);
 	}
 }

@@ -26,7 +26,8 @@ released version automatically via .github/scripts/stamp-behavior-changes.sh.
   they come from the program text, the input, a variable or Java. `print 2^64 + 1` prints
   `18446744073709551617` and `print 12345678901234567890 % 97` prints `3`. Any integer beyond 64
   bits, and any `^`, used to be a double, rounded to 53 bits, and gave `18446744073709551616` and
-  `57`. An integer literal of 20 digits or more is now an integer constant (`1e20` stays a double).
+  `57`. So did an integer read from the input, from 2^53: with `9007199254740993` as `$1`, `$1 + 0`
+  gave `9007199254740992`. An integer literal of 20 digits or more is now an integer constant (`1e20` stays a double).
   A division that does not come out even is still a double, but the expression `int(a / b)` is
   exact, and `a - int(a / b) * b` is `a % b`, for all integers.
   Consequences to know:
@@ -53,12 +54,9 @@ released version automatically via .github/scripts/stamp-behavior-changes.sh.
   (`1 / 10 + 2 / 10 == 3 / 10`). Any other result is a double, as before: `1 / 3`, `sqrt(2)`.
   Consequences to know:
     - `printf "%.17f", 0.1` prints `0.10000000000000000`, instead of `0.10000000000000001`.
-    - `printf` rounds the number that is written: `printf "%.1f", 0.15` prints `0.2`, the closest
-      even digit, instead of `0.1`.
+    - `printf` rounds the number that is written, and a half to the even digit: `printf "%.1f"`
+      prints `0.15` as `0.2` and `0.45` as `0.4`, instead of `0.1` and `0.5`.
     - Many large results are exact integers, and print as such: `100000000.5 * 2` is one.
-    - A number with a small fraction prints with `OFMT` or `CONVFMT`, even when a double loses this
-      fraction: `4503599627370497.3` prints as `4.5036e+15`, instead of `4503599627370497`. From
-      2^53, it still prints as an integer.
     - A double that `--persist` saves, such as `sqrt(0.01)`, is restored as the decimal number that
       it prints as, when this one has 15 digits at most.
     - A negative number times `0` is `0` for decimal numbers too, no longer `-0`.

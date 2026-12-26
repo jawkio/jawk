@@ -246,6 +246,7 @@ number, even with `-M`:
 | `print 5.5 % 0.1` | `0` | `0.1` |
 | `printf "%.17f", 0.1` | `0.10000000000000000` | `0.10000000000000001` |
 | `printf "%.1f", 0.15` | `0.2` | `0.1` |
+| `printf "%.1f", 0.45` | `0.4` | `0.5` |
 
 `+`, `-`, `*`, `%`, `^` with an integer exponent, `int()` and comparisons are exact on such numbers
 and on integers, and so is a quotient of 15 digits at most. Any other result is a double, as in any
@@ -256,7 +257,10 @@ AWK, and so is everything computed from it:
 - a result with too many digits: the product of two numbers with 10 decimals each;
 - a number written with too many digits, or with an exponent such as `1e20` or `1e-300`.
 
-From 2^53, a number that is not an integer prints as the closest one, as a double does.
+`printf` rounds the number as it is written, and a half to the even digit.
+
+A number whose fraction is too small for a double, as any from 2^53, prints as the closest integer:
+`print 4503599627370497.3` prints `4503599627370497`, as in any AWK.
 
 Nothing tells a script which of the two a number is. When a computation must be exact with more
 digits, Java code can give the values as `BigDecimal` (see

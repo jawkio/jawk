@@ -1992,6 +1992,24 @@ public class JRT {
 		return value instanceof Double ? AwkDecimal.fromDouble((Double) value) : value;
 	}
 
+	/**
+	 * Converts the {@link Double}s among the values that Java code gives, as
+	 * {@link #fromJavaNumber(Object)} does.
+	 *
+	 * @param values values, left as they are
+	 * @return the converted values, in the same array when there is no Double
+	 */
+	static Object[] fromJavaNumbers(Object[] values) {
+		Object[] converted = values;
+		for (int i = 0; i < values.length; i++) {
+			if (values[i] instanceof Double) {
+				converted = converted == values ? values.clone() : converted;
+				converted[i] = fromJavaNumber(values[i]);
+			}
+		}
+		return converted;
+	}
+
 	/** Returns the values that a sink expects: only those of Jawk print decimal numbers. */
 	private static Object[] sinkValues(AwkSink sink, Object[] values) {
 		if (values == null || sink.printsDecimals()) {
@@ -3994,7 +4012,9 @@ public class JRT {
 	 * @return formatted text
 	 */
 	public String sprintf(String format, Object... values) {
-		return awkSink.sprintf(convfmt, format, awkSink.formatsDecimals() ? values : sinkValues(awkSink, values));
+		return awkSink.formatsDecimals() ?
+				awkSink.formatDecimals(convfmt, format, values) :
+				awkSink.sprintf(convfmt, format, sinkValues(awkSink, values));
 	}
 
 	/**

@@ -26,6 +26,7 @@ import java.io.File;
 import java.io.IOException;
 import java.io.LineNumberReader;
 import java.io.PrintStream;
+import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
@@ -5033,8 +5034,7 @@ public class AwkParser {
 				tuples.sqrt();
 				break;
 			case INT:
-				populateArgumentsTuples(tuples, 1, "int requires only 1 argument");
-				tuples.intFunc();
+				populateIntTuples(tuples);
 				break;
 			case LOG:
 				populateArgumentsTuples(tuples, 1, "log requires only 1 argument");
@@ -5107,6 +5107,27 @@ public class AwkParser {
 			if (ast1Result != expectedCount) {
 				throw new SemanticException(errorMessage);
 			}
+		}
+
+		/**
+		 * Populates the tuples of {@code int()}. {@code int(a / b)} is an operation of
+		 * its own, as the quotient may have more digits than a double holds.
+		 *
+		 * @param tuples the tuples to populate
+		 */
+		private void populateIntTuples(AwkTuples tuples) {
+			AST arguments = getAst1();
+			if (arguments != null && arguments.getAst2() == null && arguments.getAst1() instanceof BinaryExpressionAst) {
+				BinaryExpressionAst argument = (BinaryExpressionAst) arguments.getAst1();
+				if (argument.op == Token.DIVIDE) {
+					argument.getAst1().populateTuples(tuples);
+					argument.getAst2().populateTuples(tuples);
+					tuples.divideToInteger();
+					return;
+				}
+			}
+			populateArgumentsTuples(tuples, 1, "int requires only 1 argument");
+			tuples.intFunc();
 		}
 
 		/**
@@ -5568,6 +5589,32 @@ public class AwkParser {
 		private Long value;
 
 		private IntegerAst(Long value) {
+			this.value = value;
+			addFlag(AstFlag.NON_STATEMENT);
+		}
+
+		@Override
+		public String toString() {
+			return super.toString() + " (" + value + ")";
+		}
+
+		@Override
+		public int populateTuples(AwkTuples tuples) {
+			pushSourceLineNumber(tuples);
+			tuples.push(value);
+			popSourceLineNumber(tuples);
+			return 1;
+		}
+	}
+
+	/**
+	 * An integer too large for a {@link Long}.
+	 */
+	private final class BigIntegerAst extends ScalarExpressionAst {
+
+		private BigInteger value;
+
+		private BigIntegerAst(BigInteger value) {
 			this.value = value;
 			addFlag(AstFlag.NON_STATEMENT);
 		}
@@ -6805,9 +6852,11 @@ public class AwkParser {
 			try {
 				return new IntegerAst(Long.parseLong(integer));
 			} catch (NumberFormatException beyondLongRange) {
-				// A literal too large for a 64-bit integer is a floating-point
-				// constant, as in gawk, rather than a parse error.
-				return new DoubleAst(Double.parseDouble(integer));
+				// A literal too large for a 64-bit integer keeps all its digits
+				Number number = JRT.toNumber(integer);
+				return number instanceof BigInteger ?
+						new BigIntegerAst((BigInteger) number) :
+						new DoubleAst(number.doubleValue());
 			}
 		}
 

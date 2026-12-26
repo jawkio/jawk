@@ -97,9 +97,9 @@ public class PrintfTest {
 
 	@Test
 	public void testOutOfRangeIntegerConversions() throws Exception {
-		AwkTestSupport.awkTest("printf out-of-range integers match gawk")
+		AwkTestSupport.awkTest("printf prints integers beyond 64 bits in full, also in hexadecimal")
 				.script("BEGIN { printf \"%d|%d|%x\\n\", 2^100, 2^63, 2^100 }")
-				.expectLines("1267650600228229401496703205376|9223372036854775808|1.26765e+30")
+				.expectLines("1267650600228229401496703205376|9223372036854775808|10000000000000000000000000")
 				.runAndAssert();
 	}
 
@@ -114,7 +114,7 @@ public class PrintfTest {
 	@Test
 	public void testNonFiniteValues() throws Exception {
 		AwkTestSupport.awkTest("printf prints nan and inf like gawk")
-				.script("BEGIN { printf \"%f|%d|%s\\n\", log(-1), log(-1), 2 * 10^308 }")
+				.script("BEGIN { printf \"%f|%d|%s\\n\", log(-1), log(-1), 2 * 1e308 }")
 				.expectLines("nan|nan|inf")
 				.runAndAssert();
 	}

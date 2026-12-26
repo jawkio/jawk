@@ -29,7 +29,8 @@ import java.lang.annotation.Target;
 
 /**
  * Marks an extension function parameter that receives Jawk's raw runtime
- * values instead of plain Java values.
+ * values instead of plain Java values, or an extension function that returns
+ * one.
  * <p>
  * By default, extension functions receive plain Java values: an
  * input-derived numeric string is passed as its {@code String} text, and an
@@ -49,7 +50,13 @@ import java.lang.annotation.Target;
  * The argument is evaluated like any other argument. To inspect untyped
  * variables without assigning them, use {@link JawkIntrospect}.
  * </p>
+ * <p>
+ * On a function, the {@link java.math.BigDecimal} it returns is a number that
+ * the script computed, which prints as AWK prints numbers, and not a numeric
+ * string that keeps the digits Java gives it.
+ * </p>
  */
 @Retention(RetentionPolicy.RUNTIME)
-@Target(ElementType.PARAMETER)
+@Target(
+{ ElementType.PARAMETER, ElementType.METHOD })
 public @interface JawkRawValue {}

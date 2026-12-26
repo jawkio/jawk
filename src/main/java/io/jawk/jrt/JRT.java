@@ -658,15 +658,20 @@ public class JRT {
 		}
 		// CONVFMT first: it converts the numbers assigned to the others
 		if (variableMap.containsKey("CONVFMT")) {
-			applySpecialVariable("CONVFMT", variableMap.get("CONVFMT"));
+			applySpecialVariable("CONVFMT", hostDecimalToStrNum(variableMap.get("CONVFMT")));
 		}
 		for (Map.Entry<String, Object> var : variableMap.entrySet()) {
 			// Non-special variables are skipped; they are assigned later
 			// via the tuple instruction stream
 			if (!"CONVFMT".equals(var.getKey())) {
-				applySpecialVariable(var.getKey(), var.getValue());
+				applySpecialVariable(var.getKey(), hostDecimalToStrNum(var.getValue()));
 			}
 		}
+	}
+
+	/** Makes the numeric string that prints as Java wrote it of a {@link BigDecimal}. */
+	private static Object hostDecimalToStrNum(Object value) {
+		return value instanceof BigDecimal ? new StrNum((BigDecimal) value) : value;
 	}
 
 	/**
@@ -789,23 +794,17 @@ public class JRT {
 		// text without a numeric prefix yields 0.
 		String s = o.toString();
 		int length = s.length();
+		Number small = parseSmallNumber(s, 0, length, '.');
+		if (small != null) {
+			return small.doubleValue();
+		}
 		int start = 0;
 		while (start < length && Character.isWhitespace(s.charAt(start))) {
 			start++;
 		}
-		// AWK accepts an infinity or NaN only as a complete signed token, matched
-		// without regard to case: "-inf" and "-INF" are -inf, while "-inform",
-		// "-Infinity", and an unsigned "inf" are ordinary text.
-		if (start < length) {
-			char sign = s.charAt(start);
-			if ((sign == '+' || sign == '-') && isBlankToEnd(s, start + 4)) {
-				if (s.regionMatches(true, start + 1, "inf", 0, 3)) {
-					return sign == '-' ? Double.NEGATIVE_INFINITY : Double.POSITIVE_INFINITY;
-				}
-				if (s.regionMatches(true, start + 1, "nan", 0, 3)) {
-					return Double.NaN;
-				}
-			}
+		Double special = signedSpecialValue(s, start);
+		if (special != null) {
+			return special.doubleValue();
 		}
 		int end = numericPrefixEnd(s, start, '.');
 		if (end == start) {
@@ -813,6 +812,196 @@ public class JRT {
 		}
 		// Copying is only needed when the number is a strict prefix of the text.
 		return Double.parseDouble(start == 0 && end == length ? s : s.substring(start, end));
+	}
+
+	/**
+	 * Returns the infinity or NaN that a text spells from {@code start} on.
+	 * <p>
+	 * AWK accepts an infinity or NaN only as a complete signed token, matched
+	 * without regard to case: "-inf" and "-INF" are -inf, while "-inform",
+	 * "-Infinity", and an unsigned "inf" are ordinary text.
+	 * </p>
+	 *
+	 * @param s text
+	 * @param start index of its first character that is not a blank
+	 * @return the value, or {@code null} when the text is anything else
+	 */
+	private static Double signedSpecialValue(String s, int start) {
+		if (start >= s.length()) {
+			return null;
+		}
+		char sign = s.charAt(start);
+		if ((sign == '+' || sign == '-') && isBlankToEnd(s, start + 4)) {
+			if (s.regionMatches(true, start + 1, "inf", 0, 3)) {
+				return sign == '-' ? Double.NEGATIVE_INFINITY : Double.POSITIVE_INFINITY;
+			}
+			if (s.regionMatches(true, start + 1, "nan", 0, 3)) {
+				return Double.NaN;
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * Converts a value to the number the arithmetic operators compute with.
+	 * <p>
+	 * It reads the same number as {@link #toDouble(Object)}, but keeps it exact
+	 * when a double may not: an integer is a {@link Long}, or a
+	 * {@link BigInteger} when 64 bits do not hold it, and a {@link BigDecimal}
+	 * handed over by Java stays one. Any other number is a {@link Double}.
+	 * </p>
+	 *
+	 * @param o scalar to convert, {@code null} for a value never assigned
+	 * @return a {@link Long}, an {@link Integer}, a {@link Double}, a
+	 *         {@link BigInteger} or a {@link BigDecimal}; zero when {@code o} has
+	 *         no numeric prefix
+	 */
+	public static Number toNumber(Object o) {
+		return o instanceof Long || o instanceof Double || o instanceof Integer ? (Number) o : convertToNumber(o);
+	}
+
+	/** Converts a scalar that is not one of the usual numbers. */
+	private static Number convertToNumber(Object o) {
+		if (BigArithmetic.isBig(o)) {
+			return (Number) o;
+		}
+		if (o == null) {
+			return LONG_ZERO;
+		}
+		if (o instanceof StrNum) {
+			Number number = ((StrNum) o).numberValue();
+			if (number != null) {
+				return number;
+			}
+		}
+		if (o instanceof Number || o instanceof Character) {
+			// A boolean-typed number, or a Float from Java
+			return Double.valueOf(toDouble(o));
+		}
+		String s = o.toString();
+		int length = s.length();
+		Number small = parseSmallNumber(s, 0, length, '.');
+		if (small != null) {
+			return small;
+		}
+		int start = 0;
+		while (start < length && Character.isWhitespace(s.charAt(start))) {
+			start++;
+		}
+		if (start == length || Character.isLetter(s.charAt(start))) {
+			return LONG_ZERO;
+		}
+		Double special = signedSpecialValue(s, start);
+		if (special != null) {
+			return special;
+		}
+		int end = numericPrefixEnd(s, start, '.');
+		if (end == start) {
+			return LONG_ZERO;
+		}
+		// The whole text was found not to be a small number already
+		return start == 0 && end == length ? parseLargeNumber(s, start, end) : parseNumber(s, start, end);
+	}
+
+	/**
+	 * Converts a text that is nothing but a number with a few digits, as most
+	 * numbers of an input are, in one pass.
+	 *
+	 * @param s text
+	 * @param start index of the first character of the number
+	 * @param end index just past its last character
+	 * @param decimalSeparator decimal separator of the text
+	 * @return a {@link Long} for an integer, a {@link Double} for a decimal
+	 *         number, or {@code null} when it takes more to tell: for anything
+	 *         else than an optional sign and digits, for a number with too many of
+	 *         them, and for {@code -0}, which is not an integer as it keeps its
+	 *         sign
+	 */
+	static Number parseSmallNumber(String s, int start, int end, char decimalSeparator) {
+		// A sign and a separator may come with the digits
+		if (start >= end || end - start > MAX_SMALL_NUMBER_DIGITS + 2) {
+			return null;
+		}
+		char sign = s.charAt(start);
+		int firstDigit = sign == '-' || sign == '+' ? start + 1 : start;
+		int separator = -1;
+		long value = 0;
+		for (int index = firstDigit; index < end; index++) {
+			char c = s.charAt(index);
+			if (isAsciiDigit(c)) {
+				value = value * 10 + c - '0';
+			} else if (c == decimalSeparator && separator < 0) {
+				separator = index;
+			} else {
+				return null;
+			}
+		}
+		int digits = end - firstDigit - (separator < 0 ? 0 : 1);
+		// 19 digits always fit in 64 bits, but with the sign bit for some
+		if (digits < 1 || digits > MAX_SMALL_NUMBER_DIGITS || value < 0) {
+			return null;
+		}
+		if (separator < 0) {
+			if (sign != '-') {
+				return Long.valueOf(value);
+			}
+			return value == 0 ? null : Long.valueOf(-value);
+		}
+		if (value > (long) TWO_POW_53) {
+			return null;
+		}
+		// Doubles hold both numbers exactly: their quotient is the closest double
+		// to the decimal number, as Double.parseDouble() returns
+		double number = value / POWERS_OF_TEN[end - separator - 1];
+		return Double.valueOf(sign == '-' ? -number : number);
+	}
+
+	/**
+	 * Converts the digits of an integer in any base.
+	 *
+	 * @param digits digits, without any other character
+	 * @param radix base, 10 at most or 16
+	 * @return the integer: a {@link Long}, a {@link BigInteger} when it does not
+	 *         fit, or a {@link Double}, most likely an infinity, when it has more
+	 *         than 1,048,576 bits
+	 * @throws NumberFormatException when {@code digits} is empty, or holds
+	 *         anything else than digits of this base
+	 */
+	public static Number parseInteger(String digits, int radix) {
+		return BigArithmetic.parseInteger(digits, radix);
+	}
+
+	/**
+	 * Converts an AWK numeric constant, as {@link #numericPrefixEnd} delimits it.
+	 *
+	 * @param s text, with a period as decimal separator
+	 * @param start index of the first character of the number
+	 * @param end index just past its last character
+	 * @return the number: exact for an integer, a {@link Double} otherwise
+	 */
+	static Number parseNumber(String s, int start, int end) {
+		Number small = parseSmallNumber(s, start, end, '.');
+		return small != null ? small : parseLargeNumber(s, start, end);
+	}
+
+	/** Converts an AWK numeric constant that {@link #parseSmallNumber} does not. */
+	static Number parseLargeNumber(String s, int start, int end) {
+		char sign = s.charAt(start);
+		int firstDigit = sign == '-' || sign == '+' ? start + 1 : start;
+		int index = firstDigit;
+		boolean zero = true;
+		while (index < end && isAsciiDigit(s.charAt(index))) {
+			zero &= s.charAt(index) == '0';
+			index++;
+		}
+		if (index == end && zero && sign != '-') {
+			return LONG_ZERO;
+		}
+		if (index == end && !zero) {
+			return BigArithmetic.parseInteger(s.substring(sign == '+' ? firstDigit : start, end), 10);
+		}
+		// Copying is only needed when the number is a part of the text.
+		return Double.valueOf(Double.parseDouble(start == 0 && end == s.length() ? s : s.substring(start, end)));
 	}
 
 	/**
@@ -886,6 +1075,43 @@ public class JRT {
 	/** 2^63 as a double: the first value beyond the signed 64-bit range. */
 	private static final double TWO_POW_63 = 9.223372036854775808e18;
 
+	/** 2^53 as a double, which holds every integer up to this one. */
+	private static final double TWO_POW_53 = 9007199254740992.0;
+
+	/** Slightly less than 2^63, for the error of {@link Math#pow(double, double)}. */
+	private static final double MAX_SAFE_POWER = 9.2e18;
+
+	/** Number of digits that always fit in 64 bits, as an unsigned number for the last one. */
+	private static final int MAX_SMALL_NUMBER_DIGITS = 19;
+
+	/** The powers of ten of {@link #parseSmallNumber}, all of which a double holds exactly. */
+	private static final double[] POWERS_OF_TEN = {
+			1e0,
+			1e1,
+			1e2,
+			1e3,
+			1e4,
+			1e5,
+			1e6,
+			1e7,
+			1e8,
+			1e9,
+			1e10,
+			1e11,
+			1e12,
+			1e13,
+			1e14,
+			1e15,
+			1e16,
+			1e17,
+			1e18,
+			1e19 };
+
+	/** The number of a text without any. */
+	private static final Long LONG_ZERO = Long.valueOf(0L);
+
+	private static final Long LONG_ONE = Long.valueOf(1L);
+
 	/**
 	 * Converts a computed double to the canonical AWK scalar: a {@link Long}
 	 * when the value is integral and representable as a signed 64-bit integer,
@@ -935,11 +1161,23 @@ public class JRT {
 		return o instanceof Long || o instanceof Integer;
 	}
 
+	private static boolean isLongOrDouble(Number number) {
+		return number instanceof Long || number instanceof Double;
+	}
+
 	/**
-	 * Adds two AWK scalars. When both operands are exact 64-bit integers and
-	 * the sum fits in 64 bits, the result stays an exact {@link Long};
-	 * otherwise both operands are converted with {@link #toDouble(Object)}
-	 * and the result is a {@link Double}.
+	 * Returns whether {@link BigArithmetic} must compute with two numbers. The
+	 * usual types come first: they are final classes, which are faster to test.
+	 */
+	private static boolean isAnyBig(Number n1, Number n2) {
+		return !(isLongOrDouble(n1) && isLongOrDouble(n2)) && (BigArithmetic.isBig(n1) || BigArithmetic.isBig(n2));
+	}
+
+	/**
+	 * Adds two AWK scalars. The sum of two integers is an exact integer: a
+	 * {@link Long}, or a {@link BigInteger} when it does not fit. A sum with a
+	 * {@link BigDecimal} is a {@link BigDecimal}, and any other sum a
+	 * {@link Double}.
 	 *
 	 * @param o1 the left operand
 	 * @param o2 the right operand
@@ -947,20 +1185,33 @@ public class JRT {
 	 */
 	public static Object add(Object o1, Object o2) {
 		if (isExactIntegral(o1) && isExactIntegral(o2)) {
-			try {
-				return Math.addExact(((Number) o1).longValue(), ((Number) o2).longValue());
-			} catch (ArithmeticException overflow) {
-				return toDouble(o1) + toDouble(o2);
+			long l1 = ((Number) o1).longValue();
+			long l2 = ((Number) o2).longValue();
+			long sum = l1 + l2;
+			// Overflow: the sum has the sign of neither operand
+			if (((l1 ^ sum) & (l2 ^ sum)) >= 0) {
+				return sum;
 			}
 		}
-		return toDouble(o1) + toDouble(o2);
+		return addNumbers(o1, o2);
+	}
+
+	/** Adds two scalars, but for two integers with a 64-bit sum. */
+	private static Object addNumbers(Object o1, Object o2) {
+		if (o1 instanceof Double && o2 instanceof Double) {
+			return (Double) o1 + (Double) o2;
+		}
+		Number n1 = toNumber(o1);
+		Number n2 = toNumber(o2);
+		if (isExactIntegral(n1) && isExactIntegral(n2)) {
+			return n1 == o1 && n2 == o2 ? BigArithmetic.add(n1, n2) : add(n1, n2);
+		}
+		return isAnyBig(n1, n2) ? BigArithmetic.add(n1, n2) : (Object) (n1.doubleValue() + n2.doubleValue());
 	}
 
 	/**
-	 * Subtracts two AWK scalars. When both operands are exact 64-bit integers
-	 * and the difference fits in 64 bits, the result stays an exact
-	 * {@link Long}; otherwise both operands are converted with
-	 * {@link #toDouble(Object)} and the result is a {@link Double}.
+	 * Subtracts two AWK scalars. The types of the difference are those of a sum,
+	 * as {@link #add(Object, Object)} describes them.
 	 *
 	 * @param o1 the left operand
 	 * @param o2 the right operand
@@ -968,20 +1219,34 @@ public class JRT {
 	 */
 	public static Object subtract(Object o1, Object o2) {
 		if (isExactIntegral(o1) && isExactIntegral(o2)) {
-			try {
-				return Math.subtractExact(((Number) o1).longValue(), ((Number) o2).longValue());
-			} catch (ArithmeticException overflow) {
-				return toDouble(o1) - toDouble(o2);
+			long l1 = ((Number) o1).longValue();
+			long l2 = ((Number) o2).longValue();
+			long difference = l1 - l2;
+			// Overflow: operands of opposite signs, and a difference that does not
+			// have the sign of the first one
+			if (((l1 ^ l2) & (l1 ^ difference)) >= 0) {
+				return difference;
 			}
 		}
-		return toDouble(o1) - toDouble(o2);
+		return subtractNumbers(o1, o2);
+	}
+
+	/** Subtracts two scalars, but for two integers with a 64-bit difference. */
+	private static Object subtractNumbers(Object o1, Object o2) {
+		if (o1 instanceof Double && o2 instanceof Double) {
+			return (Double) o1 - (Double) o2;
+		}
+		Number n1 = toNumber(o1);
+		Number n2 = toNumber(o2);
+		if (isExactIntegral(n1) && isExactIntegral(n2)) {
+			return n1 == o1 && n2 == o2 ? BigArithmetic.subtract(n1, n2) : subtract(n1, n2);
+		}
+		return isAnyBig(n1, n2) ? BigArithmetic.subtract(n1, n2) : (Object) (n1.doubleValue() - n2.doubleValue());
 	}
 
 	/**
-	 * Multiplies two AWK scalars. When both operands are exact 64-bit
-	 * integers and the product fits in 64 bits, the result stays an exact
-	 * {@link Long}; otherwise both operands are converted with
-	 * {@link #toDouble(Object)} and the result is a {@link Double}.
+	 * Multiplies two AWK scalars. The types of the product are those of a sum,
+	 * as {@link #add(Object, Object)} describes them.
 	 *
 	 * @param o1 the left operand
 	 * @param o2 the right operand
@@ -989,21 +1254,52 @@ public class JRT {
 	 */
 	public static Object multiply(Object o1, Object o2) {
 		if (isExactIntegral(o1) && isExactIntegral(o2)) {
-			try {
-				return Math.multiplyExact(((Number) o1).longValue(), ((Number) o2).longValue());
-			} catch (ArithmeticException overflow) {
-				return toDouble(o1) * toDouble(o2);
+			long l1 = ((Number) o1).longValue();
+			long l2 = ((Number) o2).longValue();
+			// Both magnitudes are below 2^31: the product fits
+			if ((Math.abs(l1) | Math.abs(l2)) >>> Integer.SIZE - 1 == 0) {
+				return l1 * l2;
 			}
 		}
-		return toDouble(o1) * toDouble(o2);
+		return multiplyNumbers(o1, o2);
 	}
 
 	/**
-	 * Divides two AWK scalars. When both operands are exact 64-bit integers
-	 * and the quotient is a 64-bit integer with no remainder, the result
-	 * stays an exact {@link Long}; every other case (a fractional quotient,
-	 * a zero divisor, or {@code Long.MIN_VALUE / -1}) is computed in
-	 * floating point, as before.
+	 * Returns whether the product of two integers fits in 64 bits. Unlike
+	 * {@link Math#multiplyExact(long, long)}, it does not create an exception
+	 * when it does not, which a script may well do in a loop.
+	 */
+	private static boolean isLongProduct(long l1, long l2) {
+		// |l1| < 2^(64 - n1) and |l2| < 2^(64 - n2)
+		int zeros = Long.numberOfLeadingZeros(Math.abs(l1)) + Long.numberOfLeadingZeros(Math.abs(l2));
+		if (zeros > Long.SIZE) {
+			return true;
+		}
+		// Only products next to the limit take a division
+		return zeros >= Long.SIZE - 1 && (l1 == 0 || l1 != -1 && l1 * l2 / l1 == l2 || l1 == -1 && l2 != Long.MIN_VALUE);
+	}
+
+	/** Multiplies two scalars, but for two small integers. */
+	private static Object multiplyNumbers(Object o1, Object o2) {
+		if (o1 instanceof Double && o2 instanceof Double) {
+			return (Double) o1 * (Double) o2;
+		}
+		Number n1 = toNumber(o1);
+		Number n2 = toNumber(o2);
+		if (isExactIntegral(n1) && isExactIntegral(n2)) {
+			long l1 = n1.longValue();
+			long l2 = n2.longValue();
+			return isLongProduct(l1, l2) ? (Object) (l1 * l2) : BigArithmetic.multiply(n1, n2);
+		}
+		return isAnyBig(n1, n2) ? BigArithmetic.multiply(n1, n2) : (Object) (n1.doubleValue() * n2.doubleValue());
+	}
+
+	/**
+	 * Divides two AWK scalars. The quotient of two integers is an exact integer
+	 * when there is no remainder: a {@link Long}, or a {@link BigInteger} when it
+	 * does not fit. Otherwise it is a double, as any other quotient, and
+	 * {@link #divideToInteger(Object, Object)} gives its exact integer part.
+	 * A quotient with a {@link BigDecimal} is a {@link BigDecimal}.
 	 *
 	 * @param o1 the dividend
 	 * @param o2 the divisor
@@ -1017,14 +1313,34 @@ public class JRT {
 				return l1 / l2;
 			}
 		}
-		return toDouble(o1) / toDouble(o2);
+		return divideNumbers(o1, o2);
+	}
+
+	/** Divides two scalars, but for two integers with an integral 64-bit quotient. */
+	private static Object divideNumbers(Object o1, Object o2) {
+		if (o1 instanceof Double && o2 instanceof Double) {
+			return (Double) o1 / (Double) o2;
+		}
+		Number n1 = toNumber(o1);
+		Number n2 = toNumber(o2);
+		if (isExactIntegral(n1) && isExactIntegral(n2)) {
+			long l1 = n1.longValue();
+			long l2 = n2.longValue();
+			// divide() already looked for a remainder, but not that of two texts
+			boolean fraction = l2 == 0 || n1 == o1 && n2 == o2 && l2 != -1 || l1 % l2 != 0;
+			if (fraction) {
+				return n1.doubleValue() / n2.doubleValue();
+			}
+			return l1 == Long.MIN_VALUE && l2 == -1 ? BigArithmetic.divide(n1, n2) : (Object) (l1 / l2);
+		}
+		return isAnyBig(n1, n2) ? BigArithmetic.divide(n1, n2) : (Object) (n1.doubleValue() / n2.doubleValue());
 	}
 
 	/**
-	 * Computes the remainder of two AWK scalars. When both operands are exact
-	 * 64-bit integers and the divisor is non-zero, the result stays an exact
-	 * {@link Long}; otherwise the remainder is computed in floating point,
-	 * so a zero divisor still yields {@code nan}.
+	 * Computes the remainder of two AWK scalars, with the sign of the dividend.
+	 * The remainder of two integers is an exact integer, and one with a
+	 * {@link BigDecimal} is a {@link BigDecimal}; any other one, or a zero
+	 * divisor, which yields {@code nan}, is computed in floating point.
 	 *
 	 * @param o1 the dividend
 	 * @param o2 the divisor
@@ -1037,38 +1353,184 @@ public class JRT {
 				return ((Number) o1).longValue() % l2;
 			}
 		}
-		return toDouble(o1) % toDouble(o2);
+		return modNumbers(o1, o2);
+	}
+
+	/** Computes the remainder of two scalars, but for two integers with a divisor other than zero. */
+	private static Object modNumbers(Object o1, Object o2) {
+		if (o1 instanceof Double && o2 instanceof Double) {
+			return (Double) o1 % (Double) o2;
+		}
+		Number n1 = toNumber(o1);
+		Number n2 = toNumber(o2);
+		if (isExactIntegral(n1) && isExactIntegral(n2)) {
+			return n2.longValue() == 0 ? Double.valueOf(Double.NaN) : mod(n1, n2);
+		}
+		return isAnyBig(n1, n2) ? BigArithmetic.mod(n1, n2) : (Object) (n1.doubleValue() % n2.doubleValue());
 	}
 
 	/**
-	 * Raises an AWK scalar to a power. Exponentiation is always computed in
-	 * floating point, like gawk's {@code ^} operator.
+	 * Raises an AWK scalar to a power. An integer to the power of a non-negative
+	 * integer is an exact integer: a {@link Long}, or a {@link BigInteger} when it
+	 * does not fit. A {@link BigDecimal} to the power of an integer is a
+	 * {@link BigDecimal}. Any other power is computed in floating point.
 	 *
 	 * @param o1 the base
 	 * @param o2 the exponent
-	 * @return {@code o1 ^ o2} as a {@link Double}
+	 * @return {@code o1 ^ o2} as a canonical AWK scalar
 	 */
 	public static Object pow(Object o1, Object o2) {
-		return Math.pow(toDouble(o1), toDouble(o2));
+		Number n1 = toNumber(o1);
+		Number n2 = toNumber(o2);
+		if (isAnyBig(n1, n2)) {
+			return BigArithmetic.pow(n1, n2);
+		}
+		double power = Math.pow(n1.doubleValue(), n2.doubleValue());
+		if (isExactIntegral(n1) && isExactIntegral(n2) && n2.longValue() >= 0) {
+			// Math.pow() is exact for integers when a double holds the result
+			if (Math.abs(power) < TWO_POW_53 && n2.longValue() < TWO_POW_53) {
+				return (long) power;
+			}
+			if (Math.abs(power) < MAX_SAFE_POWER) {
+				return pow(n1.longValue(), n2.longValue());
+			}
+			return BigArithmetic.pow(n1, n2);
+		}
+		return power;
+	}
+
+	/** Raises an integer to a power that fits in 64 bits. */
+	private static long pow(long base, long exponent) {
+		long result = 1;
+		long square = base;
+		// The last square may overflow: it is not used
+		for (long bits = exponent; bits != 0; bits >>>= 1) {
+			if ((bits & 1) != 0) {
+				result *= square;
+			}
+			square *= square;
+		}
+		return result;
 	}
 
 	/**
-	 * Negates an AWK scalar. An exact 64-bit integer stays an exact
-	 * {@link Long} (except {@code Long.MIN_VALUE}, whose negation does not
-	 * fit); everything else is converted with {@link #toDouble(Object)} and
-	 * negated as a {@link Double}.
+	 * Negates an AWK scalar. The opposite of an integer is an exact integer, and
+	 * that of a {@link BigDecimal} a {@link BigDecimal}; everything else is
+	 * negated as a {@link Double}. So is a text that reads as zero, or a value
+	 * never assigned: as in gawk, the result keeps the sign.
 	 *
 	 * @param o the scalar to negate
 	 * @return {@code -o} as a canonical AWK scalar
 	 */
 	public static Object negate(Object o) {
-		if (isExactIntegral(o)) {
-			long l = ((Number) o).longValue();
+		Number number = toNumber(o);
+		if (isExactIntegral(number)) {
+			long l = number.longValue();
+			if (l == 0 && !(o instanceof Number)) {
+				return -0.0;
+			}
 			if (l != Long.MIN_VALUE) {
 				return -l;
 			}
+			return BigArithmetic.negate(number);
 		}
-		return -toDouble(o);
+		if (BigArithmetic.isBig(number)) {
+			return BigArithmetic.negate(number);
+		}
+		return -number.doubleValue();
+	}
+
+	/**
+	 * Divides two AWK scalars, and truncates the quotient toward zero, as
+	 * {@code int(o1 / o2)} does. The integer part of the quotient of two integers,
+	 * or of two decimal numbers, is exact, whatever its size:
+	 * {@code o1 - int(o1 / o2) * o2} is {@code o1 % o2}.
+	 *
+	 * @param o1 the dividend
+	 * @param o2 the divisor
+	 * @return {@code int(o1 / o2)} as a canonical AWK scalar
+	 */
+	public static Object divideToInteger(Object o1, Object o2) {
+		if (isExactIntegral(o1) && isExactIntegral(o2)) {
+			long divisor = ((Number) o2).longValue();
+			// Long.MIN_VALUE / -1 does not fit
+			if (divisor != 0 && divisor != -1) {
+				return ((Number) o1).longValue() / divisor;
+			}
+		}
+		return divideNumbersToInteger(o1, o2);
+	}
+
+	/** Divides two scalars to an integer, but for two integers with a 64-bit quotient. */
+	private static Object divideNumbersToInteger(Object o1, Object o2) {
+		Number n1 = toNumber(o1);
+		Number n2 = toNumber(o2);
+		boolean integers = isExactIntegral(n1) && isExactIntegral(n2);
+		Number quotient = integers || isAnyBig(n1, n2) ? BigArithmetic.divideToInteger(n1, n2) : null;
+		return quotient == null ? truncate(divide(n1, n2)) : quotient;
+	}
+
+	/**
+	 * Truncates an AWK scalar toward zero, as {@code int()} does. An integer of
+	 * any size is unchanged, and a {@link BigDecimal} stays one, so that what is
+	 * computed from it stays a decimal number.
+	 *
+	 * @param o the scalar to truncate
+	 * @return {@code int(o)} as a canonical AWK scalar
+	 */
+	public static Object truncate(Object o) {
+		if (o instanceof Double) {
+			return truncateToScalar(((Double) o).doubleValue());
+		}
+		return o instanceof Long ? o : truncateOther(o);
+	}
+
+	/** Truncates a scalar that is not one of the usual numbers. */
+	private static Object truncateOther(Object o) {
+		Number number = toNumber(o);
+		if (isExactIntegral(number)) {
+			return number;
+		}
+		return BigArithmetic.isBig(number) ? BigArithmetic.truncate(number) : truncateToScalar(number.doubleValue());
+	}
+
+	/**
+	 * Computes a square root, as {@code sqrt()} does: a {@link Double}, or an
+	 * exact integer for the square of an integer beyond 64 bits.
+	 *
+	 * @param o the scalar whose square root to compute
+	 * @return {@code sqrt(o)} as a canonical AWK scalar
+	 */
+	public static Object sqrt(Object o) {
+		Number number = toNumber(o);
+		return BigArithmetic.isBig(number) ? BigArithmetic.sqrt(number) : (Object) Math.sqrt(number.doubleValue());
+	}
+
+	/**
+	 * Computes a natural logarithm, as {@code log()} does, also for a number
+	 * larger than a double holds.
+	 *
+	 * @param o the scalar whose logarithm to compute
+	 * @return {@code log(o)}
+	 */
+	public static double log(Object o) {
+		Number number = toNumber(o);
+		return BigArithmetic.isBig(number) ? BigArithmetic.log(number) : Math.log(number.doubleValue());
+	}
+
+	/**
+	 * Orders two scalars by their numeric value, for sorting. Unlike the
+	 * relational operators of AWK, which convert an integer to a double to compare
+	 * it with one, it compares exact values, whatever the types, and NaN comes
+	 * last.
+	 *
+	 * @param o1 first scalar
+	 * @param o2 second scalar
+	 * @return a negative number, zero or a positive number as {@code o1} comes
+	 *         before, with or after {@code o2}
+	 */
+	public static int orderNumbers(Object o1, Object o2) {
+		return BigArithmetic.order(toNumber(o1), toNumber(o2));
 	}
 
 	/**
@@ -1083,7 +1545,8 @@ public class JRT {
 		}
 
 		if (o instanceof Number) {
-			return ((Number) o).longValue();
+			// The longValue() of a big number wraps around instead of saturating
+			return BigArithmetic.isBig(o) ? BigArithmetic.toLong((Number) o) : ((Number) o).longValue();
 		}
 
 		if (o instanceof Character) {
@@ -1241,18 +1704,19 @@ public class JRT {
 	 */
 	private static boolean compare2(Object o1, Object o2, int mode, boolean ignoreCase, String convfmt, Locale locale) {
 		if (o1 instanceof Number && o2 instanceof Number) {
-			if (isExactIntegral(o1) && isExactIntegral(o2)) {
-				// Compare exact 64-bit integers without the precision loss a
-				// double conversion would introduce beyond 2^53.
-				int comparison = Long.compare(((Number) o1).longValue(), ((Number) o2).longValue());
-				if (mode == 0) {
-					return comparison == 0;
-				}
-				return mode < 0 ? comparison < 0 : comparison > 0;
-			}
-			return compareNumbers(((Number) o1).doubleValue(), ((Number) o2).doubleValue(), mode);
+			return compareNumbers((Number) o1, (Number) o2, mode);
 		}
+		return compareScalars(o1, o2, mode, ignoreCase, convfmt, locale);
+	}
 
+	/** Compares two scalars that are not both Java numbers. */
+	private static boolean compareScalars(
+			Object o1,
+			Object o2,
+			int mode,
+			boolean ignoreCase,
+			String convfmt,
+			Locale locale) {
 		if (o1 instanceof UninitializedObject) {
 			if (isBlankOrZero(o2, convfmt, locale)) {
 				return mode == 0;
@@ -1269,7 +1733,7 @@ public class JRT {
 		}
 
 		if (isNumericComparisonOperand(o1) && isNumericComparisonOperand(o2)) {
-			return compareNumbers(getDoubleForComparison(o1), getDoubleForComparison(o2), mode);
+			return compareNumbers(getNumberForComparison(o1), getNumberForComparison(o2), mode);
 		}
 
 		// Only a genuine string comparison converts, and only here. CONVFMT must not be evaluated for a
@@ -1323,27 +1787,46 @@ public class JRT {
 			return true;
 		}
 		if (value instanceof Number) {
-			return ((Number) value).doubleValue() == 0.0D;
+			return isZero((Number) value);
 		}
 		if (value instanceof StrNum && ((StrNum) value).isNumber()) {
-			return ((StrNum) value).doubleValue() == 0.0D;
+			return isZero(((StrNum) value).numberValue());
 		}
 		String stringValue = AwkPrintf.toAwkString(value, convfmt, locale);
 		return "".equals(stringValue) || "0".equals(stringValue);
+	}
+
+	private static boolean isZero(Number number) {
+		// The double of a tiny BigDecimal is zero
+		return number instanceof BigDecimal ? ((BigDecimal) number).signum() == 0 : number.doubleValue() == 0.0D;
 	}
 
 	private static boolean isNumericComparisonOperand(Object value) {
 		return value instanceof Number || value instanceof StrNum && ((StrNum) value).isNumber();
 	}
 
-	private static double getDoubleForComparison(Object value) {
-		if (value instanceof Number) {
-			return ((Number) value).doubleValue();
-		}
-		return ((StrNum) value).doubleValue();
+	private static Number getNumberForComparison(Object value) {
+		return value instanceof Number ? (Number) value : ((StrNum) value).numberValue();
 	}
 
-	private static boolean compareNumbers(double o1Number, double o2Number, int mode) {
+	private static boolean compareNumbers(Number o1, Number o2, int mode) {
+		if (isExactIntegral(o1) && isExactIntegral(o2)) {
+			// Compare exact 64-bit integers without the precision loss a double
+			// conversion would introduce beyond 2^53.
+			int comparison = Long.compare(o1.longValue(), o2.longValue());
+			return mode == 0 ? comparison == 0 : mode < 0 ? comparison < 0 : comparison > 0;
+		}
+		return compareOtherNumbers(o1, o2, mode);
+	}
+
+	/** Compares two numbers that are not both 64-bit integers. */
+	private static boolean compareOtherNumbers(Number o1, Number o2, int mode) {
+		return isAnyBig(o1, o2) ?
+				BigArithmetic.compare(o1, o2, mode) :
+				compareNumbers(o1.doubleValue(), o2.doubleValue(), mode);
+	}
+
+	static boolean compareNumbers(double o1Number, double o2Number, int mode) {
 		if (mode < 0) {
 			return o1Number < o2Number;
 		} else if (mode == 0) {
@@ -1355,16 +1838,26 @@ public class JRT {
 
 	/**
 	 * Converts an internal runtime scalar to the value exposed through Java APIs.
+	 * <p>
+	 * A computed number with an integral value is a {@link Long}, or a
+	 * {@link BigInteger} when it does not fit, and any other one a {@link Double},
+	 * or a {@link BigDecimal} when it was computed from one. An input is its text,
+	 * and a {@link BigDecimal} that Java handed over is returned as it was given.
+	 * </p>
 	 *
 	 * @param value internal scalar value
 	 * @return plain Java scalar value
 	 */
 	public static Object toJavaScalar(Object value) {
 		if (value instanceof StrNum) {
-			return value.toString();
+			return ((StrNum) value).toJavaValue();
 		}
 		if (value instanceof Double || value instanceof Float) {
 			return toScalarNumber(((Number) value).doubleValue());
+		}
+		if (value instanceof BigDecimal && BigArithmetic.stripFractionZeros((BigDecimal) value).scale() <= 0) {
+			BigInteger integer = BigArithmetic.toInteger((BigDecimal) value);
+			return integer == null ? value : BigArithmetic.toLongIfFits(integer);
 		}
 		return value;
 	}
@@ -1504,14 +1997,13 @@ public class JRT {
 
 	/**
 	 * Return an object which is numerically equivalent to
-	 * one plus a given object. An exact 64-bit integer stays an exact
-	 * {@link Long} (unless the increment overflows). For other numbers and
-	 * for Strings, the value is converted to a double first; a String
-	 * without a numeric prefix counts as 0, so the result is 1.
+	 * one plus a given object, as {@link #add(Object, Object)} computes it: an
+	 * integer stays an exact integer. A String without a numeric prefix counts
+	 * as 0, so the result is 1.
 	 *
 	 * @param o The object to increase.
 	 * @return {@code o + 1} if o is numeric or contains a numeric prefix;
-	 *         otherwise, {@code 1.0}
+	 *         otherwise, {@code 1}
 	 */
 	public static Object inc(Object o) {
 		if (isExactIntegral(o)) {
@@ -1520,19 +2012,18 @@ public class JRT {
 				return l + 1;
 			}
 		}
-		return toDouble(o) + 1;
+		return add(o, LONG_ONE);
 	}
 
 	/**
 	 * Return an object which is numerically equivalent to
-	 * one minus a given object. An exact 64-bit integer stays an exact
-	 * {@link Long} (unless the decrement overflows). For other numbers and
-	 * for Strings, the value is converted to a double first; a String
-	 * without a numeric prefix counts as 0, so the result is -1.
+	 * one minus a given object, as {@link #subtract(Object, Object)} computes it:
+	 * an integer stays an exact integer. A String without a numeric prefix
+	 * counts as 0, so the result is -1.
 	 *
 	 * @param o The object to increase.
 	 * @return {@code o - 1} if o is numeric or contains a numeric prefix;
-	 *         otherwise, {@code -1.0}
+	 *         otherwise, {@code -1}
 	 */
 	public static Object dec(Object o) {
 		if (isExactIntegral(o)) {
@@ -1541,7 +2032,7 @@ public class JRT {
 				return l - 1;
 			}
 		}
-		return toDouble(o) - 1;
+		return subtract(o, LONG_ONE);
 	}
 
 	// non-static to reference "inputLine"
@@ -1572,7 +2063,7 @@ public class JRT {
 			val = ((Double) o).doubleValue() != 0;
 		} else if (o instanceof StrNum) {
 			StrNum strNum = (StrNum) o;
-			val = strNum.isNumber() ? strNum.doubleValue() != 0 : strNum.toString().length() > 0;
+			val = strNum.isNumber() ? !isZero(strNum.numberValue()) : strNum.toString().length() > 0;
 		} else if (o instanceof String) {
 			val = (o.toString().length() > 0);
 		} else if (o instanceof UninitializedObject) {
@@ -1585,8 +2076,8 @@ public class JRT {
 			Matcher matcher = pattern.matcher(s);
 			val = matcher.find();
 		} else if (o instanceof Number) {
-			// any other number, such as a boolean-typed number or a Float from Java
-			val = ((Number) o).doubleValue() != 0;
+			// any other number, such as a big number or a boolean-typed number
+			val = !isZero((Number) o);
 		} else {
 			throw new Error("Unknown operand_stack type: " + o.getClass() + " for value " + o);
 		}
@@ -1747,10 +2238,10 @@ public class JRT {
 	}
 
 	/**
-	 * Normalizes a value assigned to a special variable stored as text, as the
-	 * AVM does for any variable from the host: a {@link Boolean} becomes AWK's
-	 * 1 or 0, and a {@link BigDecimal} or a {@link BigInteger} a numeric string
-	 * that keeps its digits, whatever the locale.
+	 * Normalizes a value assigned to a special variable stored as text: a
+	 * {@link Boolean} becomes AWK's 1 or 0, and a {@link BigInteger} an integer.
+	 * A {@link BigDecimal} is a number the script computed, as
+	 * {@link #applySpecialVariables(Map)} converts those of the host.
 	 *
 	 * @param value assigned value
 	 * @return the value the variable holds
@@ -1762,8 +2253,8 @@ public class JRT {
 		if (value instanceof Boolean) {
 			return new GawkBool((Boolean) value);
 		}
-		if (value instanceof BigDecimal || value instanceof BigInteger) {
-			return StrNum.ofJavaNumber((Number) value);
+		if (value instanceof BigInteger) {
+			return BigArithmetic.toLongIfFits((BigInteger) value);
 		}
 		return value;
 	}

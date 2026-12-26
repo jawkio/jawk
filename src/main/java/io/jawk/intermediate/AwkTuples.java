@@ -26,6 +26,7 @@ import java.io.IOException;
 import java.io.ObjectInputStream;
 import java.io.PrintStream;
 import java.io.Serializable;
+import java.math.BigInteger;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -227,6 +228,8 @@ public class AwkTuples implements Serializable {
 			queue.add(new Tuple.PushLongTuple((long) (Long) o));
 		} else if (o instanceof Double) {
 			queue.add(new Tuple.PushDoubleTuple((Double) o));
+		} else if (o instanceof BigInteger) {
+			queue.add(new Tuple.PushBigIntegerTuple((BigInteger) o));
 		}
 	}
 
@@ -778,6 +781,14 @@ public class AwkTuples implements Serializable {
 	 */
 	public void intFunc() {
 		queue.add(new Tuple.NoOperandTuple(Opcode.INTFUNC));
+	}
+
+	/**
+	 * Divides the top two elements of the stack, and keeps the integer part of
+	 * the exact quotient: {@code int(x1 / x2)}.
+	 */
+	public void divideToInteger() {
+		queue.add(new Tuple.NoOperandTuple(Opcode.DIVIDE_TO_INTEGER));
 	}
 
 	/**
@@ -2481,6 +2492,8 @@ public class AwkTuples implements Serializable {
 			return Long.valueOf(((Tuple.PushLongTuple) tuple).getValue());
 		case PUSH_DOUBLE:
 			return Double.valueOf(((Tuple.PushDoubleTuple) tuple).getValue());
+		case PUSH_BIG_INTEGER:
+			return ((Tuple.PushBigIntegerTuple) tuple).getValue();
 		case PUSH_STRING:
 			return ((Tuple.PushStringTuple) tuple).getValue();
 		default:
@@ -2562,10 +2575,7 @@ public class AwkTuples implements Serializable {
 		case UNARY_PLUS:
 			// The interpreter pushes a numeric scalar back unchanged; only a
 			// string literal needs the numeric conversion.
-			if (literal instanceof Long || literal instanceof Double) {
-				return literal;
-			}
-			return JRT.toDouble(literal);
+			return JRT.toNumber(literal);
 		default:
 			return null;
 		}
@@ -2579,6 +2589,8 @@ public class AwkTuples implements Serializable {
 			tuple = new Tuple.PushLongTuple(((Integer) value).longValue());
 		} else if (value instanceof Double) {
 			tuple = new Tuple.PushDoubleTuple(((Double) value).doubleValue());
+		} else if (value instanceof BigInteger) {
+			tuple = new Tuple.PushBigIntegerTuple((BigInteger) value);
 		} else if (value instanceof Number) {
 			Object scalar = JRT.toScalarNumber(((Number) value).doubleValue());
 			if (scalar instanceof Long) {

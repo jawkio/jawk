@@ -110,6 +110,7 @@ Key Capabilities
 - Structured input through `InputSource`, to feed rows or already-tokenized fields straight from your own data structures
 - Custom output through `AwkSink`, to collect what a script prints as Java values instead of text
 - Gawk builtins enabled by default: `asort()`, `asorti()`, `typeof()`, `isarray()`, `mkbool()`, `gensub()`, `patsplit()`, `strtonum()`, `systime()`, `mktime()`, `strftime()`, the gettext functions, and `PROCINFO["sorted_in"]`
+- Exact integers of any size (`print 2^100 + 1`) without an option, and [decimal arithmetic](java-variables.html#big-numbers) on the `BigDecimal` values given by Java code
 - Java extensions, loaded from the CLI or the Java API, to expose your own functions to a script
 - A sandboxed mode, in Java and on the CLI, that rejects `system()`, redirections, pipes, and `@include`, and hides the environment variables
 - Precompilation: `-K` writes a compiled program to a file, `-L` runs it later without parsing the source again
@@ -120,7 +121,7 @@ Differences with Traditional AWK
 Jawk aims to be a practical AWK implementation for JVM environments, but it is not a byte-for-byte clone of every historical AWK behavior. Some differences are deliberate and come from the way Jawk integrates with Java:
 
 - Regular expression behavior follows Java's regex engine, which may differ from traditional AWK regexes in edge cases. Notably, alternation picks the first matching branch rather than the POSIX longest one, which can affect `match()`, field splitting with `patsplit()`, and similar content-driven matching: order alternatives longest-first.
-- `printf()` and `sprintf()` implement the POSIX AWK conversions with gawk's semantics, including `CONVFMT`-based `%s` conversion, dynamic `*` width and precision, and gawk's out-of-range integer handling; only a few edge cases (`%a` notation, `%c` locale independence, the sign of NaN) follow Java's platform rules.
+- `printf()` and `sprintf()` implement the POSIX AWK conversions with gawk's semantics, including `CONVFMT`-based `%s` conversion, dynamic `*` width and precision, and gawk's out-of-range number handling (except that large integers print all their digits); only a few edge cases (`%a` notation, `%c` locale independence, the sign of NaN) follow Java's platform rules.
 - Some floating-point edge cases may differ due to Java's handling of floating-point arithmetic and representation.
 - Where AWK ignores whitespace around numbers — the leading whitespace in string-to-number conversion, and the leading and trailing blanks that POSIX lets a numeric string carry — Jawk applies Java's whitespace definition (`Character.isWhitespace`), which also covers Unicode spaces such as U+2003; C-based implementations only skip the C locale's narrower `isspace` set.
 - The date and time functions (`mktime()`, `strftime()`) follow the Java platform's time zone data and calendar rules rather than the C library's, which differs from gawk in a few edge cases.

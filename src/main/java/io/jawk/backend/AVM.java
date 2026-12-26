@@ -74,6 +74,7 @@ import io.jawk.intermediate.Tuple.IndirectCallTuple;
 import io.jawk.intermediate.Tuple.IndirectFunctionTarget;
 import io.jawk.intermediate.Tuple.InputFieldTuple;
 import io.jawk.intermediate.Tuple.LongTuple;
+import io.jawk.intermediate.Tuple.PushBigIntegerTuple;
 import io.jawk.intermediate.Tuple.PushDoubleTuple;
 import io.jawk.intermediate.Tuple.PushLongTuple;
 import io.jawk.intermediate.Tuple.PushStringTuple;
@@ -1509,6 +1510,12 @@ public class AVM implements VariableManager, Closeable {
 					position.next();
 					break;
 				}
+				case PUSH_BIG_INTEGER: {
+					// arg[0] = integer constant beyond 64 bits to push onto the stack
+					push(((PushBigIntegerTuple) tuple).getValue());
+					position.next();
+					break;
+				}
 				case PUSH_STRING: {
 					// arg[0] = string constant to push onto the stack
 					PushStringTuple pushTuple = (PushStringTuple) tuple;
@@ -1592,7 +1599,7 @@ public class AVM implements VariableManager, Closeable {
 					// stack[0] = item to convert to a number
 					// A numeric scalar is already a number: pushing it back
 					// unchanged avoids both re-boxing and precision loss.
-					push(numericValueOf(popNumber()));
+					push(JRT.toNumber(popNumber()));
 					position.next();
 					break;
 				}
@@ -1824,7 +1831,7 @@ public class AVM implements VariableManager, Closeable {
 					long fieldnum = JRT.parseFieldNumber(pop());
 
 					Object numObj = numberOrZero(jrt.jrtGetInputField(fieldnum));
-					Object original = numericValueOf(numObj);
+					Object original = JRT.toNumber(numObj);
 					setNumOnJRT(fieldnum, JRT.inc(original));
 
 					push(original);
@@ -1838,7 +1845,7 @@ public class AVM implements VariableManager, Closeable {
 					long fieldnum = JRT.parseFieldNumber(pop());
 
 					Object numObj = numberOrZero(jrt.jrtGetInputField(fieldnum));
-					Object original = numericValueOf(numObj);
+					Object original = JRT.toNumber(numObj);
 					setNumOnJRT(fieldnum, JRT.dec(original));
 
 					push(original);
@@ -1951,19 +1958,27 @@ public class AVM implements VariableManager, Closeable {
 				}
 				case INTFUNC: {
 					// stack[0] = arg to int() function
-					push(JRT.truncateToScalar(JRT.toDouble(popNumber())));
+					push(JRT.truncate(popNumber()));
+					position.next();
+					break;
+				}
+				case DIVIDE_TO_INTEGER: {
+					// stack[0] = divisor
+					// stack[1] = dividend
+					Object divisor = popNumber();
+					push(JRT.divideToInteger(popNumber(), divisor));
 					position.next();
 					break;
 				}
 				case SQRT: {
 					// stack[0] = arg to sqrt() function
-					push(Math.sqrt(JRT.toDouble(popNumber())));
+					push(JRT.sqrt(popNumber()));
 					position.next();
 					break;
 				}
 				case LOG: {
 					// stack[0] = arg to log() function
-					push(Math.log(JRT.toDouble(popNumber())));
+					push(JRT.log(popNumber()));
 					position.next();
 					break;
 				}
@@ -3330,13 +3345,13 @@ public class AVM implements VariableManager, Closeable {
 			return jrt.index(jrt.toAwkString(args[0]), jrt.toAwkString(args[1]));
 		case INT:
 			requireIndirectArgumentCount(builtin, args, 1, 1, lineNumber);
-			return JRT.truncateToScalar(JRT.toDouble(number(args[0])));
+			return JRT.truncate(number(args[0]));
 		case LENGTH:
 			requireIndirectArgumentCount(builtin, args, 0, 1, lineNumber);
 			return args.length == 0 ? Integer.valueOf(jrt.jrtGetInputField(0).toString().length()) : lengthOf(args[0]);
 		case LOG:
 			requireIndirectArgumentCount(builtin, args, 1, 1, lineNumber);
-			return Math.log(JRT.toDouble(number(args[0])));
+			return JRT.log(number(args[0]));
 		case MATCH:
 			requireIndirectArgumentCount(builtin, args, 2, 2, lineNumber);
 			return jrt.matchPosition(jrt.toAwkString(args[0]), jrt.toAwkString(args[1]));
@@ -3354,7 +3369,7 @@ public class AVM implements VariableManager, Closeable {
 			return jrt.sprintf(jrt.toAwkString(args[0]), Arrays.copyOfRange(args, 1, args.length));
 		case SQRT:
 			requireIndirectArgumentCount(builtin, args, 1, 1, lineNumber);
-			return Math.sqrt(JRT.toDouble(number(args[0])));
+			return JRT.sqrt(number(args[0]));
 		case SRAND:
 			requireIndirectArgumentCount(builtin, args, 0, 1, lineNumber);
 			int seed = args.length == 0 ? JRT.timeSeed() : (int) JRT.toDouble(number(args[0]));
@@ -3420,11 +3435,14 @@ public class AVM implements VariableManager, Closeable {
 		if (result == null) {
 			return "";
 		}
+		if (result instanceof BigDecimal && function.returnsRawValue()) {
+			return result;
+		}
 		if (isHostScalar(result) || result instanceof Map && !(result instanceof AssocArray)) {
 			// a Java map becomes an AWK array, as an injected one does: AWK keys,
 			// and no Java toString() when the script uses it as a scalar; a
-			// Boolean becomes the boolean-typed number 1 or 0, a BigDecimal or
-			// a BigInteger a numeric string
+			// Boolean becomes the boolean-typed number 1 or 0, and a BigDecimal
+			// a numeric string that keeps its digits
 			return AssocArray.normalizeValue(result, sortedArrayKeys);
 		}
 		if (result instanceof Number || result instanceof String || result instanceof Map) {
@@ -4212,23 +4230,12 @@ public class AVM implements VariableManager, Closeable {
 	}
 
 	/**
-	 * Coerces a scalar to its numeric value, keeping an already numeric
-	 * scalar unchanged so an exact integer is not rounded through a double.
-	 */
-	private static Object numericValueOf(Object o) {
-		if (o instanceof Long || o instanceof Integer || o instanceof Double) {
-			return o;
-		}
-		return JRT.toDouble(o);
-	}
-
-	/**
 	 * Numerically increases an Awk variable by one.
 	 *
 	 * @return the numeric value of the variable before the increment
 	 */
 	private Object inc(long l, boolean isGlobal) {
-		Object original = numericValueOf(numberOrZero(resolveVariable(l, isGlobal, false)));
+		Object original = JRT.toNumber(numberOrZero(resolveVariable(l, isGlobal, false)));
 		runtimeStack.setVariable(l, JRT.inc(original), isGlobal);
 		return original;
 	}
@@ -4239,7 +4246,7 @@ public class AVM implements VariableManager, Closeable {
 	 * @return the numeric value of the variable before the decrement
 	 */
 	private Object dec(long l, boolean isGlobal) {
-		Object original = numericValueOf(numberOrZero(resolveVariable(l, isGlobal, false)));
+		Object original = JRT.toNumber(numberOrZero(resolveVariable(l, isGlobal, false)));
 		runtimeStack.setVariable(l, JRT.dec(original), isGlobal);
 		return original;
 	}
@@ -4257,7 +4264,7 @@ public class AVM implements VariableManager, Closeable {
 		Object key = pop();
 		checkScalar(key);
 		Map<Object, Object> aa = toMap(pop());
-		Object original = numericValueOf(numberOrZero(aa.get(key)));
+		Object original = JRT.toNumber(numberOrZero(aa.get(key)));
 		boolean increment = opcode == Opcode.INC_MAP_REF || opcode == Opcode.POSTINC_MAP_REF;
 		Object updated = increment ? JRT.inc(original) : JRT.dec(original);
 		aa.put(key, updated);

@@ -59,7 +59,7 @@ Values may be scalars such as `Long`, `Double`, `String`, `Boolean`, `BigDecimal
 
 AWK has no boolean type: a `Boolean`, as a variable or inside a `Map` or `List` at any depth, becomes the number 1 or 0, as gawk's `mkbool()` returns. It prints as `1` or `0`, works in conditions and arithmetic, and `typeof()` reports `number|bool`.
 
-A `BigDecimal` or a `BigInteger`, as a variable or inside a `Map` or `List` at any depth, becomes a numeric string, like a field read from the input: it computes and compares as a number, and prints with the digits it has (`1234567.891`, where a `Double` prints as `1.23457e+06` with the default `OFMT`). The result of a computation is a double, as with any number.
+A `BigDecimal` or a `BigInteger`, as a variable or inside a `Map` or `List` at any depth, keeps all its digits: see [Big Numbers](#big-numbers).
 
 A parsed JSON document can therefore be passed as is, with its `true` and `false`, and with exact numbers when the parser gives them (Jackson's `USE_BIG_DECIMAL_FOR_FLOATS`, for example).
 
@@ -78,6 +78,29 @@ String result = awk.script("BEGIN { print values[0] }")
 Nested `Map` and `List` values are supported and copied the same way, at any depth, so JSON-like object trees can be traversed with array syntax such as `payload["items"][0]["name"]`.
 
 Every `String` inside an injected `Map` or `List`, at any depth, becomes a numeric string (strnum), like an input field or a top-level `String` variable: `"10"` compares as the number 10 (with the run's decimal separator), `"abc"` compares as text, and `typeof()` reports `strnum` or `string` accordingly. With `values = ["10"]`, `values[0] > 9` is true.
+
+## Big Numbers
+
+`BigInteger` and `BigDecimal` values are AWK numbers, without any setting, wherever Java code gives a value to a script: variables, `Map` and `List` contents, and extension functions.
+
+```java
+AwkSettings settings = new AwkSettings();
+settings.putVariable("id", new BigInteger("12345678901234567890"));
+settings.putVariable("price", new BigDecimal("19.90"));
+Awk awk = new Awk(settings);
+
+awk.eval("id + 1");            // BigInteger 12345678901234567891
+awk.eval("price * 3");         // BigDecimal 59.70
+awk.eval("price * 3 == 59.7"); // 1
+```
+
+- A `BigInteger` is an integer like any other in AWK: [integers are exact](compatibility.html#integer-arithmetic), whatever their size. `typeof()` reports `number`.
+- A `BigDecimal` computes in decimal, and so does everything computed from it. Another operand is converted to decimal: the double `0.1` counts as `0.1`. A result has 34 significant digits, or as many as the longest operand, rounded half even. It prints with all its digits and without trailing zeros, whatever `OFMT` and `CONVFMT` are.
+- A `BigDecimal` that is not computed prints exactly as Java gave it (`12.50`), with a period in any locale. It is a numeric string, like a field read from the input: `typeof()` reports `strnum`.
+- `sqrt()`, `exp()`, `log()`, `sin()`, `cos()`, `atan2()` and a fractional or huge exponent of `^` compute in double.
+- Decimal numbers in the program text and in text input are doubles. So are the fields of an `InputSource`, which are text. To compute in decimal, give the values as `BigDecimal`.
+
+`eval()` returns a `Long` for an integer that fits, a `BigInteger` for a larger one, a `Double`, or a `BigDecimal` when a `BigDecimal` was involved.
 
 ## Per-Call Variable Overrides
 

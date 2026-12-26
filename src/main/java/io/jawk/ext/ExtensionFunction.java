@@ -107,6 +107,9 @@ public final class ExtensionFunction implements Serializable {
 	/** Whether any parameter receives a plain-value array view. */
 	private transient boolean plainArrayViews;
 
+	/** Whether the result is a runtime value (see {@link #returnsRawValue()}). */
+	private transient boolean rawResult;
+
 	ExtensionFunction(String keywordParam, Method methodParam) {
 		this.keyword = validateKeyword(keywordParam, methodParam);
 		this.declaringType = resolveDeclaringType(methodParam);
@@ -140,6 +143,7 @@ public final class ExtensionFunction implements Serializable {
 				JawkRegexp.class);
 		validateRawScalarParameters(methodParam, methodParam.getParameters());
 		this.plainValueParameters = plainParameters(methodParam.getParameters());
+		this.rawResult = methodParam.isAnnotationPresent(JawkRawValue.class);
 		this.plainArrayViews = false;
 		for (int idx = 0; idx < plainValueParameters.length; idx++) {
 			plainArrayViews |= plainValueParameters[idx] && assocArrayParameters[idx];
@@ -317,6 +321,16 @@ public final class ExtensionFunction implements Serializable {
 			}
 		}
 		return assoc;
+	}
+
+	/**
+	 * Returns whether the function returns a runtime value, to use as is, and not
+	 * a Java value to convert.
+	 *
+	 * @return {@code true} for a method annotated with {@link JawkRawValue}
+	 */
+	public boolean returnsRawValue() {
+		return rawResult;
 	}
 
 	/**

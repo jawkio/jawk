@@ -22,6 +22,7 @@ package io.jawk.jrt;
  * ╲╱╲╱╲╱╲╱╲╱╲╱╲╱╲╱╲╱╲╱╲╱╲╱╲╱╲╱╲╱╲╱╲╱╲╱╲╱╲╱
  */
 
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
 import java.util.function.UnaryOperator;
@@ -94,6 +95,10 @@ public interface AssocArray extends Map<Object, Object> {
 			if (JRT.isActuallyLong(numericKey)) {
 				return Long.valueOf((long) Math.rint(numericKey));
 			}
+		}
+		if (BigArithmetic.isBig(key)) {
+			// A subscript is a string: the text of the number
+			return key instanceof BigDecimal ? BigArithmetic.toText((BigDecimal) key) : key.toString();
 		}
 		return key;
 	}
@@ -344,9 +349,10 @@ public interface AssocArray extends Map<Object, Object> {
 	 * numeric strings, like input fields. Lists and maps are copied, never
 	 * modified. A {@link Boolean}, at any depth, becomes the boolean-typed
 	 * number 1 or 0, as gawk's {@code mkbool()} returns. A
-	 * {@link java.math.BigDecimal} or a {@link java.math.BigInteger}, at any
-	 * depth, becomes a numeric string: it computes as a number, and prints with
-	 * the digits it has.
+	 * {@link java.math.BigDecimal}, at any depth, becomes a numeric string: it
+	 * computes as the decimal number it is, and prints with the digits it has. A
+	 * {@link java.math.BigInteger}, at any depth, becomes an integer: a
+	 * {@link Long} when it fits.
 	 * </p>
 	 *
 	 * @param value value to normalize

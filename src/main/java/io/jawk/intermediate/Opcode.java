@@ -57,6 +57,14 @@ public enum Opcode {
 	 */
 	PUSH_DOUBLE,
 	/**
+	 * Pushes an integer constant too large for a long onto the operand stack.
+	 * <p>
+	 * Argument: the integer value<br/>
+	 * Stack before: ...<br/>
+	 * Stack after: x ...
+	 */
+	PUSH_BIG_INTEGER,
+	/**
 	 * Pushes a string constant onto the operand stack.
 	 * <p>
 	 * Argument: the string value<br/>
@@ -582,6 +590,15 @@ public enum Opcode {
 	 * Stack after: (int)x ...
 	 */
 	INTFUNC,
+	/**
+	 * Divides the top two elements of the stack, and pushes the integer part of
+	 * the exact quotient, which the result of {@link #DIVIDE} may be too rounded
+	 * to give.
+	 * <p>
+	 * Stack before: x1 x2 ...<br/>
+	 * Stack after: (int)(x1/x2) ...
+	 */
+	DIVIDE_TO_INTEGER,
 	/**
 	 * Built-in function that pops the top-of-stack, takes its square root,
 	 * and places the result onto the stack.

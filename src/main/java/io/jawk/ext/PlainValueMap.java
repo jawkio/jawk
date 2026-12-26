@@ -40,8 +40,8 @@ import io.jawk.jrt.StrNum;
 
 /**
  * Live view of an AWK array handed to extension functions by default: reads
- * return plain Java values (a {@link StrNum} as its {@code String} text, a
- * nested array as another view), writes go straight to the AWK array.
+ * return plain Java values (a {@link StrNum} as its {@code String} text, or as
+ * the {@link BigDecimal} it was made of, a nested array as another view), writes go straight to the AWK array.
  * <p>
  * The backing array is usually an {@link AssocArray}, but any {@link Map} the
  * runtime accepts as an array (such as a map returned by an extension) is
@@ -70,13 +70,17 @@ final class PlainValueMap extends AbstractMap<Object, Object> {
 	 * @param value runtime value
 	 * @param views views already created for the current extension call, keyed
 	 *        by identity
-	 * @return the {@code String} text of a {@link StrNum}, {@code ""} for a
+	 * @return the {@code String} text of a {@link StrNum}, or the
+	 *         {@link BigDecimal} it was made of, {@code ""} for a
 	 *         blank or untyped value, the view of an AWK array, or the value
 	 *         itself
 	 */
 	@SuppressWarnings("unchecked")
 	static Object plain(Object value, Map<Map<Object, Object>, PlainValueMap> views) {
-		if (value instanceof StrNum || value instanceof UninitializedObject) {
+		if (value instanceof StrNum) {
+			return ((StrNum) value).toJavaValue();
+		}
+		if (value instanceof UninitializedObject) {
 			// an unassigned or untyped value reads as AWK's empty string
 			return value.toString();
 		}
@@ -142,8 +146,8 @@ final class PlainValueMap extends AbstractMap<Object, Object> {
 
 	/**
 	 * Stores a {@link Boolean} as the boolean-typed number 1 or 0, a
-	 * {@link BigDecimal} or a {@link BigInteger} as a numeric string, and a
-	 * Java {@link Map} or {@link List} as a new AWK array holding a copy of it,
+	 * {@link BigDecimal} or a {@link BigInteger} as a number that keeps its
+	 * digits, and a Java {@link Map} or {@link List} as a new AWK array holding a copy of it,
 	 * at any depth. An {@link AssocArray} or a view stays the same array, so
 	 * aliases keep working.
 	 */

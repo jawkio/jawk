@@ -23,7 +23,6 @@ package io.jawk.ext;
  */
 
 import java.io.File;
-import java.math.BigInteger;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -384,6 +383,7 @@ public class GawkExtension extends AbstractExtension implements JawkExtension {
 	 * @return numeric value
 	 */
 	@JawkFunction("strtonum")
+	@JawkRawValue
 	public Number strtonum(@JawkRawValue Object value) {
 		if (value instanceof Number) {
 			return (Number) value;
@@ -391,7 +391,7 @@ public class GawkExtension extends AbstractExtension implements JawkExtension {
 		if (value instanceof StrNum && ((StrNum) value).isNumber()) {
 			// gawk resolves numeric-looking input fields to plain numbers
 			// before looking at the base, so "011" from input is decimal 11
-			return Double.valueOf(((StrNum) value).doubleValue());
+			return JRT.toNumber(value);
 		}
 		String text = toAwkString(value);
 		switch (numberBase(text)) {
@@ -400,7 +400,7 @@ public class GawkExtension extends AbstractExtension implements JawkExtension {
 		case 8:
 			return parseNonDecimal(text, 1, 8);
 		default:
-			return Double.valueOf(JRT.toDouble(text));
+			return JRT.toNumber(text);
 		}
 	}
 
@@ -445,8 +445,8 @@ public class GawkExtension extends AbstractExtension implements JawkExtension {
 	/**
 	 * Parses the digits of the given base, stopping at the first invalid
 	 * character, as gawk's non-decimal scanner does ({@code "0x"} is 0,
-	 * {@code "011x"} is 9). Values beyond the long range degrade to the
-	 * nearest double, as in gawk.
+	 * {@code "011x"} is 9). Values beyond the long range stay exact, as in
+	 * {@code gawk -M}.
 	 */
 	private static Number parseNonDecimal(String text, int offset, int base) {
 		int end = offset;
@@ -456,12 +456,7 @@ public class GawkExtension extends AbstractExtension implements JawkExtension {
 		if (end == offset) {
 			return Long.valueOf(0L);
 		}
-		String digits = text.substring(offset, end);
-		try {
-			return Long.valueOf(Long.parseLong(digits, base));
-		} catch (NumberFormatException overflow) {
-			return Double.valueOf(new BigInteger(digits, base).doubleValue());
-		}
+		return JRT.parseInteger(text.substring(offset, end), base);
 	}
 
 	/**
@@ -877,11 +872,11 @@ public class GawkExtension extends AbstractExtension implements JawkExtension {
 
 	/** Numeric three-way comparison; subarrays sort as 0 so ranking decides first. */
 	private static int compareNumbers(Object left, Object right) {
-		return Double.compare(numericSortValue(left), numericSortValue(right));
+		return JRT.orderNumbers(numericSortValue(left), numericSortValue(right));
 	}
 
-	private static double numericSortValue(Object value) {
-		return value instanceof Map ? 0.0D : JRT.toDouble(value);
+	private static Object numericSortValue(Object value) {
+		return value instanceof Map ? Long.valueOf(0L) : value;
 	}
 
 	/**

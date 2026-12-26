@@ -47,13 +47,14 @@ import java.util.concurrent.ConcurrentHashMap;
  * values are formatted with {@code CONVFMT};</li>
  * <li>{@code %c} prints the character for a numeric code point, or the first
  * character of a string value;</li>
- * <li>{@code %i} is an alias for {@code %d}, and {@code %u} prints the value
- * as an unsigned 64-bit integer;</li>
+ * <li>{@code %i} is an alias for {@code %d}, and {@code %u} prints a value
+ * within the 64-bit range as an unsigned 64-bit integer;</li>
  * <li>dynamic field width and precision ({@code *}) consume arguments, and
  * gawk-style positional specifiers ({@code %n$}) are honored;</li>
- * <li>integer conversions of values that exceed the 64-bit range fall back to
- * the full decimal expansion ({@code %d}/{@code %i}) or {@code %g} notation
- * ({@code %u}/{@code %o}/{@code %x}/{@code %X}), like gawk;</li>
+ * <li>{@code %d} and {@code %i} print all the digits of values that exceed the
+ * 64-bit range. So do {@code %u}, {@code %o}, {@code %x} and {@code %X} for a
+ * positive integer, and fall back to {@code %g} notation
+ * for a double or a negative integer, like gawk;</li>
  * <li>NaN and infinities print as {@code nan}, {@code inf}, and {@code -inf};</li>
  * <li>{@code %e}, {@code %f}, and {@code %g} round halfway cases to even, like
  * the C library used by gawk;</li>
@@ -171,7 +172,8 @@ public final class AwkPrintf {
 	 * the full decimal expansion when the value exceeds the 64-bit range), NaN
 	 * and infinities print as {@code nan}, {@code inf}, and {@code -inf}, and
 	 * all other numeric values are formatted with the supplied conversion
-	 * format ({@code CONVFMT} or {@code OFMT}).
+	 * format ({@code CONVFMT} or {@code OFMT}), except a {@link BigDecimal},
+	 * which prints with all its significant digits.
 	 * </p>
 	 *
 	 * @param value value to convert
@@ -189,6 +191,14 @@ public final class AwkPrintf {
 		}
 		if (!(value instanceof Number)) {
 			return value.toString();
+		}
+		if (value instanceof BigInteger) {
+			return value.toString();
+		}
+		if (value instanceof BigDecimal) {
+			String text = BigArithmetic.toText((BigDecimal) value);
+			char decimalSeparator = localeSymbolsFor(locale).decimalSeparator;
+			return decimalSeparator == '.' ? text : text.replace('.', decimalSeparator);
 		}
 		return numberToAwkString(((Number) value).doubleValue(), conversionFormat, locale);
 	}
@@ -268,6 +278,34 @@ public final class AwkPrintf {
 		LocaleSymbols(char decimalSeparator, char groupingSeparator) {
 			this.decimalSeparator = decimalSeparator;
 			this.groupingSeparator = groupingSeparator;
+		}
+	}
+
+	/**
+	 * Absolute value of a number for a floating-point conversion to round: a
+	 * double, or the exact value of a number that a double does not hold.
+	 */
+	private static final class Magnitude {
+
+		/** The absolute value; only its being zero matters when there is an exact one. */
+		private final double value;
+
+		/** The exact absolute value, or {@code null} when {@link #value} is the number. */
+		private final BigDecimal exact;
+
+		Magnitude(double value, BigDecimal exact) {
+			this.value = value;
+			this.exact = exact;
+		}
+
+		BigDecimal roundToScale(int scale) {
+			return exact == null ? roundHalfEvenToScale(value, scale) : exact.setScale(scale, RoundingMode.HALF_EVEN);
+		}
+
+		BigDecimal roundToSignificant(int digits) {
+			return exact == null ?
+					roundHalfEvenToSignificant(value, digits) :
+					exact.round(new MathContext(digits, RoundingMode.HALF_EVEN));
 		}
 	}
 
@@ -881,15 +919,20 @@ public final class AwkPrintf {
 		}
 
 		private void renderSignedInteger(Flags flags, int width, int precision, Object arg) {
-			double d = JRT.toDouble(arg);
+			Number number = JRT.toNumber(arg);
+			BigInteger integer = BigArithmetic.isBig(number) ? BigArithmetic.toInteger(number) : null;
+			double d = integer == null ? number.doubleValue() : 0;
 			if (renderNonFinite('d', flags, width, d)) {
 				return;
 			}
 
 			boolean negative;
 			String magnitude;
-			if (arg instanceof Long || arg instanceof Integer || arg instanceof Short || arg instanceof Byte) {
-				long v = ((Number) arg).longValue();
+			if (integer != null) {
+				negative = integer.signum() < 0;
+				magnitude = integer.abs().toString();
+			} else if (number instanceof Long || number instanceof Integer) {
+				long v = number.longValue();
 				negative = v < 0;
 				magnitude = negative ? Long.toUnsignedString(-v) : Long.toString(v);
 			} else if (d >= -TWO_POW_63 && d < TWO_POW_63) {
@@ -910,15 +953,26 @@ public final class AwkPrintf {
 		}
 
 		private void renderUnsignedInteger(char conversion, Flags flags, int width, int precision, Object arg) {
-			double d = JRT.toDouble(arg);
+			Number number = JRT.toNumber(arg);
+			BigInteger integer = BigArithmetic.isBig(number) ? BigArithmetic.toInteger(number) : null;
+			// A big number is finite, even when a double does not hold it
+			double d = integer == null || integer.signum() == 0 ? number.doubleValue() : integer.signum();
 			if (renderNonFinite(conversion, flags, width, d)) {
 				return;
 			}
 
 			int radix = conversion == 'o' ? 8 : conversion == 'u' ? 10 : 16;
 			String magnitude;
-			if (arg instanceof Long || arg instanceof Integer || arg instanceof Short || arg instanceof Byte) {
-				magnitude = Long.toUnsignedString(((Number) arg).longValue(), radix);
+			if (integer != null && integer.bitLength() < Long.SIZE) {
+				magnitude = Long.toUnsignedString(integer.longValue(), radix);
+			} else if (integer != null && integer.signum() > 0) {
+				magnitude = integer.toString(radix);
+			} else if (integer != null) {
+				// Like gawk -M, which has no two's complement of a big integer
+				renderFloat('g', flags, width, precision, number);
+				return;
+			} else if (number instanceof Long || number instanceof Integer) {
+				magnitude = Long.toUnsignedString(number.longValue(), radix);
 			} else if (d >= -TWO_POW_63 && d < TWO_POW_63) {
 				magnitude = Long.toUnsignedString((long) d, radix);
 			} else {
@@ -1005,11 +1059,22 @@ public final class AwkPrintf {
 		}
 
 		private void renderFloat(char conversion, Flags flags, int width, int precision, Object arg) {
-			double d = JRT.toDouble(arg);
-			if (renderNonFinite(conversion, flags, width, d)) {
-				return;
+			Number number = JRT.toNumber(arg);
+			BigDecimal exact = conversion == 'a' || conversion == 'A' ? null : BigArithmetic.toExactMagnitude(number);
+			double d;
+			String magnitude;
+			if (exact == null) {
+				d = number.doubleValue();
+				if (renderNonFinite(conversion, flags, width, d)) {
+					return;
+				}
+				magnitude = floatBody(conversion, flags, precision, new Magnitude(Math.abs(d), null));
+			} else {
+				d = number instanceof BigDecimal ?
+						((BigDecimal) number).signum() :
+						number instanceof BigInteger ? ((BigInteger) number).signum() : number.doubleValue();
+				magnitude = floatBody(conversion, flags, precision, new Magnitude(Math.abs(d), exact));
 			}
-			String magnitude = floatBody(conversion, flags, precision, d);
 			if (magnitude == null) {
 				return;
 			}
@@ -1033,17 +1098,16 @@ public final class AwkPrintf {
 		}
 
 		/**
-		 * Renders the digits of a finite double for a floating-point
+		 * Renders the digits of a finite number for a floating-point
 		 * conversion, without sign and without width padding: the absolute
 		 * value is formatted and the caller applies the sign.
 		 */
-		private String floatBody(char conversion, Flags flags, int precision, double d) {
-			double abs = Math.abs(d);
+		private String floatBody(char conversion, Flags flags, int precision, Magnitude abs) {
 			switch (conversion) {
 			case 'f':
 			case 'F': {
 				int p = precision < 0 ? 6 : precision;
-				String s = decimalString(roundHalfEvenToScale(abs, p));
+				String s = decimalString(abs.roundToScale(p));
 				if (flags.alternate && p == 0) {
 					s = forceDecimalSeparator(s);
 				}
@@ -1079,7 +1143,7 @@ public final class AwkPrintf {
 				}
 				spec.append(conversion);
 				try {
-					String s = String.format(locale, spec.toString(), Double.valueOf(abs));
+					String s = String.format(locale, spec.toString(), Double.valueOf(abs.value));
 					return s;
 				} catch (IllegalFormatException e) {
 					out.append(spec);
@@ -1090,14 +1154,14 @@ public final class AwkPrintf {
 		}
 
 		/** Formats {@code abs >= 0} in C's {@code %e} notation. */
-		private String scientific(double abs, int precision) {
+		private String scientific(Magnitude abs, int precision) {
 			BigDecimal mantissa;
 			int exponent;
-			if (abs == 0) {
+			if (abs.value == 0) {
 				mantissa = BigDecimal.ZERO.setScale(precision);
 				exponent = 0;
 			} else {
-				BigDecimal rounded = roundHalfEvenToSignificant(abs, precision + 1);
+				BigDecimal rounded = abs.roundToSignificant(precision + 1);
 				exponent = rounded.precision() - rounded.scale() - 1;
 				mantissa = rounded.movePointLeft(exponent).setScale(precision, RoundingMode.UNNECESSARY);
 			}
@@ -1105,11 +1169,11 @@ public final class AwkPrintf {
 		}
 
 		/** Formats {@code abs >= 0} in C's {@code %g} notation. */
-		private String generalFloat(double abs, int precision, boolean alternate, boolean grouping) {
-			if (abs == 0) {
+		private String generalFloat(Magnitude abs, int precision, boolean alternate, boolean grouping) {
+			if (abs.value == 0) {
 				return alternate ? forceDecimalSeparator("0") + zeros(precision - 1) : "0";
 			}
-			BigDecimal rounded = roundHalfEvenToSignificant(abs, precision);
+			BigDecimal rounded = abs.roundToSignificant(precision);
 			int exponent = rounded.precision() - rounded.scale() - 1;
 			if (exponent >= -4 && exponent < precision) {
 				String s = decimalString(rounded.setScale(precision - 1 - exponent, RoundingMode.UNNECESSARY));

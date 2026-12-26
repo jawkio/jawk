@@ -35,6 +35,8 @@ released version automatically via .github/scripts/stamp-behavior-changes.sh.
       such as `h = h * 31 + c` needs a modulo (`% 2^32`), which now gives the exact result. Past
       1,048,576 bits (315,652 digits), a result is a double again, that is `inf`.
     - `2^1024` is an integer of 309 digits, which used to be `inf`.
+    - A loop that stops when a number no longer grows, such as `while (x * 2 > x) x *= 2`, now runs
+      a million times, up to this limit, instead of a thousand. It takes seconds.
     - `%x`, `%X`, `%o` and `%u` print all the digits of a positive integer beyond 64 bits. They
       used to fall back to `%g`, as gawk does, and still do for a negative one.
     - `eval()` returns a `java.math.BigInteger` when the result does not fit in a `Long`. It used

@@ -241,7 +241,8 @@ numbers with `CONVFMT` (integral values print without a fractional part), `%c` p
 character of a numeric code point or the first character of a string, `%i` is an alias for `%d`,
 dynamic `*` width and precision consume arguments (a negative width left-justifies, a negative
 precision means no precision), gawk positional specifiers (`%2$s`) and the `'` grouping flag are
-honored, out-of-range integers wrap or fall back exactly as in gawk, halfway cases round to even
+honored, integers of any size print all their digits with every integer conversion,
+other out-of-range numbers wrap or fall back exactly as in gawk, halfway cases round to even
 (`printf "%.0f", 2.5` prints `2`), too few arguments is a fatal error, and unknown conversion
 specifiers print verbatim without consuming an argument.
 

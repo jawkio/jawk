@@ -3427,6 +3427,9 @@ public class AVM implements VariableManager, Closeable {
 		if (result == null) {
 			return "";
 		}
+		if (result instanceof BigDecimal && function.returnsRawValue()) {
+			return result;
+		}
 		if (isHostScalar(result) || result instanceof Map && !(result instanceof AssocArray)) {
 			// a Java map becomes an AWK array, as an injected one does: AWK keys,
 			// and no Java toString() when the script uses it as a scalar; a

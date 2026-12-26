@@ -47,13 +47,14 @@ import java.util.concurrent.ConcurrentHashMap;
  * values are formatted with {@code CONVFMT};</li>
  * <li>{@code %c} prints the character for a numeric code point, or the first
  * character of a string value;</li>
- * <li>{@code %i} is an alias for {@code %d}, and {@code %u} prints the value
- * as an unsigned 64-bit integer;</li>
+ * <li>{@code %i} is an alias for {@code %d}, and {@code %u} prints a value
+ * within the 64-bit range as an unsigned 64-bit integer;</li>
  * <li>dynamic field width and precision ({@code *}) consume arguments, and
  * gawk-style positional specifiers ({@code %n$}) are honored;</li>
- * <li>integer conversions of values that exceed the 64-bit range fall back to
- * the full decimal expansion ({@code %d}/{@code %i}) or {@code %g} notation
- * ({@code %u}/{@code %o}/{@code %x}/{@code %X}), like gawk;</li>
+ * <li>{@code %d} and {@code %i} print all the digits of values that exceed the
+ * 64-bit range. So do {@code %u}, {@code %o}, {@code %x} and {@code %X} for a
+ * positive integer, and fall back to {@code %g} notation
+ * for a double or a negative integer, like gawk;</li>
  * <li>NaN and infinities print as {@code nan}, {@code inf}, and {@code -inf};</li>
  * <li>{@code %e}, {@code %f}, and {@code %g} round halfway cases to even, like
  * the C library used by gawk;</li>

@@ -81,7 +81,7 @@ Every `String` inside an injected `Map` or `List`, at any depth, becomes a numer
 
 ## Big Numbers
 
-`BigInteger` and `BigDecimal` values are AWK numbers, without any setting, wherever Java code gives a value to a script: variables, `Map` and `List` contents, structured input, and extension functions.
+`BigInteger` and `BigDecimal` values are AWK numbers, without any setting, wherever Java code gives a value to a script: variables, `Map` and `List` contents, and extension functions.
 
 ```java
 AwkSettings settings = new AwkSettings();
@@ -98,7 +98,7 @@ awk.eval("price * 3 == 59.7"); // 1
 - A `BigDecimal` computes in decimal, and so does everything computed from it. Another operand is converted to decimal: the double `0.1` counts as `0.1`. A result has 34 significant digits, or as many as the longest operand, rounded half even. It prints with all its digits and without trailing zeros, whatever `OFMT` and `CONVFMT` are.
 - A `BigDecimal` that is not computed prints exactly as Java gave it (`12.50`), with a period in any locale. It is a numeric string, like a field read from the input: `typeof()` reports `strnum`.
 - `sqrt()`, `exp()`, `log()`, `sin()`, `cos()`, `atan2()` and a fractional or huge exponent of `^` compute in double.
-- Decimal numbers in the program text and in text input are doubles. To compute them in decimal, give them as `BigDecimal`.
+- Decimal numbers in the program text and in text input are doubles. So are the fields of an `InputSource`, which are text. To compute in decimal, give the values as `BigDecimal`.
 
 `eval()` returns a `Long` for an integer that fits, a `BigInteger` for a larger one, a `Double`, or a `BigDecimal` when a `BigDecimal` was involved.
 

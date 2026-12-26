@@ -139,7 +139,10 @@ public final class StrNum implements Serializable {
 			// Recognition ignores leading and trailing blanks, so parsing must
 			// strip them: the two move together.
 			String text = JRT.normalizeNumberForComparison(JRT.trimWhitespace(value), decimalSeparator);
-			known = JRT.parseNumber(text, 0, text.length());
+			known = text.length() == value.length() && decimalSeparator == '.' ?
+					// recognize() found that it is not a small number
+					JRT.parseLargeNumber(text, 0, text.length()) :
+					JRT.parseNumber(text, 0, text.length());
 			number = known;
 		}
 		return (Number) known;

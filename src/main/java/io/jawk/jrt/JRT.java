@@ -658,15 +658,20 @@ public class JRT {
 		}
 		// CONVFMT first: it converts the numbers assigned to the others
 		if (variableMap.containsKey("CONVFMT")) {
-			applySpecialVariable("CONVFMT", variableMap.get("CONVFMT"));
+			applySpecialVariable("CONVFMT", hostDecimalToStrNum(variableMap.get("CONVFMT")));
 		}
 		for (Map.Entry<String, Object> var : variableMap.entrySet()) {
 			// Non-special variables are skipped; they are assigned later
 			// via the tuple instruction stream
 			if (!"CONVFMT".equals(var.getKey())) {
-				applySpecialVariable(var.getKey(), var.getValue());
+				applySpecialVariable(var.getKey(), hostDecimalToStrNum(var.getValue()));
 			}
 		}
+	}
+
+	/** Makes the numeric string that prints as Java wrote it of a {@link BigDecimal}. */
+	private static Object hostDecimalToStrNum(Object value) {
+		return value instanceof BigDecimal ? new StrNum((BigDecimal) value) : value;
 	}
 
 	/**
@@ -891,7 +896,11 @@ public class JRT {
 			return special;
 		}
 		int end = numericPrefixEnd(s, start, '.');
-		return end == start ? LONG_ZERO : parseNumber(s, start, end);
+		if (end == start) {
+			return LONG_ZERO;
+		}
+		// The whole text was found not to be a small number already
+		return start == 0 && end == length ? parseLargeNumber(s, start, end) : parseNumber(s, start, end);
 	}
 
 	/**
@@ -909,7 +918,8 @@ public class JRT {
 	 *         sign
 	 */
 	static Number parseSmallNumber(String s, int start, int end, char decimalSeparator) {
-		if (start >= end) {
+		// A sign and a separator may come with the digits
+		if (start >= end || end - start > MAX_SMALL_NUMBER_DIGITS + 2) {
 			return null;
 		}
 		char sign = s.charAt(start);
@@ -951,8 +961,9 @@ public class JRT {
 	 *
 	 * @param digits digits, without any other character
 	 * @param radix base, 10 at most or 16
-	 * @return the integer: a {@link Long}, or a {@link BigInteger} when it does
-	 *         not fit
+	 * @return the integer: a {@link Long}, a {@link BigInteger} when it does not
+	 *         fit, or a {@link Double}, most likely an infinity, when it has more
+	 *         than 1,048,576 bits
 	 * @throws NumberFormatException when {@code digits} is empty, or holds
 	 *         anything else than digits of this base
 	 */
@@ -970,9 +981,11 @@ public class JRT {
 	 */
 	static Number parseNumber(String s, int start, int end) {
 		Number small = parseSmallNumber(s, start, end, '.');
-		if (small != null) {
-			return small;
-		}
+		return small != null ? small : parseLargeNumber(s, start, end);
+	}
+
+	/** Converts an AWK numeric constant that {@link #parseSmallNumber} does not. */
+	static Number parseLargeNumber(String s, int start, int end) {
 		char sign = s.charAt(start);
 		int firstDigit = sign == '-' || sign == '+' ? start + 1 : start;
 		int index = firstDigit;
@@ -1061,6 +1074,12 @@ public class JRT {
 
 	/** 2^53 as a double, which holds every integer up to this one. */
 	private static final double TWO_POW_53 = 9007199254740992.0;
+
+	/** Slightly less than 2^63, for the error of {@link Math#pow(double, double)}. */
+	private static final double MAX_SAFE_POWER = 9.2e18;
+
+	/** A double holds every integer with that many bits. */
+	private static final int DOUBLE_INTEGER_BITS = 53;
 
 	/** Number of digits that always fit in 64 bits, as an unsigned number for the last one. */
 	private static final int MAX_SMALL_NUMBER_DIGITS = 19;
@@ -1307,17 +1326,18 @@ public class JRT {
 		Number n1 = toNumber(o1);
 		Number n2 = toNumber(o2);
 		if (isExactIntegral(n1) && isExactIntegral(n2)) {
-			if (n1 != o1 || n2 != o2) {
-				long l1 = n1.longValue();
-				long l2 = n2.longValue();
-				if (l2 != 0 && l1 % l2 == 0) {
-					return divide(n1, n2);
-				}
-			}
+			long l1 = n1.longValue();
+			long l2 = n2.longValue();
 			double quotient = n1.doubleValue() / n2.doubleValue();
-			if (Double.compare(quotient, Math.rint(quotient)) != 0 || n2.longValue() == 0) {
+			if ((Math.abs(l1) | Math.abs(l2)) >>> DOUBLE_INTEGER_BITS == 0) {
+				// divide() already looked for a remainder, but not that of two texts
+				boolean fraction = l2 == 0 || n1 == o1 && n2 == o2 || l1 % l2 != 0;
+				return fraction ? (Object) quotient : (Object) (l1 / l2);
+			}
+			if (l2 == 0 || l1 % l2 != 0 && l1 / l2 == (long) quotient && !isActuallyLong(quotient)) {
 				return quotient;
 			}
+			// An integer, or a double that rounding made one or moved past one
 			return BigArithmetic.divide(n1, n2);
 		}
 		return isAnyBig(n1, n2) ? BigArithmetic.divide(n1, n2) : (Object) (n1.doubleValue() / n2.doubleValue());
@@ -1378,9 +1398,26 @@ public class JRT {
 			if (Math.abs(power) < TWO_POW_53 && n2.longValue() < TWO_POW_53) {
 				return (long) power;
 			}
+			if (Math.abs(power) < MAX_SAFE_POWER) {
+				return pow(n1.longValue(), n2.longValue());
+			}
 			return BigArithmetic.pow(n1, n2);
 		}
 		return power;
+	}
+
+	/** Raises an integer to a power that fits in 64 bits. */
+	private static long pow(long base, long exponent) {
+		long result = 1;
+		long square = base;
+		// The last square may overflow: it is not used
+		for (long bits = exponent; bits != 0; bits >>>= 1) {
+			if ((bits & 1) != 0) {
+				result *= square;
+			}
+			square *= square;
+		}
+		return result;
 	}
 
 	/**
@@ -1787,7 +1824,7 @@ public class JRT {
 		if (value instanceof Double || value instanceof Float) {
 			return toScalarNumber(((Number) value).doubleValue());
 		}
-		if (value instanceof BigDecimal && ((BigDecimal) value).stripTrailingZeros().scale() <= 0) {
+		if (value instanceof BigDecimal && BigArithmetic.stripFractionZeros((BigDecimal) value).scale() <= 0) {
 			BigInteger integer = BigArithmetic.toInteger((BigDecimal) value);
 			return integer == null ? value : BigArithmetic.toLongIfFits(integer);
 		}
@@ -2170,10 +2207,10 @@ public class JRT {
 	}
 
 	/**
-	 * Normalizes a value assigned to a special variable stored as text, as the
-	 * AVM does for any variable from the host: a {@link Boolean} becomes AWK's
-	 * 1 or 0, a {@link BigDecimal} a numeric string that keeps its digits,
-	 * whatever the locale, and a {@link BigInteger} an integer.
+	 * Normalizes a value assigned to a special variable stored as text: a
+	 * {@link Boolean} becomes AWK's 1 or 0, and a {@link BigInteger} an integer.
+	 * A {@link BigDecimal} is a number the script computed, as
+	 * {@link #applySpecialVariables(Map)} converts those of the host.
 	 *
 	 * @param value assigned value
 	 * @return the value the variable holds
@@ -2184,9 +2221,6 @@ public class JRT {
 		}
 		if (value instanceof Boolean) {
 			return new GawkBool((Boolean) value);
-		}
-		if (value instanceof BigDecimal) {
-			return new StrNum((BigDecimal) value);
 		}
 		if (value instanceof BigInteger) {
 			return BigArithmetic.toLongIfFits((BigInteger) value);

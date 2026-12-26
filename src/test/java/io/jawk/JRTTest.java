@@ -26,6 +26,7 @@ import static org.junit.Assert.*;
 
 import java.math.BigDecimal;
 import java.math.BigInteger;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
@@ -404,18 +405,21 @@ public class JRTTest {
 	}
 
 	@Test
-	public void testSpecialVariableSettersKeepTheDigitsOfBigNumbers() {
+	public void testSpecialVariablesOfTheHostKeepTheDigitsOfBigNumbers() {
 		JRT jrt = new JRT(null, Locale.US, AwkSink.from(System.out, Locale.US), System.err);
-		jrt.setFS(new BigDecimal("12.50"));
+		jrt.applySpecialVariables(Collections.<String, Object>singletonMap("FS", new BigDecimal("12.50")));
 		jrt.setSUBSEP(new BigInteger("123456789012345678901234567890"));
 		assertEquals("12.50", jrt.getFSString());
 		assertEquals("123456789012345678901234567890", jrt.getSUBSEPString());
 		assertEquals(12.5, JRT.toDouble(jrt.getFSVar()), 0);
 
 		JRT french = new JRT(null, Locale.FRANCE, AwkSink.from(System.out, Locale.FRANCE), System.err);
-		french.setOFS(new BigDecimal("12.50"));
+		french.applySpecialVariables(Collections.<String, Object>singletonMap("OFS", new BigDecimal("12.50")));
 		assertEquals("12.50", french.getOFSString());
 		assertEquals(12.5, JRT.toDouble(french.getOFSVar()), 0);
+		// A setter takes the values of the script: a BigDecimal is a computed one
+		french.setOFS(new BigDecimal("12.50"));
+		assertEquals("12,5", french.getOFSString());
 	}
 
 	@Test

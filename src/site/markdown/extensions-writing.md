@@ -141,7 +141,7 @@ An extension function may return a `Boolean` (or `boolean`): the script receives
 
 ## Return Big Numbers
 
-An extension function may return a `BigDecimal` or a `BigInteger`: the script receives a number that keeps all its digits, prints them (`1234567.891`, where a `Double` prints as `1.23457e+06` with the default `OFMT`), and [computes with them](java-variables.html#big-numbers). A `BigDecimal` or a `BigInteger` inside a returned `Map`, or in a `Map` or `List` copied with `AssocArray.normalizeValue()`, is converted the same way.
+An extension function may return a `BigDecimal` or a `BigInteger`: the script receives a number that keeps all its digits, prints them (`1234567.891`, where a `Double` prints as `1.23457e+06` with the default `OFMT`), and [computes with them](java-variables.html#big-numbers). A `BigDecimal` or a `BigInteger` inside a returned `Map`, or in a `Map` or `List` copied with `AssocArray.normalizeValue()`, is converted the same way. Annotate the method itself with `@JawkRawValue` when the `BigDecimal` it returns is the result of a computation: the script then gets a number (`typeof()` reports `number`), printed without trailing zeros, as `strtonum()` does.
 
 ## Return Arrays
 

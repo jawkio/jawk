@@ -26,6 +26,7 @@ import java.io.IOException;
 import java.io.ObjectInputStream;
 import java.io.PrintStream;
 import java.io.Serializable;
+import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -2526,7 +2527,10 @@ public class AwkTuples implements Serializable {
 		case MULTIPLY:
 			return JRT.multiply(left, right);
 		case DIVIDE:
-			return JRT.divide(left, right);
+			// No constant holds a BigDecimal: such a quotient is left to the
+			// interpreter, which would round it to a double here
+			Object quotient = JRT.divide(left, right);
+			return quotient instanceof BigDecimal ? null : quotient;
 		case MOD:
 			return JRT.mod(left, right);
 		case POW:

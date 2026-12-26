@@ -124,6 +124,24 @@ public class BigNumberTest {
 	}
 
 	@Test
+	public void quotientsOfConstantsAreThoseOfVariables() throws Exception {
+		AwkTestSupport.awkTest("Constant folding does not round a quotient")
+				.script(
+						"BEGIN { x = 9223372036854775807; y = 2 ^ 100 + 1;"
+								+ " print int(9223372036854775807 / 10), int(x / 10), 9223372036854775807 / 2 == x / 2;"
+								+ " print int((2 ^ 100 + 1) / 3), int(y / 3) }")
+				.expectLines(
+						"922337203685477580 922337203685477580 1",
+						"422550200076076467165567735125 422550200076076467165567735125")
+				.runAndAssert();
+		AwkTestSupport.awkTest("int(a / b) and a % b agree next to a multiple")
+				.script("{ q = int($1 / $2); print q, $1 - q * $2, $1 % $2 }")
+				.stdin("2946959183520392373 686142404\n2102433049559646863 700811016519882288\n")
+				.expectLines("4294967293 1 1", "2 700811016519882287 700811016519882287")
+				.runAndAssert();
+	}
+
+	@Test
 	public void bigIntegersWorkWhereverNumbersDo() throws Exception {
 		AwkTestSupport.awkTest("Subscripts, strings, truth, fields and types")
 				.script(
@@ -173,6 +191,26 @@ public class BigNumberTest {
 				.withAwk(new Awk(settings))
 				.preassign("price", new BigDecimal("0.20"))
 				.expectLines("0.20 0,4 1,5")
+				.runAndAssert();
+	}
+
+	@Test
+	public void computedDecimalsAreNumbersWhereverTheyGo() throws Exception {
+		AwkTestSupport.awkTest("A special variable takes the text of a computed number, and that of a Java number")
+				.script(
+						"BEGIN { print 1, 2; OFS = price * 2; print 1, 2; SYMTAB[\"OFS\"] = price * 4; print 1, 2; OFS = price; print 1, 2;"
+								+ " FS = thousand * 1; $0 = \"a1000b\"; print $2 }")
+				.preassign("OFS", new BigDecimal("0.50"))
+				.preassign("price", new BigDecimal("12.50"))
+				.preassign("thousand", new BigDecimal("1E+3"))
+				.expectLines("10.502", "1252", "1502", "112.502", "b")
+				.runAndAssert();
+		AwkTestSupport.awkTest("strtonum() returns a number")
+				.script(
+						"BEGIN { print strtonum(price), typeof(strtonum(price)), strtonum(price * 3), typeof(strtonum(price * 3)) }")
+				.withExtensions(new GawkExtension())
+				.preassign("price", new BigDecimal("12.50"))
+				.expectLines("12.5 number 37.5 number")
 				.runAndAssert();
 	}
 

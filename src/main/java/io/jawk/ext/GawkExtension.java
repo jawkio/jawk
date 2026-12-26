@@ -383,6 +383,7 @@ public class GawkExtension extends AbstractExtension implements JawkExtension {
 	 * @return numeric value
 	 */
 	@JawkFunction("strtonum")
+	@JawkRawValue
 	public Number strtonum(@JawkRawValue Object value) {
 		if (value instanceof Number) {
 			return (Number) value;

@@ -33,8 +33,7 @@ released version automatically via .github/scripts/stamp-behavior-changes.sh.
     - An integer that keeps growing gets slower and larger, instead of losing its low digits. A hash
       such as `h = h * 31 + c` needs a modulo (`% 2^32`), which now gives the exact result. Past
       1,048,576 bits (315,652 digits), a result is a double again, that is `inf`.
-    - `2^1024` is an integer of 309 digits, which used to be `inf`. `2.0^1024` is `inf`, because
-      `2.0` is not an integer.
+    - `2^1024` is an integer of 309 digits, which used to be `inf`.
     - `%x`, `%X`, `%o` and `%u` print all the digits of an integer beyond 64 bits. They used to
       fall back to `%g`, as gawk does.
     - `eval()` returns a `java.math.BigInteger` when the result does not fit in a `Long`. It used

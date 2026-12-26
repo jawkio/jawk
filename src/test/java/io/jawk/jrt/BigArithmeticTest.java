@@ -60,6 +60,10 @@ public class BigArithmeticTest {
 				value;
 	}
 
+	private static String toAwkString(Object number) {
+		return AwkPrintf.toAwkString(number, "%.6g", Locale.US);
+	}
+
 	private static BigDecimal decimal(String digits) {
 		return new BigDecimal(digits);
 	}
@@ -319,6 +323,70 @@ public class BigArithmeticTest {
 			assertTrue(number, strNum.isNumber());
 			assertEquals(number, Double.valueOf(expected), strNum.numberValue());
 		}
+	}
+
+	@Test
+	public void integerPartsOfLongQuotientsAreExact() {
+		Random random = new Random(7);
+		for (int i = 0; i < 300_000; i++) {
+			long b = random.nextLong() >> random.nextInt(63);
+			long a = random.nextLong() >> random.nextInt(63);
+			if (random.nextBoolean() && b != 0) {
+				// Next to a multiple, where rounding crosses an integer
+				a = a / b * b + random.nextInt(5) - 2;
+			}
+			if (b == 0 || a == Long.MIN_VALUE && b == -1) {
+				continue;
+			}
+			Object quotient = JRT.divide(a, b);
+			assertEquals(a + " / " + b, a / b, JRT.toJavaScalar(JRT.truncate(quotient)));
+			assertEquals(a + " / " + b, quotient, JRT.divide(Long.toString(a), Long.toString(b)));
+		}
+	}
+
+	@Test
+	public void powersThatFitIn64BitsAreExact() {
+		for (long base = -12; base <= 12; base++) {
+			for (int exponent = 0; exponent < 70; exponent++) {
+				assertEquals(canonical(BigInteger.valueOf(base).pow(exponent)), JRT.pow(base, (long) exponent));
+			}
+		}
+		assertEquals(9223372030926249001L, JRT.pow(3037000499L, 2L));
+		assertEquals(integer("9223372037000250000"), JRT.pow(3037000500L, 2L));
+	}
+
+	@Test(timeout = 30_000)
+	public void longNumbersTakeAReasonableTime() {
+		StringBuilder text = new StringBuilder();
+		for (int i = 0; i < 300_000; i++) {
+			text.append((char) ('1' + i % 9));
+		}
+		String digits = text.toString();
+		Number number = JRT.toNumber(digits);
+		assertEquals(digits, number.toString());
+		for (int i = 0; i < 20; i++) {
+			assertEquals(number, JRT.negate(JRT.toNumber("-" + digits)));
+		}
+		assertEquals(
+				digits.substring(0, 200_000),
+				((BigInteger) JRT.parseInteger(digits.substring(0, 200_000), 16)).toString(16));
+
+		Object huge = decimal("1E+300000");
+		assertNumberEquals("0", JRT.mod(huge, 2L));
+		assertEquals(300_001, toAwkString(JRT.add(huge, 0L)).length());
+		assertNumberEquals("1", JRT.mod(JRT.add(huge, 1L), 10L));
+		Object power = JRT.pow(10L, 300_000L);
+		Object quotient = JRT.divide(JRT.add(JRT.multiply(3L, power), 1L), 3L);
+		assertEquals(power.toString(), toAwkString(JRT.truncate(quotient)));
+		assertEquals("0.5", toAwkString(new BigDecimal("0.5").setScale(200_000)));
+		assertEquals("25", toAwkString(new BigDecimal("25").setScale(200_000)));
+	}
+
+	@Test
+	public void extremeExponentsHaveAText() {
+		Object largest = JRT.multiply(new BigDecimal("1E+2147483647"), 100L);
+		assertEquals("1.00E+2147483649", toAwkString(largest));
+		assertEquals(largest, JRT.toJavaScalar(largest));
 	}
 
 	@Test

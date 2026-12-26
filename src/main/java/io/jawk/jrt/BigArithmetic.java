@@ -26,6 +26,8 @@ import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.math.MathContext;
 import java.math.RoundingMode;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * Arithmetic on the numbers that neither a {@link Long} nor a {@link Double}
@@ -58,6 +60,9 @@ final class BigArithmetic {
 
 	/** Number of decimal digits that always fit in {@link #MAX_INTEGER_BITS}. */
 	static final int MAX_INTEGER_DIGITS = 315_652;
+
+	/** Number of decimal digits below which algorithms that take the square of the time are the fastest. */
+	private static final int DIGITS_AT_ONCE = 1024;
 
 	/** Significant digits of a computed {@link BigDecimal}: those of IEEE 754's decimal128. */
 	static final int DECIMAL_DIGITS = 34;
@@ -111,10 +116,49 @@ final class BigArithmetic {
 	 */
 	static Number parseInteger(String digits, int radix) {
 		if (digits.length() <= MAX_INTEGER_DIGITS) {
-			return integerResult(new BigInteger(digits, radix));
+			boolean negative = !digits.isEmpty() && digits.charAt(0) == '-';
+			BigInteger magnitude = parseDigits(digits, negative ? 1 : 0, radix);
+			return integerResult(negative ? magnitude.negate() : magnitude);
 		}
-		// Parsing more digits would take a time that grows with their square
 		return radix == 10 ? Double.parseDouble(digits) : Double.POSITIVE_INFINITY;
+	}
+
+	/**
+	 * Parses digits. {@code new BigInteger(String)} takes a time that
+	 * grows with the square of their number: a long text is cut in two parts, each
+	 * parsed the same way, that a fast multiplication puts together.
+	 */
+	private static BigInteger parseDigits(String digits, int start, int radix) {
+		int length = digits.length() - start;
+		if (length <= DIGITS_AT_ONCE) {
+			return new BigInteger(digits.substring(start), radix);
+		}
+		// powers.get(k) is radix^(DIGITS_AT_ONCE * 2^k)
+		List<BigInteger> powers = new ArrayList<BigInteger>();
+		BigInteger power = BigInteger.valueOf(radix).pow(DIGITS_AT_ONCE);
+		for (int low = DIGITS_AT_ONCE; low < length; low *= 2) {
+			powers.add(power);
+			power = low * 2 < length ? power.multiply(power) : power;
+		}
+		return parseDigits(digits, start, digits.length(), radix, powers, powers.size() - 1);
+	}
+
+	private static BigInteger parseDigits(
+			String digits,
+			int start,
+			int end,
+			int radix,
+			List<BigInteger> powers,
+			int level) {
+		if (end - start <= DIGITS_AT_ONCE) {
+			return new BigInteger(digits.substring(start, end), radix);
+		}
+		int middle = end - (DIGITS_AT_ONCE << level);
+		if (middle <= start) {
+			return parseDigits(digits, start, end, radix, powers, level - 1);
+		}
+		return parseDigits(digits, start, middle, radix, powers, level - 1).multiply(powers.get(level))
+				.add(parseDigits(digits, middle, end, radix, powers, level - 1));
 	}
 
 	/** Returns the value of an integral number, {@code null} for any other type of number. */
@@ -325,8 +369,12 @@ final class BigArithmetic {
 				}
 				// The remainder takes an exact integer quotient
 				if (integerDigits(x) - integerDigits(y) < MAX_INTEGER_DIGITS) {
+					// BigDecimal.remainder() removes the zeros of the quotient one by one
+					int scale = Math.max(x.scale(), y.scale());
 					try {
-						return x.remainder(y);
+						return new BigDecimal(
+								x.setScale(scale).unscaledValue().remainder(y.setScale(scale).unscaledValue()),
+								scale);
 					} catch (ArithmeticException outOfRange) {
 						return a.doubleValue() % b.doubleValue();
 					}
@@ -628,6 +676,34 @@ final class BigArithmetic {
 	}
 
 	/**
+	 * Removes the trailing zeros of the fractional part of a number. Unlike
+	 * {@link BigDecimal#stripTrailingZeros()}, it leaves an integer as it is, and
+	 * does not remove the zeros of a long number one by one.
+	 *
+	 * @param decimal number to convert
+	 * @return the same number, whose scale is zero or less only for an integer
+	 */
+	static BigDecimal stripFractionZeros(BigDecimal decimal) {
+		if (decimal.scale() <= 0) {
+			return decimal;
+		}
+		if (decimal.signum() == 0) {
+			return BigDecimal.ZERO;
+		}
+		if (decimal.precision() <= DIGITS_AT_ONCE) {
+			return decimal.stripTrailingZeros();
+		}
+		String digits = decimal.unscaledValue().toString();
+		int end = digits.length();
+		int minimum = Math.max(1, end - decimal.scale());
+		while (end > minimum && digits.charAt(end - 1) == '0') {
+			end--;
+		}
+		int zeros = digits.length() - end;
+		return zeros == 0 ? decimal : decimal.setScale(decimal.scale() - zeros);
+	}
+
+	/**
 	 * Returns the text of a number: an integral value without a fractional part,
 	 * as any number of AWK, and all the significant digits of another one.
 	 *
@@ -638,7 +714,7 @@ final class BigArithmetic {
 		if (decimal.signum() == 0) {
 			return "0";
 		}
-		BigDecimal shortest = decimal.stripTrailingZeros();
+		BigDecimal shortest = stripFractionZeros(decimal);
 		if (shortest.scale() > 0) {
 			return shortest.toString();
 		}

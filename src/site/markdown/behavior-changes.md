@@ -20,6 +20,30 @@ released version automatically via .github/scripts/stamp-behavior-changes.sh.
 
 ## Unreleased
 
+- Integers have no size limit anymore, without any option (gawk needs `-M` and a build with MPFR):
+  `+`, `-`, `*`, `/`, `%`, `^`, unary `-` and `+`, `++`, `--`, `int()`, comparisons, `printf`,
+  `strtonum()`, array subscripts and numeric sorting are exact on integers of any size, whether
+  they come from the program text, the input, a variable or Java. `print 2^64 + 1` prints
+  `18446744073709551617` and `print 12345678901234567890 % 97` prints `3`. Any integer beyond 64
+  bits, and any `^`, used to be a double, rounded to 53 bits, and gave `18446744073709551616` and
+  `57`. An integer literal of 20 digits or more is now an integer constant (`1e20` stays a double).
+  A division that does not come out even is still a double, unless a double would round it to an
+  integer: `int(a / b)` is exact, and `a - int(a / b) * b` is `a % b`, for all integers.
+  Consequences to know:
+    - An integer that keeps growing gets slower and larger, instead of losing its low digits. A hash
+      such as `h = h * 31 + c` needs a modulo (`% 2^32`), which now gives the exact result. Past
+      1,048,576 bits (315,652 digits), a result is a double again, that is `inf`.
+    - `2^1024` is an integer of 309 digits, which used to be `inf`. `2.0^1024` is `inf`, because
+      `2.0` is not an integer.
+    - `%x`, `%X`, `%o` and `%u` print all the digits of an integer beyond 64 bits. They used to
+      fall back to `%g`, as gawk does.
+    - `eval()` returns a `java.math.BigInteger` when the result does not fit in a `Long`. It used
+      to return a `Double`.
+- A `java.math.BigDecimal` given by Java code now computes in decimal, not in doubles, and so does
+  everything computed from it: with `price` set to `new BigDecimal("0.10")`, `print price * 3` prints
+  `0.3`, `price * 3 == 0.3` is true, and `eval("price * 3")` returns the `BigDecimal` `0.30`. The
+  results keep 34 significant digits, or as many as the longest operand. Decimal numbers in the
+  program text and in the input are doubles, as before.
 - A global that a run only reads, and never assigns, is no longer part of the persistent memory
   (`--persist`, `AVM.snapshotPersistentMemory()`): the next run starts it unassigned, so it can
   become an array there. It used to be saved as an unassigned scalar, and the next run failed
@@ -281,10 +305,12 @@ released version automatically via .github/scripts/stamp-behavior-changes.sh.
   printing as `[a, b]`, and a `Boolean` inside stopped the script with "Unknown operand_stack
   type". A `String` inside stays a string, and an `AssocArray` or another view stays the same
   array ([#657](https://github.com/jawkio/jawk/issues/657)).
-- A `java.math.BigDecimal` or a `java.math.BigInteger` handed to a script by Java code is now a
+- A `java.math.BigDecimal` or a `java.math.BigInteger` handed to a script by Java code now keeps
+  its digits. A `BigInteger` is an AWK number (`typeof()` reports `number`). A `BigDecimal` is a
   numeric string, like a field read from the input (`typeof()` reports `strnum`): it computes and
   compares as a number, and prints with the digits it has, with a period as decimal separator
-  whatever the locale. It applies as a variable, inside an injected `Map` or `List`, in a value
+  whatever the locale. Java code gets the same `BigDecimal` back from `eval()` and in extension
+  functions. It applies as a variable, inside an injected `Map` or `List`, in a value
   copied with `AssocArray.normalizeValue()`, written to an `@JawkAssocArray` view, or returned by
   an extension function. It used to be a double as soon as the script used it, so
   `new BigDecimal("1234567.891")` printed as `1.23457e+06`, `new BigDecimal("12.50")` as `12.5`, and

@@ -188,16 +188,39 @@ The date and time functions (`mktime()`, `strftime()`) follow the Java platform'
 
 ${esc.h}${esc.h}${esc.h} Integer arithmetic
 
-Arithmetic on integral operands is computed in exact 64-bit integers when both the operands and the
-result fit in 64 bits: `+`, `-`, `*`, an evenly-dividing `/`, `%`, unary `-` and `+`, `++`/`--`, and
-the corresponding compound assignments, on variables, array elements, and fields alike. Comparisons
-between two such values are exact as well.
+Integers are exact, whatever their size, and no option is needed. `+`, `-`, `*`, `/`, `%`, `^`,
+unary `-` and `+`, `++`/`--`, the compound assignments, `int()`, comparisons, `printf`,
+`strtonum()`, array subscripts and numeric sorting keep every digit of an integer, on literals,
+variables, array elements, and fields alike.
 
-Within ±2^53 this is indistinguishable from gawk. Beyond that, Jawk keeps every digit where gawk —
-which computes in C doubles unless built with MPFR support and run with `-M` — rounds:
-`print 9007199254740992 + 1` prints `9007199254740993` in Jawk and `9007199254740992` in default
-gawk. A result that overflows 64 bits, an exponentiation (`^`), and any operation with a fractional
-or string operand fall back to IEEE double arithmetic, matching gawk exactly.
+Within ±2^53 this is indistinguishable from gawk. Beyond that, gawk computes in C doubles, and
+rounds, unless it is built with MPFR support and run with `-M`:
+
+| Program | Jawk, `gawk -M` | gawk |
+| --- | --- | --- |
+| `print 9007199254740992 + 1` | `9007199254740993` | `9007199254740992` |
+| `print 2^64 + 1` | `18446744073709551617` | `18446744073709551616` |
+| `print 12345678901234567890 % 97` | `3` | `57` |
+
+An integer that fits in 64 bits is computed with the processor's integer arithmetic: only a result
+that does not fit becomes a big integer, so ordinary programs do not pay for the feature.
+
+Jawk differs from `gawk -M` as follows:
+
+- Decimal numbers are doubles, as in gawk without `-M`: `0.1 + 0.2 == 0.3` is false. There is no
+  `PREC` nor `ROUNDMODE`. Decimal arithmetic is available to the values that Java code gives as
+  `BigDecimal` (see [Variables and Arguments](java-variables.html#big-numbers)).
+- An operation between an integer and a double is computed in double.
+- A division that does not come out even is a double, unless a double would round it to an integer.
+  `int(a / b)` is therefore always exact.
+- `sqrt()` of the square of an integer is exact. The other math functions compute in double.
+- Integers are limited to 1,048,576 bits (315,652 digits). A larger result is a double, that is
+  `inf`, so that a number growing by mistake does not exhaust the memory.
+- `NR` and `FNR` are 64-bit integers.
+
+An integer that keeps growing gets slower and larger, where a double loses its low digits. A hash
+function such as `h = h * 31 + c` needs a modulo at each step (`h = (h * 31 + c) % 2^32`), as most
+AWK programs already do.
 
 Two consequences are worth knowing:
 

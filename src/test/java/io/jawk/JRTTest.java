@@ -278,14 +278,14 @@ public class JRTTest {
 	}
 
 	@Test
-	public void testExactIntegralArithmeticOverflowFallsBackToDouble() {
-		assertEquals(9.223372036854776E18, ((Number) JRT.add(Long.MAX_VALUE, 1L)).doubleValue(), 0);
-		assertEquals(-9.223372036854776E18, ((Number) JRT.subtract(Long.MIN_VALUE, 1L)).doubleValue(), 0);
-		assertEquals(1.8446744073709552E19, ((Number) JRT.multiply(Long.MAX_VALUE, 2L)).doubleValue(), 0);
-		assertEquals(9.223372036854776E18, ((Number) JRT.divide(Long.MIN_VALUE, -1L)).doubleValue(), 0);
-		assertEquals(9.223372036854776E18, ((Number) JRT.inc(Long.MAX_VALUE)).doubleValue(), 0);
-		assertEquals(-9.223372036854776E18, ((Number) JRT.dec(Long.MIN_VALUE)).doubleValue(), 0);
-		assertEquals(9.223372036854776E18, ((Number) JRT.negate(Long.MIN_VALUE)).doubleValue(), 0);
+	public void testExactIntegralArithmeticOverflowGivesBigInteger() {
+		assertEquals(new BigInteger("9223372036854775808"), JRT.add(Long.MAX_VALUE, 1L));
+		assertEquals(new BigInteger("-9223372036854775809"), JRT.subtract(Long.MIN_VALUE, 1L));
+		assertEquals(new BigInteger("18446744073709551614"), JRT.multiply(Long.MAX_VALUE, 2L));
+		assertEquals(new BigInteger("9223372036854775808"), JRT.divide(Long.MIN_VALUE, -1L));
+		assertEquals(new BigInteger("9223372036854775808"), JRT.inc(Long.MAX_VALUE));
+		assertEquals(new BigInteger("-9223372036854775809"), JRT.dec(Long.MIN_VALUE));
+		assertEquals(new BigInteger("9223372036854775808"), JRT.negate(Long.MIN_VALUE));
 	}
 
 	@Test
@@ -294,10 +294,16 @@ public class JRTTest {
 		// computes in floating point, exactly as before.
 		assertEquals(Double.valueOf(2.5), JRT.divide(5L, 2L));
 		assertEquals(Double.valueOf(4.0), JRT.add(1.5, 2.5));
-		assertEquals(Double.valueOf(3.0), JRT.add("1", 2L));
 		assertTrue(Double.isNaN(((Number) JRT.mod(5L, 0L)).doubleValue()));
 		assertTrue(Double.isInfinite(((Number) JRT.divide(5L, 0L)).doubleValue()));
-		assertEquals(Double.valueOf(8.0), JRT.pow(2L, 3L));
+		assertEquals(Double.valueOf(0.125), JRT.pow(2L, -3L));
+	}
+
+	@Test
+	public void testTextsAndPowersOfIntegersStayExact() {
+		assertEquals(Long.valueOf(3L), JRT.add("1", 2L));
+		assertEquals(Double.valueOf(3.5), JRT.add("1.5", 2L));
+		assertEquals(Long.valueOf(8L), JRT.pow(2L, 3L));
 	}
 
 	@Test

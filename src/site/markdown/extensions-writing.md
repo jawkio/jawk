@@ -52,7 +52,7 @@ The extension receives a live view of the AWK array, not a copy:
 - Reads (`get()`, `entrySet()`, `values()`, iteration...) return plain Java values: an input-derived numeric string as its `String` text, a blank or untyped element as `""`, numbers as is, and a nested array as another such view. The view can be handed to libraries such as Jackson as an ordinary `Map`.
 - Reads follow `Map` rules, not AWK rules: `get()` returns `null` for a missing key instead of creating the element, and `containsKey("1")` finds the element `1`, like `"1" in array`.
 - The same AWK array always reaches the call as the same view object, so `source == dest` still detects an array passed twice.
-- Writes (`put()`, `remove()`, `clear()`, `Map.Entry.setValue()`...) go straight to the AWK array, so the script sees them after the call. A `Boolean` is stored as the number 1 or 0, as gawk's `mkbool()` returns (`typeof()` reports `number|bool`), and a `BigDecimal` or a `BigInteger` as a numeric string that keeps its digits.
+- Writes (`put()`, `remove()`, `clear()`, `Map.Entry.setValue()`...) go straight to the AWK array, so the script sees them after the call. A `Boolean` is stored as the number 1 or 0, as gawk's `mkbool()` returns (`typeof()` reports `number|bool`), and a `BigDecimal` or a `BigInteger` as a number that keeps its digits, and that is read back as it was written.
 - A Java `Map` or `List` written to the view is copied into a new AWK array, at any depth, as a `Map` returned by an extension function is: its keys follow AWK rules (`"1" in array` and `1 in array` find the same element), a `List` is indexed from 0, and the values inside are converted as above. A `String` inside stays a string, as a `String` written directly does: to get numeric strings, as in an injected `Map`, copy it first with `AssocArray.normalizeValue(value, sortedArrayKeys, getJrt()::toInputScalar)`. An `AssocArray`, or another view, written directly is not copied: it stays the same array. Inside a Java `Map` or `List`, it is copied with it.
 - Like an AWK array, a view has no string value: `toString()`, `toAwkString()`, `JRT.toDouble()` or `String.valueOf()` on a view (for example on a nested array read with `get()`) fail with "Attempting to use an array in a scalar context". Check `value instanceof Map` before converting an element that may be a subarray.
 
@@ -68,7 +68,9 @@ Use `@JawkRawValue` to receive Jawk's own representation instead.
 
 ## Refuse Arguments That Are Not Numbers
 
-`JRT.toDouble()` and `JRT.toLong()` never fail: a text without any number converts to `0`, and `"12 W"` to `12`. Two static helpers tell a number from a text, with the grammar of the arithmetic operators:
+An integer argument beyond 64 bits is a `BigInteger`, and a `BigDecimal` given by Java code reaches the method as the same `BigDecimal`. `JRT.toNumber()` converts any scalar to the number that AWK computes with, a `Long`, a `BigInteger`, a `Double` or a `BigDecimal`, where `JRT.toDouble()` rounds to 53 bits.
+
+`JRT.toDouble()`, `JRT.toLong()` and `JRT.toNumber()` never fail: a text without any number converts to `0`, and `"12 W"` to `12`. Two static helpers tell a number from a text, with the grammar of the arithmetic operators:
 
 ```java
 @JawkFunction("toMegabytes")
@@ -139,7 +141,7 @@ An extension function may return a `Boolean` (or `boolean`): the script receives
 
 ## Return Big Numbers
 
-An extension function may return a `BigDecimal` or a `BigInteger`: the script receives a numeric string, like a field read from the input, which computes and compares as a number and prints with the digits it has (`1234567.891`, where a `Double` prints as `1.23457e+06` with the default `OFMT`). A `BigDecimal` or a `BigInteger` inside a returned `Map`, or in a `Map` or `List` copied with `AssocArray.normalizeValue()`, is converted the same way.
+An extension function may return a `BigDecimal` or a `BigInteger`: the script receives a number that keeps all its digits, prints them (`1234567.891`, where a `Double` prints as `1.23457e+06` with the default `OFMT`), and [computes with them](java-variables.html#big-numbers). A `BigDecimal` or a `BigInteger` inside a returned `Map`, or in a `Map` or `List` copied with `AssocArray.normalizeValue()`, is converted the same way.
 
 ## Return Arrays
 

@@ -57,9 +57,9 @@ public class JavaBigNumberValuesTest {
 	 */
 	private static final String LOCALE_USE = "print v, (v > 999999), v * 1000";
 
-	private static final String DECIMAL_USED = "1234567.891 1.23457e+06 1234567.891 1 strnum";
+	private static final String DECIMAL_USED = "1234567.891 1234567.891 1234567.891 1 strnum";
 
-	private static final String INTEGER_USED = "12345678901234567890 12345678901234567168 12345678901234567890 1 strnum";
+	private static final String INTEGER_USED = "12345678901234567890 12345678901234567890 12345678901234567890 1 number";
 
 	/** Extension handing big numbers to the script. */
 	public static class BigNumberExtension extends AbstractExtension {

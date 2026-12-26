@@ -56,6 +56,9 @@ public final class AwkDecimal extends Number implements Comparable<AwkDecimal> {
 
 	private static final long[] POWERS = new long[MAX_SCALE + 1];
 
+	/** The largest number that each power of ten can multiply. */
+	private static final long[] LIMITS = new long[MAX_SCALE + 1];
+
 	/** Doubles hold these powers of ten exactly. */
 	private static final double[] DOUBLE_POWERS = new double[MAX_SCALE + 1];
 
@@ -66,6 +69,7 @@ public final class AwkDecimal extends Number implements Comparable<AwkDecimal> {
 		long powerOfFive = 1;
 		for (int i = 0; i <= MAX_SCALE; i++) {
 			POWERS[i] = power;
+			LIMITS[i] = Long.MAX_VALUE / power;
 			DOUBLE_POWERS[i] = power;
 			power *= 10;
 			POWERS_OF_FIVE[i] = powerOfFive;
@@ -95,8 +99,10 @@ public final class AwkDecimal extends Number implements Comparable<AwkDecimal> {
 
 	private static final double MEDIUM_QUOTIENT_LIMIT = DOUBLE_DIGITS_LIMIT / MEDIUM_QUOTIENT_POWER;
 
+	/** Digits of the number. */
 	private final long unscaled;
 
+	/** Number of these digits after the decimal point, from 0 to 18. */
 	private final int scale;
 
 	AwkDecimal(long unscaled, int scale) {
@@ -163,6 +169,15 @@ public final class AwkDecimal extends Number implements Comparable<AwkDecimal> {
 		if (!(Math.abs(value) < DOUBLE_DIGITS_LIMIT)) {
 			return d;
 		}
+		if (Double.compare(Math.rint(value), value) == 0) {
+			return new AwkDecimal((long) value, 0);
+		}
+		if (Math.abs(value) < SHORT_QUOTIENT_LIMIT) {
+			double digits = Math.rint(value * SHORT_QUOTIENT_POWER);
+			if (Double.compare(digits / SHORT_QUOTIENT_POWER, value) == 0) {
+				return new AwkDecimal((long) digits, SHORT_QUOTIENT_SCALE);
+			}
+		}
 		int digits = scaleFor(Math.abs(value));
 		double candidate = Math.rint(value * DOUBLE_POWERS[digits]);
 		return Double.compare(candidate / DOUBLE_POWERS[digits], value) == 0 ?
@@ -215,7 +230,7 @@ public final class AwkDecimal extends Number implements Comparable<AwkDecimal> {
 
 	/** Returns whether a number still fits in 64 bits with that many more zeros. */
 	private static boolean fits(long value, int zeros) {
-		return Math.abs(value) <= Long.MAX_VALUE / POWERS[zeros] && value != Long.MIN_VALUE;
+		return value <= LIMITS[zeros] && value >= -LIMITS[zeros];
 	}
 
 	/**

@@ -242,7 +242,7 @@ public class DecimalNumberTest {
 			Map<?, ?> array = (Map<?, ?>) avm.getVariable("a");
 			// The one place where Java code sees the number of the script
 			assertTrue(array.get(1L) instanceof AwkDecimal);
-			assertEquals(new BigDecimal("0.3"), ((AwkDecimal) array.get(1L)).toBigDecimal());
+			assertEquals("0.3", array.get(1L).toString());
 		}
 	}
 

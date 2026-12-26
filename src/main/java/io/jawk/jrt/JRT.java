@@ -663,20 +663,24 @@ public class JRT {
 		}
 		// CONVFMT first: it converts the numbers assigned to the others
 		if (variableMap.containsKey("CONVFMT")) {
-			applySpecialVariable("CONVFMT", hostDecimalToStrNum(variableMap.get("CONVFMT")));
+			applySpecialVariable("CONVFMT", fromHostNumber(variableMap.get("CONVFMT")));
 		}
 		for (Map.Entry<String, Object> var : variableMap.entrySet()) {
 			// Non-special variables are skipped; they are assigned later
 			// via the tuple instruction stream
 			if (!"CONVFMT".equals(var.getKey())) {
-				applySpecialVariable(var.getKey(), hostDecimalToStrNum(var.getValue()));
+				applySpecialVariable(var.getKey(), fromHostNumber(var.getValue()));
 			}
 		}
 	}
 
-	/** Makes the numeric string that prints as Java wrote it of a {@link BigDecimal}. */
-	private static Object hostDecimalToStrNum(Object value) {
-		return value instanceof BigDecimal ? new StrNum((BigDecimal) value) : value;
+	/**
+	 * Converts a number that Java code gives, as for any other variable: a
+	 * {@link BigDecimal} is the numeric string that prints as Java wrote it, and a
+	 * {@link Double} the decimal number that it prints as.
+	 */
+	private static Object fromHostNumber(Object value) {
+		return value instanceof BigDecimal ? new StrNum((BigDecimal) value) : fromJavaNumber(value);
 	}
 
 	/**

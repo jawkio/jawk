@@ -343,6 +343,23 @@ public class DecimalNumberTest {
 	}
 
 	@Test
+	public void doublesGivenToSpecialVariablesAreDecimals() throws Exception {
+		for (String name : new String[] { "FS", "RS", "OFS", "ORS", "SUBSEP", "x" }) {
+			AwkTestSupport.awkTest("A Double given to " + name + " is a decimal number")
+					.script("BEGIN { printf \"%d %s\\n\", " + name + " + 0.2 == 0.3, " + name + " }")
+					.preassign(name, Double.valueOf(0.1))
+					.expect("1 0.1\n")
+					.runAndAssert();
+		}
+		AwkTestSupport.awkTest("Counters given as Doubles")
+				.script("{ print NR, FNR, NR == 6 }")
+				.preassign("NR", Double.valueOf(5))
+				.stdin("a\n")
+				.expectLines("6 1 1")
+				.runAndAssert();
+	}
+
+	@Test
 	public void extensionsExchangeDoubles() throws Exception {
 		AwkTestSupport.awkTest("Extension functions exchange doubles")
 				.script(

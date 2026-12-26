@@ -38,10 +38,14 @@ released version automatically via .github/scripts/stamp-behavior-changes.sh.
       used to fall back to `%g`, as gawk does, and still do for a negative one.
     - `eval()` returns a `java.math.BigInteger` when the result does not fit in a `Long`. It used
       to return a `Double`.
+
+  See [#456](https://github.com/jawkio/jawk/issues/456), about the `-M` option of gawk, which Jawk
+  still does not accept.
 - A `java.math.BigDecimal` given by Java code now computes in decimal, not in doubles, and so does
   everything computed from it: with `price` set to `new BigDecimal("0.10")`, `print price * 3` prints
   `0.3`, `price * 3 == 0.3` is true, and `eval("price * 3")` returns the `BigDecimal` `0.30`. The
-  results keep 34 significant digits, or as many as the longest operand.
+  results keep 34 significant digits, or as many as the longest operand
+  ([#658](https://github.com/jawkio/jawk/issues/658)).
 - Decimal numbers are now exact, in the program text, in the input and in what is computed from
   them, as long as their digits fit in 64 bits: `0.1 + 0.2 == 0.3` is true, and `5.5 % 0.1` is `0`.
   They used to be doubles, the closest binary numbers, as in POSIX and gawk. `+`, `-`, `*`, `%`,
@@ -64,6 +68,8 @@ released version automatically via .github/scripts/stamp-behavior-changes.sh.
       AWK array, what the methods of `JRT` return (`jrtGetInputField()`), and in
       `snapshotPersistentMemory()`, a number with more digits than a `Double` holds.
     - Precompiled scripts must be compiled again.
+
+  See [#745](https://github.com/jawkio/jawk/issues/745).
 - A global that a run only reads, and never assigns, is no longer part of the persistent memory
   (`--persist`, `AVM.snapshotPersistentMemory()`): the next run starts it unassigned, so it can
   become an array there. It used to be saved as an unassigned scalar, and the next run failed

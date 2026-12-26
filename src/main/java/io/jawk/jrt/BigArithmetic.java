@@ -77,8 +77,14 @@ final class BigArithmetic {
 	/** Digits a {@link BigDecimal} division keeps past those of the integer part of its dividend. */
 	private static final int QUOTIENT_GUARD_DIGITS = 3;
 
-	/** Twice the digits of a double, and more. */
-	private static final MathContext DOUBLE_CONTEXT = new MathContext(40, RoundingMode.HALF_EVEN);
+	/** Bits computed of a quotient that is then rounded to the 53 bits of a double. */
+	private static final int QUOTIENT_BITS = 62;
+
+	/** The smallest shift that may make a quotient of 62 bits a double below 2^-1022. */
+	private static final int MIN_SUBNORMAL_SHIFT = 1022 + QUOTIENT_BITS - 1;
+
+	/** The largest shift that may leave a quotient of 63 bits a double above zero. */
+	private static final int MAX_SUBNORMAL_SHIFT = 1075 + QUOTIENT_BITS + 1;
 
 	private static final MathContext DECIMAL_CONTEXT = new MathContext(DECIMAL_DIGITS, RoundingMode.HALF_EVEN);
 
@@ -123,6 +129,15 @@ final class BigArithmetic {
 			boolean negative = !digits.isEmpty() && digits.charAt(0) == '-';
 			BigInteger magnitude = parseDigits(digits, negative ? 1 : 0, radix);
 			return integerResult(negative ? magnitude.negate() : magnitude);
+		}
+		// Leading zeros do not make a number large
+		int sign = digits.charAt(0) == '-' ? 1 : 0;
+		int first = sign;
+		while (first < digits.length() - 1 && digits.charAt(first) == '0') {
+			first++;
+		}
+		if (first > sign) {
+			return parseInteger(digits.substring(0, sign) + digits.substring(first), radix);
 		}
 		return radix == 10 ? Double.parseDouble(digits) : Double.POSITIVE_INFINITY;
 	}
@@ -373,14 +388,31 @@ final class BigArithmetic {
 		if (quotientAndRemainder[1].signum() == 0) {
 			return integerResult(quotientAndRemainder[0]);
 		}
-		// More digits than a double holds: it is only rounded once in effect
-		double quotient = new BigDecimal(dividend).divide(new BigDecimal(divisor), DOUBLE_CONTEXT).doubleValue();
+		double magnitude = roundedQuotient(dividend.abs(), divisor.abs());
+		double quotient = dividend.signum() == divisor.signum() ? magnitude : -magnitude;
 		Number exact = AwkDecimal.fromDouble(quotient);
 		boolean isExact = exact instanceof AwkDecimal
 				&& AwkDecimal.digitsOf(exact)
 						.multiply(divisor)
 						.equals(dividend.multiply(BigInteger.TEN.pow(AwkDecimal.scaleOf(exact))));
 		return isExact ? exact : (Number) Double.valueOf(quotient);
+	}
+
+	/** Returns the double that is the closest to the quotient of two positive integers. */
+	private static double roundedQuotient(BigInteger dividend, BigInteger divisor) {
+		// The integer part of quotient * 2^shift has 62 or 63 bits
+		int shift = QUOTIENT_BITS - dividend.bitLength() + divisor.bitLength();
+		BigInteger[] quotientAndRemainder = dividend.shiftLeft(Math.max(shift, 0))
+				.divideAndRemainder(divisor.shiftLeft(Math.max(-shift, 0)));
+		// The last bit tells that the quotient is above a number halfway between two doubles
+		long bits = quotientAndRemainder[0].longValue() | (quotientAndRemainder[1].signum() == 0 ? 0 : 1);
+		if (shift < MIN_SUBNORMAL_SHIFT) {
+			return Math.scalb((double) bits, -shift);
+		}
+		// Very small doubles have fewer bits: scalb() would round a second time
+		return shift > MAX_SUBNORMAL_SHIFT ?
+				0.0 :
+				new BigDecimal(bits).divide(new BigDecimal(BigInteger.ONE.shiftLeft(shift))).doubleValue();
 	}
 
 	/**

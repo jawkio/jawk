@@ -263,6 +263,51 @@ public class BigArithmeticTest {
 	}
 
 	@Test
+	public void quotientsAreRoundedOnce() {
+		assertEquals(
+				Math.nextUp(1.0),
+				JRT.divide(JRT.add(JRT.add(JRT.pow(2L, 200L), JRT.pow(2L, 147L)), 1L), JRT.pow(2L, 200L)));
+		Random random = new Random(147);
+		for (int i = 0; i < 20000; i++) {
+			// halfway * 2^exponent is halfway between two doubles
+			boolean subnormal = i % 4 == 0;
+			int precision = subnormal ? 1 + random.nextInt(52) : 53;
+			int exponent = subnormal ? -1075 : random.nextInt(400) - 200;
+			long halfway = 1L << precision | random.nextLong() & (1L << precision) - 1 | 1;
+			BigInteger divisor = new BigInteger(200 + random.nextInt(200), random).setBit(199);
+			BigInteger dividend = BigInteger.valueOf(halfway).multiply(divisor);
+			if (exponent > 0) {
+				dividend = dividend.shiftLeft(exponent);
+			} else {
+				divisor = divisor.shiftLeft(-exponent);
+			}
+			long even = halfway / 2 + (halfway / 2 & 1);
+			long[] expected = { halfway / 2, even, halfway / 2 + 1 };
+			for (int j = -1; j <= 1; j++) {
+				double rounded = Math.scalb((double) expected[j + 1], exponent + 1);
+				BigInteger near = dividend.add(BigInteger.valueOf(j));
+				String quotient = near + " / " + divisor;
+				assertEquals(quotient, rounded, ((Number) JRT.divide(near, divisor)).doubleValue(), 0.0);
+				assertEquals(quotient, -rounded, ((Number) JRT.divide(near.negate(), divisor)).doubleValue(), 0.0);
+			}
+		}
+		assertEquals(0.0, JRT.divide(1L, JRT.pow(2L, 1076L)));
+		assertEquals(Double.MIN_VALUE, JRT.divide(3L, JRT.pow(2L, 1076L)));
+		assertEquals(Double.POSITIVE_INFINITY, JRT.divide(JRT.pow(10L, 400L), 3L));
+	}
+
+	@Test
+	public void leadingZerosDoNotMakeALargeNumber() {
+		char[] zeros = new char[BigArithmetic.MAX_INTEGER_DIGITS + 1];
+		Arrays.fill(zeros, '0');
+		String padding = new String(zeros);
+		assertEquals(1L, JRT.parseInteger(padding + "1", 16));
+		assertEquals(0L, JRT.parseInteger(padding, 8));
+		assertEquals(9007199254740993L, JRT.toNumber(padding + "9007199254740993"));
+		assertEquals(-9007199254740993L, JRT.toNumber("-" + padding + "9007199254740993"));
+	}
+
+	@Test
 	public void quotientsAreNotRoundedToAnInteger() {
 		// The nearest double is 1000000000
 		Object quotient = JRT.divide(999999999999999999L, 1000000000L);

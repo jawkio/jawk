@@ -74,6 +74,9 @@ public final class AwkPrintf {
 	/** Default AWK number-to-string conversion format ({@code CONVFMT}). */
 	public static final String DEFAULT_CONVFMT = "%.6g";
 
+	/** 2^53: a double holds no fractional part from there. */
+	private static final long MAX_DOUBLE_INTEGER = 1L << 53;
+
 	/** Conversion characters recognized as AWK format specifiers. */
 	private static final String CONVERSION_CHARS = "diouxXeEfFgGaAcs";
 
@@ -200,7 +203,22 @@ public final class AwkPrintf {
 			char decimalSeparator = localeSymbolsFor(locale).decimalSeparator;
 			return decimalSeparator == '.' ? text : text.replace('.', decimalSeparator);
 		}
+		if (value instanceof AwkDecimal) {
+			return decimalToAwkString((AwkDecimal) value, conversionFormat, locale);
+		}
 		return numberToAwkString(((Number) value).doubleValue(), conversionFormat, locale);
+	}
+
+	private static String decimalToAwkString(AwkDecimal number, String conversionFormat, Locale locale) {
+		if (number.isIntegral()) {
+			return Long.toString(number.longValue());
+		}
+		if (Math.abs(number.longValue()) >= MAX_DOUBLE_INTEGER) {
+			// As a double, which has no fractional part from there
+			return number.toBigDecimal().setScale(0, RoundingMode.HALF_EVEN).toString();
+		}
+		String format = conversionFormat == null ? DEFAULT_CONVFMT : conversionFormat;
+		return sprintf(locale, DEFAULT_CONVFMT, format, number);
 	}
 
 	private static String numberToAwkString(final double number, final String conversionFormat, final Locale locale) {
@@ -931,7 +949,7 @@ public final class AwkPrintf {
 			if (integer != null) {
 				negative = integer.signum() < 0;
 				magnitude = integer.abs().toString();
-			} else if (number instanceof Long || number instanceof Integer) {
+			} else if (number instanceof Long || number instanceof Integer || number instanceof AwkDecimal) {
 				long v = number.longValue();
 				negative = v < 0;
 				magnitude = negative ? Long.toUnsignedString(-v) : Long.toString(v);
@@ -971,7 +989,7 @@ public final class AwkPrintf {
 				// Like gawk -M, which has no two's complement of a big integer
 				renderFloat('g', flags, width, precision, number);
 				return;
-			} else if (number instanceof Long || number instanceof Integer) {
+			} else if (number instanceof Long || number instanceof Integer || number instanceof AwkDecimal) {
 				magnitude = Long.toUnsignedString(number.longValue(), radix);
 			} else if (d >= -TWO_POW_63 && d < TWO_POW_63) {
 				magnitude = Long.toUnsignedString((long) d, radix);

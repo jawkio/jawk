@@ -98,7 +98,8 @@ awk.eval("price * 3 == 59.7"); // 1
 - A `BigDecimal` computes in decimal, and so does everything computed from it. Another operand is converted to decimal: the double `0.1` counts as `0.1`. A result has 34 significant digits, or as many as the longest operand, rounded half even. It prints with all its digits and without trailing zeros, whatever `OFMT` and `CONVFMT` are.
 - A `BigDecimal` that is not computed prints exactly as Java gave it (`12.50`), with a period in any locale. It is a numeric string, like a field read from the input: `typeof()` reports `strnum`.
 - `sqrt()`, `exp()`, `log()`, `sin()`, `cos()`, `atan2()` and a fractional or huge exponent of `^` compute in double.
-- Decimal numbers in the program text and in text input are doubles. So are the fields of an `InputSource`, which are text. To compute in decimal, give the values as `BigDecimal`.
+- Decimal numbers in the program text and in text input are [exact](compatibility.html#decimal-arithmetic) too, but only up to 18 digits, beyond which they are doubles. Give `BigDecimal` values to keep more.
+- A `Double` stands for the decimal number that it prints as, when this one has 15 digits at most: `0.1` is a tenth for the script. Jawk converts decimal numbers back to `Double` for Java code, except the elements of an AWK array, which `getVariable()` returns as the script holds them: a decimal number is an `io.jawk.jrt.AwkDecimal` there, a `Number` whose `toBigDecimal()` is exact. In the same way, a `Double` that Java code puts directly in such an array stays the binary number.
 
 `eval()` returns a `Long` for an integer that fits, a `BigInteger` for a larger one, a `Double`, or a `BigDecimal` when a `BigDecimal` was involved.
 

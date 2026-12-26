@@ -40,6 +40,9 @@ import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
  */
 public abstract class AwkSink {
 
+	/** Whether sprintf() is not overridden, {@code null} until it is known. */
+	private Boolean jawkSprintf;
+
 	private final Locale locale;
 
 	/**
@@ -175,6 +178,12 @@ public abstract class AwkSink {
 		}
 
 		@Override
+		boolean printsDecimals() {
+			// Only sprintf() reads the values
+			return true;
+		}
+
+		@Override
 		public void print(String ofs, String ors, String ofmt, Object... values) {
 			// discard
 		}
@@ -270,6 +279,38 @@ public abstract class AwkSink {
 	 */
 	public static AwkSink from(Appendable appendable, Locale locale) {
 		return new AppendableAwkSink(appendable, locale);
+	}
+
+	/**
+	 * Returns whether this sink receives the decimal numbers of the script as
+	 * they are, to print their exact digits. Other sinks receive doubles.
+	 *
+	 * @return {@code true} for a sink of Jawk
+	 */
+	boolean printsDecimals() {
+		return false;
+	}
+
+	/**
+	 * Returns whether {@code sprintf()} receives the decimal numbers of the script
+	 * as they are: its result goes back to the script, so it does not depend on
+	 * the sink, unless this one formats the values itself.
+	 *
+	 * @return {@code true} for the {@code sprintf()} of Jawk
+	 */
+	final boolean formatsDecimals() {
+		if (printsDecimals()) {
+			return true;
+		}
+		if (jawkSprintf == null) {
+			try {
+				jawkSprintf = getClass().getMethod("sprintf", String.class, String.class, Object[].class)
+						.getDeclaringClass() == AwkSink.class;
+			} catch (NoSuchMethodException e) {
+				throw new IllegalStateException(e);
+			}
+		}
+		return jawkSprintf;
 	}
 
 	/**

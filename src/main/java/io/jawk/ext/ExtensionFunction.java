@@ -45,8 +45,10 @@ import io.jawk.ext.annotations.JawkOptional;
 import io.jawk.ext.annotations.JawkRawValue;
 import io.jawk.ext.annotations.JawkRegexp;
 import io.jawk.jrt.AssocArray;
+import io.jawk.jrt.AwkDecimal;
 import io.jawk.jrt.AwkRuntimeException;
 import io.jawk.jrt.IllegalAwkArgumentException;
+import io.jawk.jrt.JRT;
 
 /**
  * Metadata describing a single annotated extension function.
@@ -57,6 +59,9 @@ public final class ExtensionFunction implements Serializable {
 
 	/** AWK-visible keyword that dispatches to the underlying Java method. */
 	private final String keyword;
+
+	/** Package of the extensions of Jawk. */
+	private static final String JAWK_EXTENSIONS = "io.jawk.ext.";
 
 	/** Extension type declaring the Java implementation method. */
 	private final Class<? extends AbstractExtension> declaringType;
@@ -532,8 +537,12 @@ public final class ExtensionFunction implements Serializable {
 	 * context.
 	 */
 	private Object argumentValue(int parameterIndex, Object arg, Map<Map<Object, Object>, PlainValueMap> views) {
-		if (!plainValueParameters[parameterIndex]) {
+		if (arg instanceof AwkDecimal && declaringType.getName().startsWith(JAWK_EXTENSIONS)) {
+			// The functions of Jawk compute as the script does
 			return arg;
+		}
+		if (!plainValueParameters[parameterIndex]) {
+			return JRT.toJavaNumber(arg);
 		}
 		if (arg instanceof Map && !assocArrayParameters[parameterIndex]) {
 			throw new AwkRuntimeException("Attempting to use an array in a scalar context.");

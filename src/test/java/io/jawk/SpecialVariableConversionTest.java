@@ -78,7 +78,7 @@ public class SpecialVariableConversionTest {
 								+ " printf \"%.17g %.17g\\n\", FS + 0, OFS + 0; print OFS; CONVFMT = \"%.6g\" }"
 								+ " { print $2; print $1, $2 }")
 				.stdin("a4b\n")
-				.expectLines("3.6000000000000001 0.30000000000000004", "0.3", "b", "a0b")
+				.expectLines("3.6 0.3", "0.3", "b", "a0b")
 				.runAndAssert();
 	}
 

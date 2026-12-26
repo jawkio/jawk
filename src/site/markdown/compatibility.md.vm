@@ -207,12 +207,11 @@ that does not fit becomes a big integer, so ordinary programs do not pay for the
 
 Jawk differs from `gawk -M` as follows:
 
-- Decimal numbers are doubles, as in gawk without `-M`: `0.1 + 0.2 == 0.3` is false. There is no
-  `PREC` nor `ROUNDMODE`. Decimal arithmetic is available to the values that Java code gives as
-  `BigDecimal` (see [Variables and Arguments](java-variables.html#big-numbers)).
+- Decimal numbers are not binary numbers of any precision: see
+  [Decimal arithmetic](#decimal-arithmetic). There is no `PREC` nor `ROUNDMODE`.
 - An operation between an integer and a double is computed in double.
-- A division that does not come out even is a double, but the expression `int(a / b)` is always
-  exact. With `q = a / b`, `q` is a double already, and `int(q)` cannot restore its lost digits.
+- A division that does not come out even is a decimal number or a double, but the expression `int(a / b)` is always
+  exact. With `q = a / b`, `q` may be a double already, and `int(q)` cannot restore its lost digits.
 - `sqrt()` of the square of an integer is exact. The other math functions compute in double.
 - Integers are limited to 1,048,576 bits (315,652 digits). A larger result is a double, that is
   `inf`, so that a number growing by mistake does not exhaust the memory.
@@ -233,6 +232,35 @@ Two consequences are worth knowing:
   double arithmetic would keep `-0.0`, so an expression that can observe the sign, such as `1/-x`,
   prints `inf`. (gawk treats any division by zero as a fatal error, which Jawk deliberately does
   not.)
+
+${esc.h}${esc.h}${esc.h} Decimal arithmetic
+
+A decimal number is exact as long as its digits fit in 64 bits (18 digits, 18 of them at most after
+the decimal point): `19.90` is 19 units and 90 hundredths. POSIX and gawk use the closest binary
+number, even with `-M`:
+
+| Program | Jawk | gawk |
+| --- | --- | --- |
+| `print (0.1 + 0.2 == 0.3)` | `1` | `0` |
+| `print int(0.3 / 0.1)` | `3` | `2` |
+| `print 5.5 % 0.1` | `0` | `0.1` |
+| `printf "%.17f", 0.1` | `0.10000000000000000` | `0.10000000000000001` |
+| `printf "%.1f", 0.15` | `0.2` | `0.1` |
+
+`+`, `-`, `*`, `%`, `^` with an integer exponent, `int()` and comparisons are exact on such numbers
+and on integers, and so is a quotient of 15 digits at most. Any other result is a double, as in any
+AWK, and so is everything computed from it:
+
+- an endless quotient (`1 / 3`), and `(1 / 3) * 3 == 1` is true;
+- the result of `sqrt()`, `exp()`, `log()`, `sin()`, `cos()`, `atan2()` and of a fractional exponent;
+- a result with too many digits: the product of two numbers with 10 decimals each;
+- a number written with too many digits, or with an exponent such as `1e20` or `1e-300`.
+
+From 2^53, a number that is not an integer prints as the closest one, as a double does.
+
+Nothing tells a script which of the two a number is. When a computation must be exact with more
+digits, Java code can give the values as `BigDecimal` (see
+[Variables and Arguments](java-variables.html#big-numbers)).
 
 ${esc.h}${esc.h}${esc.h} printf and sprintf formatting
 

@@ -176,7 +176,7 @@ public class JRT {
 			if (index < 0 || index >= size()) {
 				throw new IndexOutOfBoundsException("Field index " + index + ", NF " + size());
 			}
-			return jrtGetInputField(index + 1L);
+			return toJavaNumber(jrtGetInputField(index + 1L));
 		}
 
 		@Override
@@ -263,6 +263,11 @@ public class JRT {
 	 * which gawk keeps unbuffered.
 	 */
 	private static final class FlushingAwkSink extends OutputStreamAwkSink {
+
+		@Override
+		boolean printsDecimals() {
+			return true;
+		}
 
 		private FlushingAwkSink(PrintStream printStream, Locale locale) {
 			super(printStream, locale);
@@ -847,14 +852,15 @@ public class JRT {
 	 * <p>
 	 * It reads the same number as {@link #toDouble(Object)}, but keeps it exact
 	 * when a double may not: an integer is a {@link Long}, or a
-	 * {@link BigInteger} when 64 bits do not hold it, and a {@link BigDecimal}
-	 * handed over by Java stays one. Any other number is a {@link Double}.
+	 * {@link BigInteger} when 64 bits do not hold it, a decimal number is an
+	 * {@link AwkDecimal} when its digits fit, and a {@link BigDecimal} handed over
+	 * by Java stays one. Any other number is a {@link Double}.
 	 * </p>
 	 *
 	 * @param o scalar to convert, {@code null} for a value never assigned
-	 * @return a {@link Long}, an {@link Integer}, a {@link Double}, a
-	 *         {@link BigInteger} or a {@link BigDecimal}; zero when {@code o} has
-	 *         no numeric prefix
+	 * @return a {@link Long}, an {@link Integer}, an {@link AwkDecimal}, a
+	 *         {@link Double}, a {@link BigInteger} or a {@link BigDecimal}; zero
+	 *         when {@code o} has no numeric prefix
 	 */
 	public static Number toNumber(Object o) {
 		return o instanceof Long || o instanceof Double || o instanceof Integer ? (Number) o : convertToNumber(o);
@@ -862,7 +868,7 @@ public class JRT {
 
 	/** Converts a scalar that is not one of the usual numbers. */
 	private static Number convertToNumber(Object o) {
-		if (BigArithmetic.isBig(o)) {
+		if (o instanceof AwkDecimal || BigArithmetic.isBig(o)) {
 			return (Number) o;
 		}
 		if (o == null) {
@@ -874,8 +880,11 @@ public class JRT {
 				return number;
 			}
 		}
+		if (o instanceof GawkBool) {
+			return ((GawkBool) o).longValue();
+		}
 		if (o instanceof Number || o instanceof Character) {
-			// A boolean-typed number, or a Float from Java
+			// A Float from Java
 			return Double.valueOf(toDouble(o));
 		}
 		String s = o.toString();
@@ -911,7 +920,7 @@ public class JRT {
 	 * @param start index of the first character of the number
 	 * @param end index just past its last character
 	 * @param decimalSeparator decimal separator of the text
-	 * @return a {@link Long} for an integer, a {@link Double} for a decimal
+	 * @return a {@link Long} for an integer, an {@link AwkDecimal} for a decimal
 	 *         number, or {@code null} when it takes more to tell: for anything
 	 *         else than an optional sign and digits, for a number with too many of
 	 *         them, and for {@code -0}, which is not an integer as it keeps its
@@ -947,13 +956,11 @@ public class JRT {
 			}
 			return value == 0 ? null : Long.valueOf(-value);
 		}
-		if (value > (long) TWO_POW_53) {
+		int scale = end - separator - 1;
+		if (scale >= MAX_SMALL_NUMBER_DIGITS || value == 0 && sign == '-') {
 			return null;
 		}
-		// Doubles hold both numbers exactly: their quotient is the closest double
-		// to the decimal number, as Double.parseDouble() returns
-		double number = value / POWERS_OF_TEN[end - separator - 1];
-		return Double.valueOf(sign == '-' ? -number : number);
+		return new AwkDecimal(sign == '-' ? -value : value, scale);
 	}
 
 	/**
@@ -977,7 +984,8 @@ public class JRT {
 	 * @param s text, with a period as decimal separator
 	 * @param start index of the first character of the number
 	 * @param end index just past its last character
-	 * @return the number: exact for an integer, a {@link Double} otherwise
+	 * @return the number: exact for an integer, and for a decimal number whose
+	 *         digits fit, a {@link Double} otherwise
 	 */
 	static Number parseNumber(String s, int start, int end) {
 		Number small = parseSmallNumber(s, start, end, '.');
@@ -1001,7 +1009,9 @@ public class JRT {
 			return BigArithmetic.parseInteger(s.substring(sign == '+' ? firstDigit : start, end), 10);
 		}
 		// Copying is only needed when the number is a part of the text.
-		return Double.valueOf(Double.parseDouble(start == 0 && end == s.length() ? s : s.substring(start, end)));
+		String text = start == 0 && end == s.length() ? s : s.substring(start, end);
+		Number decimal = AwkDecimal.parse(text);
+		return decimal == null ? Double.valueOf(Double.parseDouble(text)) : decimal;
 	}
 
 	/**
@@ -1084,29 +1094,6 @@ public class JRT {
 	/** Number of digits that always fit in 64 bits, as an unsigned number for the last one. */
 	private static final int MAX_SMALL_NUMBER_DIGITS = 19;
 
-	/** The powers of ten of {@link #parseSmallNumber}, all of which a double holds exactly. */
-	private static final double[] POWERS_OF_TEN = {
-			1e0,
-			1e1,
-			1e2,
-			1e3,
-			1e4,
-			1e5,
-			1e6,
-			1e7,
-			1e8,
-			1e9,
-			1e10,
-			1e11,
-			1e12,
-			1e13,
-			1e14,
-			1e15,
-			1e16,
-			1e17,
-			1e18,
-			1e19 };
-
 	/** The number of a text without any. */
 	private static final Long LONG_ZERO = Long.valueOf(0L);
 
@@ -1161,8 +1148,29 @@ public class JRT {
 		return o instanceof Long || o instanceof Integer;
 	}
 
-	private static boolean isLongOrDouble(Number number) {
-		return number instanceof Long || number instanceof Double;
+	private static boolean isUsualNumber(Object o) {
+		return o instanceof Long || o instanceof Double || o instanceof AwkDecimal;
+	}
+
+	/** Converts an operand, as {@link #toNumber(Object)} does, when it may well be a decimal number. */
+	private static Number toOperand(Object o) {
+		return isUsualNumber(o) ? (Number) o : toNumber(o);
+	}
+
+	/**
+	 * Returns whether {@link AwkDecimal} computes with two numbers that are not
+	 * both integers of 64 bits.
+	 */
+	private static boolean areDecimals(Number n1, Number n2) {
+		return !(n1 instanceof Double) && !(n2 instanceof Double) && AwkDecimal.isExact(n1) && AwkDecimal.isExact(n2);
+	}
+
+	/**
+	 * Returns whether a number is a zero {@link Double}, such as an input of
+	 * {@code -0.00}, and another one is exact: their sum is exact too.
+	 */
+	private static boolean isInexactZero(Number number, Number other) {
+		return number instanceof Double && number.doubleValue() == 0 && !(other instanceof Double);
 	}
 
 	/**
@@ -1170,11 +1178,13 @@ public class JRT {
 	 * usual types come first: they are final classes, which are faster to test.
 	 */
 	private static boolean isAnyBig(Number n1, Number n2) {
-		return !(isLongOrDouble(n1) && isLongOrDouble(n2)) && (BigArithmetic.isBig(n1) || BigArithmetic.isBig(n2));
+		return !(isUsualNumber(n1) && isUsualNumber(n2)) && (BigArithmetic.isBig(n1) || BigArithmetic.isBig(n2));
 	}
 
 	/**
-	 * Adds two AWK scalars. The sum of two integers is an exact integer: a
+	 * Adds two AWK scalars. The sum of two decimal numbers is an
+	 * {@link AwkDecimal} when its digits fit, and that of two integers is an exact
+	 * integer: a
 	 * {@link Long}, or a {@link BigInteger} when it does not fit. A sum with a
 	 * {@link BigDecimal} is a {@link BigDecimal}, and any other sum a
 	 * {@link Double}.
@@ -1198,13 +1208,31 @@ public class JRT {
 
 	/** Adds two scalars, but for two integers with a 64-bit sum. */
 	private static Object addNumbers(Object o1, Object o2) {
-		if (o1 instanceof Double && o2 instanceof Double) {
-			return (Double) o1 + (Double) o2;
+		if (o1 instanceof Double) {
+			if (o2 instanceof Double) {
+				return (Double) o1 + (Double) o2;
+			}
+			if (o2 instanceof AwkDecimal) {
+				double d = (Double) o1;
+				return d == 0 ? o2 : (Object) (d + ((AwkDecimal) o2).doubleValue());
+			}
 		}
-		Number n1 = toNumber(o1);
-		Number n2 = toNumber(o2);
+		if (o1 instanceof AwkDecimal && o2 instanceof AwkDecimal) {
+			return AwkDecimal.add((AwkDecimal) o1, (AwkDecimal) o2);
+		}
+		Number n1 = toOperand(o1);
+		Number n2 = toOperand(o2);
 		if (isExactIntegral(n1) && isExactIntegral(n2)) {
 			return n1 == o1 && n2 == o2 ? BigArithmetic.add(n1, n2) : add(n1, n2);
+		}
+		if (areDecimals(n1, n2)) {
+			return AwkDecimal.add(n1, n2);
+		}
+		if (isInexactZero(n1, n2)) {
+			return add(LONG_ZERO, n2);
+		}
+		if (isInexactZero(n2, n1)) {
+			return add(n1, LONG_ZERO);
 		}
 		return isAnyBig(n1, n2) ? BigArithmetic.add(n1, n2) : (Object) (n1.doubleValue() + n2.doubleValue());
 	}
@@ -1233,13 +1261,31 @@ public class JRT {
 
 	/** Subtracts two scalars, but for two integers with a 64-bit difference. */
 	private static Object subtractNumbers(Object o1, Object o2) {
-		if (o1 instanceof Double && o2 instanceof Double) {
-			return (Double) o1 - (Double) o2;
+		if (o1 instanceof Double) {
+			if (o2 instanceof Double) {
+				return (Double) o1 - (Double) o2;
+			}
+			if (o2 instanceof AwkDecimal) {
+				double d = (Double) o1;
+				return d == 0 ? ((AwkDecimal) o2).negate() : (Object) (d - ((AwkDecimal) o2).doubleValue());
+			}
 		}
-		Number n1 = toNumber(o1);
-		Number n2 = toNumber(o2);
+		if (o1 instanceof AwkDecimal && o2 instanceof AwkDecimal) {
+			return AwkDecimal.subtract((AwkDecimal) o1, (AwkDecimal) o2);
+		}
+		Number n1 = toOperand(o1);
+		Number n2 = toOperand(o2);
 		if (isExactIntegral(n1) && isExactIntegral(n2)) {
 			return n1 == o1 && n2 == o2 ? BigArithmetic.subtract(n1, n2) : subtract(n1, n2);
+		}
+		if (areDecimals(n1, n2)) {
+			return AwkDecimal.subtract(n1, n2);
+		}
+		if (isInexactZero(n1, n2)) {
+			return subtract(LONG_ZERO, n2);
+		}
+		if (isInexactZero(n2, n1)) {
+			return subtract(n1, LONG_ZERO);
 		}
 		return isAnyBig(n1, n2) ? BigArithmetic.subtract(n1, n2) : (Object) (n1.doubleValue() - n2.doubleValue());
 	}
@@ -1269,7 +1315,7 @@ public class JRT {
 	 * {@link Math#multiplyExact(long, long)}, it does not create an exception
 	 * when it does not, which a script may well do in a loop.
 	 */
-	private static boolean isLongProduct(long l1, long l2) {
+	static boolean isLongProduct(long l1, long l2) {
 		// |l1| < 2^(64 - n1) and |l2| < 2^(64 - n2)
 		int zeros = Long.numberOfLeadingZeros(Math.abs(l1)) + Long.numberOfLeadingZeros(Math.abs(l2));
 		if (zeros > Long.SIZE) {
@@ -1281,15 +1327,23 @@ public class JRT {
 
 	/** Multiplies two scalars, but for two small integers. */
 	private static Object multiplyNumbers(Object o1, Object o2) {
-		if (o1 instanceof Double && o2 instanceof Double) {
-			return (Double) o1 * (Double) o2;
+		if (o1 instanceof Double) {
+			if (o2 instanceof Double) {
+				return (Double) o1 * (Double) o2;
+			}
+			if (o2 instanceof AwkDecimal) {
+				return (Double) o1 * ((AwkDecimal) o2).doubleValue();
+			}
 		}
-		Number n1 = toNumber(o1);
-		Number n2 = toNumber(o2);
+		Number n1 = toOperand(o1);
+		Number n2 = toOperand(o2);
 		if (isExactIntegral(n1) && isExactIntegral(n2)) {
 			long l1 = n1.longValue();
 			long l2 = n2.longValue();
 			return isLongProduct(l1, l2) ? (Object) (l1 * l2) : BigArithmetic.multiply(n1, n2);
+		}
+		if (areDecimals(n1, n2)) {
+			return AwkDecimal.multiply(n1, n2);
 		}
 		return isAnyBig(n1, n2) ? BigArithmetic.multiply(n1, n2) : (Object) (n1.doubleValue() * n2.doubleValue());
 	}
@@ -1297,8 +1351,9 @@ public class JRT {
 	/**
 	 * Divides two AWK scalars. The quotient of two integers is an exact integer
 	 * when there is no remainder: a {@link Long}, or a {@link BigInteger} when it
-	 * does not fit. Otherwise it is a double, as any other quotient, and
-	 * {@link #divideToInteger(Object, Object)} gives its exact integer part.
+	 * does not fit. The quotient of two decimal numbers or integers is an
+	 * {@link AwkDecimal} when it has 15 digits at most. Any other one is a double,
+	 * and {@link #divideToInteger(Object, Object)} gives its exact integer part.
 	 * A quotient with a {@link BigDecimal} is a {@link BigDecimal}.
 	 *
 	 * @param o1 the dividend
@@ -1318,20 +1373,28 @@ public class JRT {
 
 	/** Divides two scalars, but for two integers with an integral 64-bit quotient. */
 	private static Object divideNumbers(Object o1, Object o2) {
-		if (o1 instanceof Double && o2 instanceof Double) {
-			return (Double) o1 / (Double) o2;
+		if (o1 instanceof Double) {
+			if (o2 instanceof Double) {
+				return (Double) o1 / (Double) o2;
+			}
+			if (o2 instanceof AwkDecimal) {
+				return (Double) o1 / ((AwkDecimal) o2).doubleValue();
+			}
 		}
-		Number n1 = toNumber(o1);
-		Number n2 = toNumber(o2);
+		Number n1 = toOperand(o1);
+		Number n2 = toOperand(o2);
 		if (isExactIntegral(n1) && isExactIntegral(n2)) {
 			long l1 = n1.longValue();
 			long l2 = n2.longValue();
 			// divide() already looked for a remainder, but not that of two texts
 			boolean fraction = l2 == 0 || n1 == o1 && n2 == o2 && l2 != -1 || l1 % l2 != 0;
 			if (fraction) {
-				return n1.doubleValue() / n2.doubleValue();
+				return AwkDecimal.divide(l1, l2);
 			}
 			return l1 == Long.MIN_VALUE && l2 == -1 ? BigArithmetic.divide(n1, n2) : (Object) (l1 / l2);
+		}
+		if (areDecimals(n1, n2)) {
+			return AwkDecimal.divide(n1, n2);
 		}
 		return isAnyBig(n1, n2) ? BigArithmetic.divide(n1, n2) : (Object) (n1.doubleValue() / n2.doubleValue());
 	}
@@ -1361,10 +1424,13 @@ public class JRT {
 		if (o1 instanceof Double && o2 instanceof Double) {
 			return (Double) o1 % (Double) o2;
 		}
-		Number n1 = toNumber(o1);
-		Number n2 = toNumber(o2);
+		Number n1 = toOperand(o1);
+		Number n2 = toOperand(o2);
 		if (isExactIntegral(n1) && isExactIntegral(n2)) {
 			return n2.longValue() == 0 ? Double.valueOf(Double.NaN) : mod(n1, n2);
+		}
+		if (areDecimals(n1, n2)) {
+			return AwkDecimal.mod(n1, n2);
 		}
 		return isAnyBig(n1, n2) ? BigArithmetic.mod(n1, n2) : (Object) (n1.doubleValue() % n2.doubleValue());
 	}
@@ -1380,8 +1446,8 @@ public class JRT {
 	 * @return {@code o1 ^ o2} as a canonical AWK scalar
 	 */
 	public static Object pow(Object o1, Object o2) {
-		Number n1 = toNumber(o1);
-		Number n2 = toNumber(o2);
+		Number n1 = integralToLong(toNumber(o1));
+		Number n2 = integralToLong(toNumber(o2));
 		if (isAnyBig(n1, n2)) {
 			return BigArithmetic.pow(n1, n2);
 		}
@@ -1396,7 +1462,16 @@ public class JRT {
 			}
 			return BigArithmetic.pow(n1, n2);
 		}
+		if (isExactIntegral(n2) && AwkDecimal.isExact(n1)) {
+			Number exactPower = AwkDecimal.pow(n1, n2.longValue());
+			return exactPower == null ? (Object) power : exactPower;
+		}
 		return power;
+	}
+
+	/** Converts a decimal number without a fractional part: {@code 0.5 * 4} is the exponent 2. */
+	private static Number integralToLong(Number number) {
+		return number instanceof AwkDecimal && ((AwkDecimal) number).isIntegral() ? (Number) number.longValue() : number;
 	}
 
 	/** Raises an integer to a power that fits in 64 bits. */
@@ -1437,6 +1512,9 @@ public class JRT {
 		if (BigArithmetic.isBig(number)) {
 			return BigArithmetic.negate(number);
 		}
+		if (number instanceof AwkDecimal) {
+			return ((AwkDecimal) number).negate();
+		}
 		return -number.doubleValue();
 	}
 
@@ -1465,8 +1543,14 @@ public class JRT {
 	private static Object divideNumbersToInteger(Object o1, Object o2) {
 		Number n1 = toNumber(o1);
 		Number n2 = toNumber(o2);
-		boolean integers = isExactIntegral(n1) && isExactIntegral(n2);
-		Number quotient = integers || isAnyBig(n1, n2) ? BigArithmetic.divideToInteger(n1, n2) : null;
+		if (areDecimals(n1, n2)) {
+			Long quotient = AwkDecimal.divideToInteger(n1, n2);
+			if (quotient != null) {
+				return quotient;
+			}
+		}
+		boolean exact = AwkDecimal.isExact(n1) && AwkDecimal.isExact(n2);
+		Number quotient = exact || isAnyBig(n1, n2) ? BigArithmetic.divideToInteger(n1, n2) : null;
 		return quotient == null ? truncate(divide(n1, n2)) : quotient;
 	}
 
@@ -1490,6 +1574,9 @@ public class JRT {
 		Number number = toNumber(o);
 		if (isExactIntegral(number)) {
 			return number;
+		}
+		if (number instanceof AwkDecimal) {
+			return number.longValue();
 		}
 		return BigArithmetic.isBig(number) ? BigArithmetic.truncate(number) : truncateToScalar(number.doubleValue());
 	}
@@ -1821,6 +1908,9 @@ public class JRT {
 
 	/** Compares two numbers that are not both 64-bit integers. */
 	private static boolean compareOtherNumbers(Number o1, Number o2, int mode) {
+		if (areDecimals(o1, o2)) {
+			return compareNumbers(AwkDecimal.compare(o1, o2), 0, mode);
+		}
 		return isAnyBig(o1, o2) ?
 				BigArithmetic.compare(o1, o2, mode) :
 				compareNumbers(o1.doubleValue(), o2.doubleValue(), mode);
@@ -1855,11 +1945,53 @@ public class JRT {
 		if (value instanceof Double || value instanceof Float) {
 			return toScalarNumber(((Number) value).doubleValue());
 		}
+		if (value instanceof AwkDecimal) {
+			AwkDecimal decimal = (AwkDecimal) value;
+			return decimal.isIntegral() ? (Object) decimal.longValue() : (Object) decimal.doubleValue();
+		}
 		if (value instanceof BigDecimal && BigArithmetic.stripFractionZeros((BigDecimal) value).scale() <= 0) {
 			BigInteger integer = BigArithmetic.toInteger((BigDecimal) value);
 			return integer == null ? value : BigArithmetic.toLongIfFits(integer);
 		}
 		return value;
+	}
+
+	/**
+	 * Converts the decimal number of a script to the closest {@link Double}, the
+	 * type that Java code expects.
+	 *
+	 * @param value runtime value
+	 * @return a {@link Double} for an {@link AwkDecimal}, or the value itself
+	 */
+	public static Object toJavaNumber(Object value) {
+		return value instanceof AwkDecimal ? (Object) ((AwkDecimal) value).doubleValue() : value;
+	}
+
+	/**
+	 * Converts the {@link Double} that Java code gives to the decimal number that
+	 * it prints as, when this one has 15 digits at most: {@code 0.1} is a tenth
+	 * for the script, as in its own text.
+	 *
+	 * @param value value given by Java code
+	 * @return an {@link AwkDecimal}, or the value itself
+	 */
+	public static Object fromJavaNumber(Object value) {
+		return value instanceof Double ? AwkDecimal.fromDouble((Double) value) : value;
+	}
+
+	/** Returns the values that a sink expects: only those of Jawk print decimal numbers. */
+	private static Object[] sinkValues(AwkSink sink, Object[] values) {
+		if (values == null || sink.printsDecimals()) {
+			return values;
+		}
+		Object[] converted = values;
+		for (int i = 0; i < values.length; i++) {
+			if (values[i] instanceof AwkDecimal) {
+				converted = converted == values ? values.clone() : converted;
+				converted[i] = toJavaNumber(values[i]);
+			}
+		}
+		return converted;
 	}
 
 	/**
@@ -3787,7 +3919,7 @@ public class JRT {
 	 * @throws IOException if the sink cannot be written to
 	 */
 	public void printDefault(Object[] values) throws IOException {
-		awkSink.print(ofs, ors, ofmt, values);
+		awkSink.print(ofs, ors, ofmt, sinkValues(awkSink, values));
 	}
 
 	/**
@@ -3798,7 +3930,8 @@ public class JRT {
 	 * @throws IOException if the sink cannot be written to
 	 */
 	public void printRecordDefault() throws IOException {
-		awkSink.printRecord(ofs, ors, ofmt, recordFieldsView, jrtGetInputField(0));
+		Object record = jrtGetInputField(0);
+		awkSink.printRecord(ofs, ors, ofmt, recordFieldsView, awkSink.printsDecimals() ? record : toJavaNumber(record));
 	}
 
 	/**
@@ -3810,7 +3943,8 @@ public class JRT {
 	 * @throws IOException if the sink cannot be written to
 	 */
 	public void printToFile(String fileNameParam, boolean append, Object[] values) throws IOException {
-		getFileAwkSink(fileNameParam, append).print(ofs, ors, ofmt, values);
+		AwkSink sink = getFileAwkSink(fileNameParam, append);
+		sink.print(ofs, ors, ofmt, sinkValues(sink, values));
 	}
 
 	/**
@@ -3822,7 +3956,7 @@ public class JRT {
 	 */
 	public void printToProcess(String cmd, Object[] values) throws IOException {
 		AwkSink sink = getPipeAwkSink(cmd);
-		sink.print(ofs, ors, ofmt, values);
+		sink.print(ofs, ors, ofmt, sinkValues(sink, values));
 		sink.flush();
 	}
 
@@ -3834,7 +3968,7 @@ public class JRT {
 	 * @throws IOException if the sink cannot be written to
 	 */
 	public void printfDefault(String format, Object[] values) throws IOException {
-		awkSink.printf(ofs, ors, ofmt, convfmt, format, values);
+		awkSink.printf(ofs, ors, ofmt, convfmt, format, sinkValues(awkSink, values));
 	}
 
 	/**
@@ -3847,7 +3981,7 @@ public class JRT {
 	 * @return formatted text
 	 */
 	public String sprintf(String format, Object... values) {
-		return awkSink.sprintf(convfmt, format, values);
+		return awkSink.sprintf(convfmt, format, awkSink.formatsDecimals() ? values : sinkValues(awkSink, values));
 	}
 
 	/**
@@ -3861,7 +3995,7 @@ public class JRT {
 	 */
 	public void printfToFile(String fileNameParam, boolean append, String format, Object[] values) throws IOException {
 		AwkSink sink = getFileAwkSink(fileNameParam, append);
-		sink.printf(ofs, ors, ofmt, convfmt, format, values);
+		sink.printf(ofs, ors, ofmt, convfmt, format, sinkValues(sink, values));
 	}
 
 	/**
@@ -3874,7 +4008,7 @@ public class JRT {
 	 */
 	public void printfToProcess(String cmd, String format, Object[] values) throws IOException {
 		AwkSink sink = getPipeAwkSink(cmd);
-		sink.printf(ofs, ors, ofmt, convfmt, format, values);
+		sink.printf(ofs, ors, ofmt, convfmt, format, sinkValues(sink, values));
 		sink.flush();
 	}
 

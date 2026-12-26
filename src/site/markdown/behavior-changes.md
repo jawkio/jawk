@@ -44,9 +44,32 @@ released version automatically via .github/scripts/stamp-behavior-changes.sh.
 - A `java.math.BigDecimal` given by Java code now computes in decimal, not in doubles, and so does
   everything computed from it: with `price` set to `new BigDecimal("0.10")`, `print price * 3` prints
   `0.3`, `price * 3 == 0.3` is true, and `eval("price * 3")` returns the `BigDecimal` `0.30`. The
-  results keep 34 significant digits, or as many as the longest operand. Decimal numbers in the
-  program text and in the input are doubles, as before
+  results keep 34 significant digits, or as many as the longest operand
   ([#658](https://github.com/jawkio/jawk/issues/658)).
+- Decimal numbers are now exact, in the program text, in the input and in what is computed from
+  them, as long as their digits fit in 64 bits: `0.1 + 0.2 == 0.3` is true, and `5.5 % 0.1` is `0`.
+  They used to be doubles, the closest binary numbers, as in POSIX and gawk. `+`, `-`, `*`, `%`,
+  `^` with an integer, comparisons and `int()` are exact, and so is a quotient of 15 digits at most
+  (`1 / 10 + 2 / 10 == 3 / 10`). Any other result is a double, as before: `1 / 3`, `sqrt(2)`.
+  Consequences to know:
+    - `printf "%.17f", 0.1` prints `0.10000000000000000`, instead of `0.10000000000000001`.
+    - `printf` rounds the number that is written: `printf "%.1f", 0.15` prints `0.2`, the closest
+      even digit, instead of `0.1`.
+    - Many large results are exact integers, and print as such: `100000000.5 * 2` is one.
+    - A number with a small fraction prints with `OFMT` or `CONVFMT`, even when a double loses this
+      fraction: `4503599627370497.3` prints as `4.5036e+15`, instead of `4503599627370497`. From
+      2^53, it still prints as an integer.
+    - A double that `--persist` saves, such as `sqrt(0.01)`, is restored as the decimal number that
+      it prints as, when this one has 15 digits at most.
+    - A negative number times `0` is `0` for decimal numbers too, no longer `-0`.
+    - Java code still receives a `Double` from `eval()`, `getVariable()`, sinks and extension
+      functions, and a `Double` that it gives counts as the decimal number that it prints as. The
+      runtime values are of the new type `io.jawk.jrt.AwkDecimal`, a `Number`: the elements of an
+      AWK array, what the methods of `JRT` return (`jrtGetInputField()`), and in
+      `snapshotPersistentMemory()`, a number with more digits than a `Double` holds.
+    - Precompiled scripts must be compiled again.
+
+  See [#745](https://github.com/jawkio/jawk/issues/745).
 - A global that a run only reads, and never assigns, is no longer part of the persistent memory
   (`--persist`, `AVM.snapshotPersistentMemory()`): the next run starts it unassigned, so it can
   become an array there. It used to be saved as an unassigned scalar, and the next run failed

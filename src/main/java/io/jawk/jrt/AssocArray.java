@@ -96,6 +96,10 @@ public interface AssocArray extends Map<Object, Object> {
 				return Long.valueOf((long) Math.rint(numericKey));
 			}
 		}
+		if (key instanceof AwkDecimal) {
+			AwkDecimal number = (AwkDecimal) key;
+			return number.isIntegral() ? (Object) number.longValue() : number.toString();
+		}
 		if (BigArithmetic.isBig(key)) {
 			// A subscript is a string: the text of the number
 			return key instanceof BigDecimal ? BigArithmetic.toText((BigDecimal) key) : key.toString();
@@ -118,6 +122,9 @@ public interface AssocArray extends Map<Object, Object> {
 	static boolean isIntegralNumberKey(Object value) {
 		if (value instanceof Long || value instanceof Integer) {
 			return true;
+		}
+		if (value instanceof AwkDecimal) {
+			return ((AwkDecimal) value).isIntegral();
 		}
 		return value instanceof Double && JRT.toScalarNumber((Double) value) instanceof Long;
 	}

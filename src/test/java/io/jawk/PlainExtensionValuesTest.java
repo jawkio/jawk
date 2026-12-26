@@ -457,7 +457,7 @@ public class PlainExtensionValuesTest {
 				.script("{ a[1] = $1; a[2] = \"lit\"; a[3] = 2.5; a[\"sub\"][\"k\"] = $2; print describeRaw(a) }")
 				.withExtensions(new ValuesExtension())
 				.stdin("7 8\n")
-				.expectLines("A{1=StrNum,2=String,3=Double,sub=A{k=StrNum}}")
+				.expectLines("A{1=StrNum,2=String,3=AwkDecimal,sub=A{k=StrNum}}")
 				.runAndAssert();
 	}
 

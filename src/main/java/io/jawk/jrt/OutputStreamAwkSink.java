@@ -88,6 +88,12 @@ public class OutputStreamAwkSink extends AwkSink {
 	}
 
 	@Override
+	boolean printsDecimals() {
+		// A subclass may format the values its own way
+		return getClass() == OutputStreamAwkSink.class;
+	}
+
+	@Override
 	public void print(String ofs, String ors, String ofmt, Object... values) {
 		for (int i = 0; i < values.length; i++) {
 			printStream.print(formatPrintArgument(values[i], ofmt));

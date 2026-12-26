@@ -42,6 +42,7 @@ import java.util.function.Supplier;
 import java.util.regex.Pattern;
 import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 import io.jawk.ext.ExtensionFunction;
+import io.jawk.jrt.AwkDecimal;
 import io.jawk.jrt.JRT;
 
 /**
@@ -65,7 +66,9 @@ public class AwkTuples implements Serializable {
 	// 11 = POSTINC_MAP_REF and POSTDEC_MAP_REF replace POSTFIX_OPERAND, and
 	// INC_MAP_REF and DEC_MAP_REF push the new value, so ++ and -- evaluate an
 	// array subscript once (issue #669).
-	private static final long serialVersionUID = 11L;
+	// 12 = decimal literals are decimal numbers: older streams would compute
+	// with the closest doubles.
+	private static final long serialVersionUID = 12L;
 
 	/** Address manager */
 	private final AddressManager addressManager = new AddressManager();
@@ -228,8 +231,8 @@ public class AwkTuples implements Serializable {
 			queue.add(new Tuple.PushLongTuple((long) (Long) o));
 		} else if (o instanceof Double) {
 			queue.add(new Tuple.PushDoubleTuple((Double) o));
-		} else if (o instanceof BigInteger) {
-			queue.add(new Tuple.PushBigIntegerTuple((BigInteger) o));
+		} else if (o instanceof BigInteger || o instanceof AwkDecimal) {
+			queue.add(new Tuple.PushNumberTuple((Number) o));
 		}
 	}
 
@@ -2492,8 +2495,8 @@ public class AwkTuples implements Serializable {
 			return Long.valueOf(((Tuple.PushLongTuple) tuple).getValue());
 		case PUSH_DOUBLE:
 			return Double.valueOf(((Tuple.PushDoubleTuple) tuple).getValue());
-		case PUSH_BIG_INTEGER:
-			return ((Tuple.PushBigIntegerTuple) tuple).getValue();
+		case PUSH_NUMBER:
+			return ((Tuple.PushNumberTuple) tuple).getValue();
 		case PUSH_STRING:
 			return ((Tuple.PushStringTuple) tuple).getValue();
 		default:
@@ -2589,8 +2592,8 @@ public class AwkTuples implements Serializable {
 			tuple = new Tuple.PushLongTuple(((Integer) value).longValue());
 		} else if (value instanceof Double) {
 			tuple = new Tuple.PushDoubleTuple(((Double) value).doubleValue());
-		} else if (value instanceof BigInteger) {
-			tuple = new Tuple.PushBigIntegerTuple((BigInteger) value);
+		} else if (value instanceof BigInteger || value instanceof AwkDecimal) {
+			tuple = new Tuple.PushNumberTuple((Number) value);
 		} else if (value instanceof Number) {
 			Object scalar = JRT.toScalarNumber(((Number) value).doubleValue());
 			if (scalar instanceof Long) {

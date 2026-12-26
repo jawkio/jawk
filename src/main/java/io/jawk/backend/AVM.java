@@ -74,7 +74,7 @@ import io.jawk.intermediate.Tuple.IndirectCallTuple;
 import io.jawk.intermediate.Tuple.IndirectFunctionTarget;
 import io.jawk.intermediate.Tuple.InputFieldTuple;
 import io.jawk.intermediate.Tuple.LongTuple;
-import io.jawk.intermediate.Tuple.PushBigIntegerTuple;
+import io.jawk.intermediate.Tuple.PushNumberTuple;
 import io.jawk.intermediate.Tuple.PushDoubleTuple;
 import io.jawk.intermediate.Tuple.PushLongTuple;
 import io.jawk.intermediate.Tuple.PushStringTuple;
@@ -737,7 +737,16 @@ public class AVM implements VariableManager, Closeable {
 			// assigned by name during the run, added to the globals at its end
 			snapshot.putAll(newGlobalsOfRun);
 		}
+		for (Map.Entry<String, Object> entry : snapshot.entrySet()) {
+			entry.setValue(toPersistentValue(entry.getValue()));
+		}
 		return snapshot;
+	}
+
+	/** Returns a {@link Double} for a decimal number, or the number itself when a double does not hold all its digits. */
+	private static Object toPersistentValue(Object value) {
+		Object number = JRT.toJavaNumber(value);
+		return number == value || value.equals(JRT.fromJavaNumber(number)) ? number : value;
 	}
 
 	/**
@@ -761,6 +770,9 @@ public class AVM implements VariableManager, Closeable {
 		clearGlobals();
 		if (!restoredGlobals.isEmpty()) {
 			runtimeStack.rebindGlobals(new ArrayList<>(restoredGlobals.keySet()));
+			for (Map.Entry<String, Object> entry : restoredGlobals.entrySet()) {
+				entry.setValue(JRT.fromJavaNumber(entry.getValue()));
+			}
 			applyGlobalsToStack(restoredGlobals);
 		}
 	}
@@ -1510,9 +1522,9 @@ public class AVM implements VariableManager, Closeable {
 					position.next();
 					break;
 				}
-				case PUSH_BIG_INTEGER: {
-					// arg[0] = integer constant beyond 64 bits to push onto the stack
-					push(((PushBigIntegerTuple) tuple).getValue());
+				case PUSH_NUMBER: {
+					// arg[0] = decimal number, or integer constant beyond 64 bits
+					push(((PushNumberTuple) tuple).getValue());
 					position.next();
 					break;
 				}
@@ -1625,25 +1637,7 @@ public class AVM implements VariableManager, Closeable {
 					break;
 				}
 				case MULTI_CONCAT: {
-					// arg[0] = number of stack items to concatenate
-					// stack[0] = last concatenation operand
-					CountTuple countTuple = (CountTuple) tuple;
-					int count = (int) countTuple.getCount();
-					// Store String references so appends run left-to-right. Converting
-					// operands to char[] would copy them once before StringBuilder
-					// copies them again, and front-inserting would shift existing
-					// content on each operand.
-					String[] values = new String[count];
-					int resultLength = 0;
-					for (int i = count - 1; i >= 0; i--) {
-						values[i] = jrt.toAwkString(pop());
-						resultLength += values[i].length();
-					}
-					StringBuilder resultString = new StringBuilder(resultLength);
-					for (String value : values) {
-						resultString.append(value);
-					}
-					push(resultString.toString());
+					execMultiConcat((CountTuple) tuple);
 					position.next();
 					break;
 				}
@@ -1871,32 +1865,12 @@ public class AVM implements VariableManager, Closeable {
 					break;
 				}
 				case PUSH_INDIRECT_ARGUMENT: {
-					VariableTuple variableTuple = (VariableTuple) tuple;
-					Object scalarValue = runtimeStack.getVariable(variableTuple.getVariableOffset(), variableTuple.isGlobal());
-					// Typed values are passed as plain values; only untyped
-					// variables need a live link back to the caller's slot.
-					if (scalarValue instanceof ArgumentReference) {
-						push(resolveUserFunctionArgument(scalarValue));
-					} else if (isUntyped(scalarValue)) {
-						push(
-								new IndirectArgumentReference(
-										runtimeStack.getVariableFrame(variableTuple.isGlobal()),
-										variableTuple.getVariableOffset(),
-										scalarValue));
-					} else {
-						push(scalarValue);
-					}
+					execPushIndirectArgument((VariableTuple) tuple);
 					position.next();
 					break;
 				}
 				case PUSH_INDIRECT_ARRAY_ARGUMENT: {
-					Object idx = pop();
-					checkScalar(idx);
-					Map<Object, Object> map = toMap(pop());
-					Object scalarValue = JRT.getAssocArrayValue(map, idx);
-					// Typed elements are passed as plain values; only untyped
-					// elements need a live link back to their containing array.
-					push(isUntyped(scalarValue) ? new IndirectArrayArgumentReference(map, idx, scalarValue) : scalarValue);
+					execPushIndirectArrayArgument();
 					position.next();
 					break;
 				}
@@ -1934,20 +1908,7 @@ public class AVM implements VariableManager, Closeable {
 					break;
 				}
 				case SRAND: {
-					// arg[0] = numArgs (where 0 = no args, anything else = one argument)
-					// stack[0] = seed (only if numArgs != 0)
-					CountTuple countTuple = (CountTuple) tuple;
-					long numArgs = countTuple.getCount();
-					int seed;
-					if (numArgs == 0) {
-						// use the time of day for the seed
-						seed = JRT.timeSeed();
-					} else {
-						seed = (int) JRT.toDouble(popNumber());
-					}
-					int previousSeed = randomNumberGenerator.getSeed();
-					randomNumberGenerator.setSeed(seed);
-					push(previousSeed);
+					execSrand((CountTuple) tuple);
 					position.next();
 					break;
 				}
@@ -2235,17 +2196,7 @@ public class AVM implements VariableManager, Closeable {
 					break;
 				}
 				case CHECK_CLASS: {
-					// arg[0] = class object
-					// stack[0] = item to check
-					ClassTuple checkTuple = (ClassTuple) tuple;
-					Object o = pop();
-					if (!checkTuple.getType().isInstance(o)) {
-						throw new AwkRuntimeException(
-								position.lineNumber(),
-								"Verification failed. Top-of-stack = " + o.getClass() + " isn't an instance of "
-										+ checkTuple.getType());
-					}
-					push(o);
+					execCheckClass((ClassTuple) tuple, position);
 					position.next();
 					break;
 				}
@@ -2939,6 +2890,87 @@ public class AVM implements VariableManager, Closeable {
 	// that method must stay well under HotSpot's HugeMethodLimit (8000
 	// bytecodes) or the JIT never compiles the interpreter loop (see #562).
 
+	/** Concatenates several operands of the stack. */
+	private void execMultiConcat(CountTuple countTuple) {
+		// arg[0] = number of stack items to concatenate
+		// stack[0] = last concatenation operand
+		int count = (int) countTuple.getCount();
+		// Store String references so appends run left-to-right. Converting
+		// operands to char[] would copy them once before StringBuilder
+		// copies them again, and front-inserting would shift existing
+		// content on each operand.
+		String[] values = new String[count];
+		int resultLength = 0;
+		for (int i = count - 1; i >= 0; i--) {
+			values[i] = jrt.toAwkString(pop());
+			resultLength += values[i].length();
+		}
+		StringBuilder resultString = new StringBuilder(resultLength);
+		for (String value : values) {
+			resultString.append(value);
+		}
+		push(resultString.toString());
+	}
+
+	/** Checks the type of the value on top of the stack. */
+	private void execCheckClass(ClassTuple checkTuple, PositionTracker position) {
+		// arg[0] = class object
+		// stack[0] = item to check
+		Object o = pop();
+		if (!checkTuple.getType().isInstance(o)) {
+			throw new AwkRuntimeException(
+					position.lineNumber(),
+					"Verification failed. Top-of-stack = " + o.getClass() + " isn't an instance of " + checkTuple.getType());
+		}
+		push(o);
+	}
+
+	/** Seeds the random numbers, and pushes the previous seed. */
+	private void execSrand(CountTuple countTuple) {
+		// arg[0] = numArgs (where 0 = no args, anything else = one argument)
+		// stack[0] = seed (only if numArgs != 0)
+		long numArgs = countTuple.getCount();
+		int seed;
+		if (numArgs == 0) {
+			// use the time of day for the seed
+			seed = JRT.timeSeed();
+		} else {
+			seed = (int) JRT.toDouble(popNumber());
+		}
+		int previousSeed = randomNumberGenerator.getSeed();
+		randomNumberGenerator.setSeed(seed);
+		push(previousSeed);
+	}
+
+	/** Pushes a variable as an argument of an indirect call. */
+	private void execPushIndirectArgument(VariableTuple variableTuple) {
+		Object scalarValue = runtimeStack.getVariable(variableTuple.getVariableOffset(), variableTuple.isGlobal());
+		// Typed values are passed as plain values; only untyped
+		// variables need a live link back to the caller's slot.
+		if (scalarValue instanceof ArgumentReference) {
+			push(resolveUserFunctionArgument(scalarValue));
+		} else if (isUntyped(scalarValue)) {
+			push(
+					new IndirectArgumentReference(
+							runtimeStack.getVariableFrame(variableTuple.isGlobal()),
+							variableTuple.getVariableOffset(),
+							scalarValue));
+		} else {
+			push(scalarValue);
+		}
+	}
+
+	/** Pushes an array element as an argument of an indirect call. */
+	private void execPushIndirectArrayArgument() {
+		Object idx = pop();
+		checkScalar(idx);
+		Map<Object, Object> map = toMap(pop());
+		Object scalarValue = JRT.getAssocArrayValue(map, idx);
+		// Typed elements are passed as plain values; only untyped
+		// elements need a live link back to their containing array.
+		push(isUntyped(scalarValue) ? new IndirectArrayArgumentReference(map, idx, scalarValue) : scalarValue);
+	}
+
 	private void execCompoundAssignVariable(Opcode opcode, VariableTuple variableTuple) {
 		// arg[0] = offset
 		// arg[1] = isGlobal
@@ -3435,7 +3467,8 @@ public class AVM implements VariableManager, Closeable {
 		if (result == null) {
 			return "";
 		}
-		if (result instanceof BigDecimal && function.returnsRawValue()) {
+		if (result instanceof BigDecimal && function.returnsRawValue()
+				|| result instanceof Double && function.isPartOfJawk()) {
 			return result;
 		}
 		if (isHostScalar(result) || result instanceof Map && !(result instanceof AssocArray)) {
@@ -3674,14 +3707,14 @@ public class AVM implements VariableManager, Closeable {
 		}
 		SymtabArray symtab = new SymtabArray();
 		for (String name : executionInitialVariables.keySet()) {
-			symtab.put(name, getVariable(name));
+			symtab.put(name, readVariable(name));
 		}
 		for (String name : getGlobalVariableNames()) {
 			// gawk keeps the meta tables out of the symbol table snapshot
 			if ("SYMTAB".equals(name) || "FUNCTAB".equals(name)) {
 				continue;
 			}
-			symtab.put(name, getVariable(name));
+			symtab.put(name, readVariable(name));
 		}
 		// the globals kept from the previous scripts that this script has no slot
 		// for are symbols too
@@ -3696,7 +3729,7 @@ public class AVM implements VariableManager, Closeable {
 		// specials last: their accessors are authoritative even when the name
 		// also has a (possibly not yet materialized) global slot
 		for (String name : getSpecialVariableNames()) {
-			symtab.put(name, getVariable(name));
+			symtab.put(name, readVariable(name));
 		}
 		symtab.activate();
 		runtimeStack.setVariable(offset, symtab, true);
@@ -3716,7 +3749,7 @@ public class AVM implements VariableManager, Closeable {
 		public Object get(Object key) {
 			String name = key == null ? "" : key.toString();
 			if (active && !isMetaTableName(name) && isLiveSpecialVariable(name)) {
-				return getVariable(name);
+				return readVariable(name);
 			}
 			Integer offset = globalVariableOffsets == null ? null : globalVariableOffsets.get(name);
 			if (active && !isMetaTableName(name) && offset != null) {
@@ -4274,25 +4307,25 @@ public class AVM implements VariableManager, Closeable {
 	/** {@inheritDoc} */
 	@Override
 	public final Object getRS() {
-		return jrt.getRSVar();
+		return JRT.toJavaNumber(jrt.getRSVar());
 	}
 
 	/** {@inheritDoc} */
 	@Override
 	public final Object getOFS() {
-		return jrt.getOFSVar();
+		return JRT.toJavaNumber(jrt.getOFSVar());
 	}
 
 	/** {@inheritDoc} */
 	@Override
 	public final Object getORS() {
-		return jrt.getORSVar();
+		return JRT.toJavaNumber(jrt.getORSVar());
 	}
 
 	/** {@inheritDoc} */
 	@Override
 	public final Object getSUBSEP() {
-		return jrt.getSUBSEPVar();
+		return JRT.toJavaNumber(jrt.getSUBSEPVar());
 	}
 
 	/**
@@ -4354,27 +4387,38 @@ public class AVM implements VariableManager, Closeable {
 		return SPECIAL_VARIABLE_NAMES;
 	}
 
-	/** {@inheritDoc} */
+	/**
+	 * {@inheritDoc}
+	 * <p>
+	 * A decimal number is a {@link Double}. The elements of an array are runtime
+	 * values, where it is an {@link io.jawk.jrt.AwkDecimal}.
+	 * </p>
+	 */
 	@Override
 	public final Object getVariable(String name) {
+		return JRT.toJavaNumber(readVariable(name));
+	}
+
+	/** Returns the runtime value of a variable. */
+	private Object readVariable(String name) {
 		if (name == null) {
 			return null;
 		}
 		switch (name) {
 		case "FS":
-			return getFS();
+			return jrt.getFSVar();
 		case "RS":
-			return getRS();
+			return jrt.getRSVar();
 		case "OFS":
-			return getOFS();
+			return jrt.getOFSVar();
 		case "ORS":
-			return getORS();
+			return jrt.getORSVar();
 		case "FILENAME":
 			return jrt.getFILENAME();
 		case "SUBSEP":
-			return getSUBSEP();
+			return jrt.getSUBSEPVar();
 		case "CONVFMT":
-			return getCONVFMT();
+			return jrt.getCONVFMTVar();
 		case "OFMT":
 			return jrt.getOFMTVar();
 		case "NF":
@@ -4403,7 +4447,7 @@ public class AVM implements VariableManager, Closeable {
 			break;
 		// lazily-materialized globals answered through their synthetic accessors
 		case "ARGC":
-			return getARGC();
+			return readARGC();
 		case "ARGV":
 			return getARGV();
 		default:
@@ -4681,13 +4725,13 @@ public class AVM implements VariableManager, Closeable {
 	/** {@inheritDoc} */
 	@Override
 	public Object getFS() {
-		return jrt.getFSVar();
+		return JRT.toJavaNumber(jrt.getFSVar());
 	}
 
 	/** {@inheritDoc} */
 	@Override
 	public Object getCONVFMT() {
-		return jrt.getCONVFMTVar();
+		return JRT.toJavaNumber(jrt.getCONVFMTVar());
 	}
 
 	/** {@inheritDoc} */
@@ -4736,6 +4780,10 @@ public class AVM implements VariableManager, Closeable {
 	/** {@inheritDoc} */
 	@Override
 	public Object getARGC() {
+		return JRT.toJavaNumber(readARGC());
+	}
+
+	private Object readARGC() {
 		if (argcOffset == NULL_OFFSET) {
 			return Long.valueOf(arguments.size() + 1);
 		}
@@ -4910,10 +4958,13 @@ public class AVM implements VariableManager, Closeable {
 	 * and becomes one in {@link AssocArray#normalizeValue(Object, boolean)}.
 	 *
 	 * @param value value to check
-	 * @return {@code true} for a Boolean, a BigDecimal or a BigInteger
+	 * @return {@code true} for a Boolean, a BigDecimal, a BigInteger or a Double
 	 */
 	private static boolean isHostScalar(Object value) {
-		return value instanceof Boolean || value instanceof BigDecimal || value instanceof BigInteger;
+		return value instanceof Boolean
+				|| value instanceof BigDecimal
+				|| value instanceof BigInteger
+				|| value instanceof Double;
 	}
 
 	private Object normalizeExternalVariableValue(Object value) {

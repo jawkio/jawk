@@ -50,6 +50,7 @@ import io.jawk.ext.ExtensionFunction;
 import io.jawk.intermediate.Address;
 import io.jawk.intermediate.AwkTuples;
 import io.jawk.intermediate.BuiltinFunction;
+import io.jawk.jrt.AwkDecimal;
 import io.jawk.jrt.JRT;
 import io.jawk.intermediate.Tuple;
 import io.jawk.util.ScriptFileSource;
@@ -5641,12 +5642,12 @@ public class AwkParser {
 
 		private Object value;
 
-		private DoubleAst(Double val) {
+		private DoubleAst(Number val) {
 			double d = val.doubleValue();
-			if (d == (int) d) {
+			if (d == (int) d && (!(val instanceof AwkDecimal) || ((AwkDecimal) val).isIntegral())) {
 				this.value = (int) d;
 			} else {
-				this.value = d;
+				this.value = val;
 			}
 			addFlag(AstFlag.NON_STATEMENT);
 		}
@@ -6854,14 +6855,12 @@ public class AwkParser {
 			} catch (NumberFormatException beyondLongRange) {
 				// A literal too large for a 64-bit integer keeps all its digits
 				Number number = JRT.toNumber(integer);
-				return number instanceof BigInteger ?
-						new BigIntegerAst((BigInteger) number) :
-						new DoubleAst(number.doubleValue());
+				return number instanceof BigInteger ? new BigIntegerAst((BigInteger) number) : new DoubleAst(number);
 			}
 		}
 
 		AST addDOUBLE(String dbl) {
-			return new DoubleAst(Double.valueOf(dbl));
+			return new DoubleAst(JRT.toNumber(dbl));
 		}
 
 		AST addSTRING(String str) {

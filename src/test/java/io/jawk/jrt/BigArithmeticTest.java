@@ -173,7 +173,7 @@ public class BigArithmeticTest {
 						JRT.pow(base, (long) exponent));
 			}
 		}
-		assertEquals(Double.valueOf(0.5), JRT.pow(2L, -1L));
+		assertEquals(new AwkDecimal(5, 1), JRT.pow(2L, -1L));
 		assertEquals(Double.valueOf(Math.sqrt(2)), JRT.pow(2L, 0.5));
 		// The parity of an exponent that a double does not hold
 		assertEquals(-1L, JRT.pow(-1L, 9007199254740993L));
@@ -203,11 +203,12 @@ public class BigArithmeticTest {
 
 	@Test
 	public void divisionGivesTheMostUsefulType() {
-		assertEquals(Double.valueOf(2.5), JRT.divide(5L, 2L));
+		assertEquals(new AwkDecimal(25, 1), JRT.divide(5L, 2L));
+		assertEquals(Double.valueOf(1.0 / 3.0), JRT.divide(1L, 3L));
 		assertEquals(Double.valueOf(1e30 / 7e29), JRT.divide(JRT.pow(10L, 30L), JRT.multiply(7L, JRT.pow(10L, 29L))));
 		assertEquals(Long.valueOf(10L), JRT.divide(JRT.pow(10L, 30L), JRT.pow(10L, 29L)));
 		// Neither operand fits in a double, but the quotient does
-		assertEquals(Double.valueOf(0.4), JRT.divide(JRT.pow(10L, 400L), JRT.multiply(25L, JRT.pow(10L, 399L))));
+		assertEquals(new AwkDecimal(4, 1), JRT.divide(JRT.pow(10L, 400L), JRT.multiply(25L, JRT.pow(10L, 399L))));
 		assertEquals(922337203685477632L, JRT.toJavaScalar(JRT.divide(Long.MAX_VALUE, 10L)));
 		assertEquals(922337203685477580L, JRT.divideToInteger(Long.MAX_VALUE, 10L));
 		assertEquals(Double.POSITIVE_INFINITY, JRT.divide(JRT.pow(10L, 30L), 0L));
@@ -328,8 +329,8 @@ public class BigArithmeticTest {
 				{ "-7x", "-7" },
 				{ "-", "0" },
 				{ "1e", "1" },
-				{ "1e2", "100.0" },
-				{ "5.", "5.0" },
+				{ "1e2", "100" },
+				{ "5.", "5" },
 				{ ".5", "0.5" },
 				{ "-.5x", "-0.5" },
 				{ ".", "0" },
@@ -368,11 +369,11 @@ public class BigArithmeticTest {
 			}
 			String number = text.toString();
 			double expected = Double.parseDouble(number);
-			assertEquals(number, Double.valueOf(expected), JRT.toNumber(number));
+			assertEquals(number, expected, JRT.toNumber(number).doubleValue(), 0.0);
 			assertEquals(number, expected, JRT.toDouble(number), 0.0);
 			StrNum strNum = new StrNum(number.replace('.', ','), ',');
 			assertTrue(number, strNum.isNumber());
-			assertEquals(number, Double.valueOf(expected), strNum.numberValue());
+			assertEquals(number, JRT.toNumber(number), strNum.numberValue());
 		}
 	}
 
@@ -638,17 +639,17 @@ public class BigArithmeticTest {
 		assertEquals(0L, JRT.toNumber(null));
 		assertEquals(-0.0, JRT.toNumber("-0"));
 		assertEquals(-0.0, JRT.toNumber("-00000000000000000000000000"));
-		assertEquals(1000.0, JRT.toNumber("1e3"));
-		assertEquals(2.0, JRT.toNumber("2."));
+		assertEquals(new AwkDecimal(1000, 0), JRT.toNumber("1e3"));
+		assertEquals(new AwkDecimal(2, 0), JRT.toNumber("2."));
 		assertEquals(Double.NEGATIVE_INFINITY, JRT.toNumber("-inf"));
-		assertEquals(1.0, JRT.toNumber(new GawkBool(true)));
-		// A decimal text is a double, however many digits it has
+		assertEquals(1L, JRT.toNumber(new GawkBool(true)));
+		// A decimal text with too many digits is a double
 		assertEquals(3.141592653589793, JRT.toNumber("3.14159265358979323846264338327950288"));
 	}
 
 	@Test
 	public void strNumReadsTheSeparatorOfItsLocale() {
-		assertEquals(1.5, new StrNum("1,5", ',').numberValue());
+		assertEquals(new AwkDecimal(15, 1), new StrNum("1,5", ',').numberValue());
 		assertEquals(15L, new StrNum(" 15 ", ',').numberValue());
 		assertFalse(new StrNum("1.5", ',').isNumber());
 		assertNull(new StrNum("x").numberValue());

@@ -291,19 +291,21 @@ public class JRTTest {
 
 	@Test
 	public void testNonIntegralArithmeticStaysInFloatingPoint() {
-		// A fractional quotient, a zero divisor, or any non-integral operand
-		// computes in floating point, exactly as before.
-		assertEquals(Double.valueOf(2.5), JRT.divide(5L, 2L));
+		// An endless quotient, a zero divisor, or a double computes in floating
+		// point
+		assertEquals(Double.valueOf(5.0 / 3.0), JRT.divide(5L, 3L));
 		assertEquals(Double.valueOf(4.0), JRT.add(1.5, 2.5));
 		assertTrue(Double.isNaN(((Number) JRT.mod(5L, 0L)).doubleValue()));
 		assertTrue(Double.isInfinite(((Number) JRT.divide(5L, 0L)).doubleValue()));
-		assertEquals(Double.valueOf(0.125), JRT.pow(2L, -3L));
+		assertEquals(Double.valueOf(1.0 / 9.0), JRT.pow(3L, -2L));
 	}
 
 	@Test
-	public void testTextsAndPowersOfIntegersStayExact() {
+	public void testTextsAndPowersStayExact() {
 		assertEquals(Long.valueOf(3L), JRT.add("1", 2L));
-		assertEquals(Double.valueOf(3.5), JRT.add("1.5", 2L));
+		assertEquals("3.5", JRT.add("1.5", 2L).toString());
+		assertEquals("0.3", JRT.add("0.1", "0.2").toString());
+		assertEquals("0.125", JRT.pow(2L, -3L).toString());
 		assertEquals(Long.valueOf(8L), JRT.pow(2L, 3L));
 	}
 

@@ -43,8 +43,9 @@ import java.util.List;
  * {@link #MAX_INTEGER_BITS}; beyond, the number is a {@link Double} again,
  * most likely an infinity. The bound keeps a script whose numbers grow without
  * end (a hash without a modulus) from taking all the memory and time;</li>
- * <li>{@link Double}: a number with a fractional part or an exponent, as in any
- * AWK. An operation between an integer and a {@code Double} is a
+ * <li>{@link AwkDecimal}: a decimal number whose digits fit in 64 bits;</li>
+ * <li>{@link Double}: any other number with a fractional part, as in any AWK. An
+ * operation between one of the numbers above and a {@code Double} is a
  * {@code Double};</li>
  * <li>{@link BigDecimal}: a decimal number handed over by Java, and whatever is
  * computed from it, also with a {@code Double}, which is then taken for the
@@ -184,7 +185,14 @@ final class BigArithmetic {
 		if (number instanceof BigInteger) {
 			return (BigInteger) number;
 		}
-		return isSmallInteger(number) ? BigInteger.valueOf(number.longValue()) : null;
+		return isSmallInteger(number) || number instanceof AwkDecimal && ((AwkDecimal) number).isIntegral() ?
+				BigInteger.valueOf(number.longValue()) :
+				null;
+	}
+
+	/** Returns whether a number is an integer or an {@link AwkDecimal}. */
+	private static boolean hasDigits(Number number) {
+		return number instanceof BigInteger || AwkDecimal.isExact(number);
 	}
 
 	private static boolean isSmallInteger(Number number) {
@@ -205,6 +213,10 @@ final class BigArithmetic {
 		}
 		if (isSmallInteger(number)) {
 			return BigDecimal.valueOf(number.longValue());
+		}
+		if (number instanceof AwkDecimal) {
+			// The zeros that computing left would show in the results
+			return ((AwkDecimal) number).strip().toBigDecimal();
 		}
 		double d = number.doubleValue();
 		return Double.isNaN(d) || Double.isInfinite(d) ? null : BigDecimal.valueOf(d);
@@ -258,6 +270,12 @@ final class BigArithmetic {
 			if (x != null && y != null) {
 				return integerResult(x.add(y));
 			}
+			if (hasDigits(a) && hasDigits(b)) {
+				return digitsResult(
+						alignedDigits(a, b).add(alignedDigits(b, a)),
+						Math.max(AwkDecimal.scaleOf(a), AwkDecimal.scaleOf(b)),
+						a.doubleValue() + b.doubleValue());
+			}
 		}
 		return a.doubleValue() + b.doubleValue();
 	}
@@ -287,6 +305,12 @@ final class BigArithmetic {
 			if (x != null && y != null) {
 				return integerResult(x.subtract(y));
 			}
+			if (hasDigits(a) && hasDigits(b)) {
+				return digitsResult(
+						alignedDigits(a, b).subtract(alignedDigits(b, a)),
+						Math.max(AwkDecimal.scaleOf(a), AwkDecimal.scaleOf(b)),
+						a.doubleValue() - b.doubleValue());
+			}
 		}
 		return a.doubleValue() - b.doubleValue();
 	}
@@ -314,8 +338,15 @@ final class BigArithmetic {
 			BigInteger x = integerOf(a);
 			BigInteger y = integerOf(b);
 			// The product has at least one bit less than its operands together
-			if (x != null && y != null && x.bitLength() + y.bitLength() - 1 <= MAX_INTEGER_BITS) {
-				return integerResult(x.multiply(y));
+			if (x != null && y != null) {
+				if (x.bitLength() + y.bitLength() - 1 <= MAX_INTEGER_BITS) {
+					return integerResult(x.multiply(y));
+				}
+			} else if (hasDigits(a) && hasDigits(b)) {
+				return digitsResult(
+						AwkDecimal.digitsOf(a).multiply(AwkDecimal.digitsOf(b)),
+						AwkDecimal.scaleOf(a) + AwkDecimal.scaleOf(b),
+						a.doubleValue() * b.doubleValue());
 			}
 		}
 		return a.doubleValue() * b.doubleValue();
@@ -337,11 +368,9 @@ final class BigArithmetic {
 			return a.doubleValue() / b.doubleValue();
 		}
 		if (!(a instanceof BigDecimal) && !(b instanceof BigDecimal)) {
-			BigInteger dividend = integerOf(a);
-			BigInteger divisor = integerOf(b);
-			return dividend == null || divisor == null ?
-					a.doubleValue() / b.doubleValue() :
-					divideIntegers(dividend, divisor);
+			return hasDigits(a) && hasDigits(b) ?
+					divideIntegers(alignedDigits(a, b), alignedDigits(b, a)) :
+					a.doubleValue() / b.doubleValue();
 		}
 		// Enough digits for the quotient of two integers not to be rounded up to
 		// the next one
@@ -359,8 +388,14 @@ final class BigArithmetic {
 		if (quotientAndRemainder[1].signum() == 0) {
 			return integerResult(quotientAndRemainder[0]);
 		}
-		double quotient = roundedQuotient(dividend.abs(), divisor.abs());
-		return Double.valueOf(dividend.signum() == divisor.signum() ? quotient : -quotient);
+		double magnitude = roundedQuotient(dividend.abs(), divisor.abs());
+		double quotient = dividend.signum() == divisor.signum() ? magnitude : -magnitude;
+		Number exact = AwkDecimal.fromDouble(quotient);
+		boolean isExact = exact instanceof AwkDecimal
+				&& AwkDecimal.digitsOf(exact)
+						.multiply(divisor)
+						.equals(dividend.multiply(BigInteger.TEN.pow(AwkDecimal.scaleOf(exact))));
+		return isExact ? exact : (Number) Double.valueOf(quotient);
 	}
 
 	/** Returns the double that is the closest to the quotient of two positive integers. */
@@ -381,6 +416,38 @@ final class BigArithmetic {
 	}
 
 	/**
+	 * Returns a computed number.
+	 *
+	 * @param digits digits of the number
+	 * @param scale number of digits after the decimal point
+	 * @param rounded the number as a double
+	 * @return an integer, an {@link AwkDecimal} when the digits fit, or {@code rounded}
+	 */
+	private static Number digitsResult(BigInteger digits, int scale, double rounded) {
+		BigInteger stripped = digits;
+		int decimals = scale;
+		while (decimals > 0 && !stripped.testBit(0)) {
+			BigInteger[] tenth = stripped.divideAndRemainder(BigInteger.TEN);
+			if (tenth[1].signum() != 0) {
+				break;
+			}
+			stripped = tenth[0];
+			decimals--;
+		}
+		if (decimals == 0) {
+			return integerResult(stripped);
+		}
+		return AwkDecimal.fits(stripped, decimals) ? new AwkDecimal(stripped.longValue(), decimals) : (Number) rounded;
+	}
+
+	/** Returns the digits of a number, with as many decimals as another one when it has more. */
+	private static BigInteger alignedDigits(Number number, Number other) {
+		int zeros = AwkDecimal.scaleOf(other) - AwkDecimal.scaleOf(number);
+		BigInteger digits = AwkDecimal.digitsOf(number);
+		return zeros > 0 ? digits.multiply(BigInteger.TEN.pow(zeros)) : digits;
+	}
+
+	/**
 	 * Computes the integer part of a quotient, exactly.
 	 *
 	 * @param a dividend
@@ -390,9 +457,12 @@ final class BigArithmetic {
 	 */
 	static Number divideToInteger(Number a, Number b) {
 		if (!(a instanceof BigDecimal) && !(b instanceof BigDecimal)) {
-			BigInteger x = integerOf(a);
-			BigInteger y = integerOf(b);
-			return x == null || y == null || y.signum() == 0 ? null : integerResult(x.divide(y));
+			if (!hasDigits(a) || !hasDigits(b) || AwkDecimal.digitsOf(b).signum() == 0) {
+				return null;
+			}
+			BigInteger x = alignedDigits(a, b);
+			BigInteger y = alignedDigits(b, a);
+			return integerResult(x.divide(y));
 		}
 		BigDecimal x = decimalOf(a);
 		BigDecimal y = decimalOf(b);
@@ -466,10 +536,11 @@ final class BigArithmetic {
 				}
 			}
 		} else {
-			BigInteger x = integerOf(a);
-			BigInteger y = integerOf(b);
-			if (x != null && y != null && y.signum() != 0) {
-				return toLongIfFits(x.remainder(y));
+			if (hasDigits(a) && hasDigits(b) && AwkDecimal.digitsOf(b).signum() != 0) {
+				BigInteger remainder = alignedDigits(a, b).remainder(alignedDigits(b, a));
+				int scale = Math.max(AwkDecimal.scaleOf(a), AwkDecimal.scaleOf(b));
+				// The digits fit as those of the operand with the most decimals do
+				return scale == 0 ? toLongIfFits(remainder) : new AwkDecimal(remainder.longValueExact(), scale);
 			}
 		}
 		return a.doubleValue() % b.doubleValue();
@@ -640,7 +711,7 @@ final class BigArithmetic {
 			return JRT.compareNumbers(0, b.doubleValue(), mode);
 		}
 		int comparison;
-		if (a instanceof BigDecimal || b instanceof BigDecimal) {
+		if (a instanceof BigDecimal || b instanceof BigDecimal || a instanceof AwkDecimal || b instanceof AwkDecimal) {
 			comparison = decimalOf(a).compareTo(decimalOf(b));
 		} else {
 			BigInteger x = integerOf(a);
@@ -676,12 +747,24 @@ final class BigArithmetic {
 		if (isSmallInteger(a) && isSmallInteger(b)) {
 			return Long.compare(a.longValue(), b.longValue());
 		}
+		if (AwkDecimal.isExact(a) && AwkDecimal.isExact(b)) {
+			return AwkDecimal.compare(a, b);
+		}
 		double x = isBig(a) ? 0 : a.doubleValue();
 		double y = isBig(b) ? 0 : b.doubleValue();
 		if (isNotFinite(x) || isNotFinite(y)) {
 			return Double.compare(x, y);
 		}
-		if (isBig(a) || isBig(b) || isLargeInteger(a) || isLargeInteger(b)) {
+		if ((x < y || x > y) && !isBig(a) && !isBig(b)) {
+			// Rounding to a double may make two numbers equal, but never swaps them
+			return x < y ? -1 : 1;
+		}
+		if (isBig(a)
+				|| isBig(b)
+				|| isLargeInteger(a)
+				|| isLargeInteger(b)
+				|| a instanceof AwkDecimal
+				|| b instanceof AwkDecimal) {
 			return exactDecimalOf(a).compareTo(exactDecimalOf(b));
 		}
 		// Adding zero makes 0 of -0, which equals it
@@ -693,12 +776,19 @@ final class BigArithmetic {
 		return isSmallInteger(number) && Math.abs(number.doubleValue()) >= TWO_POW_53;
 	}
 
-	/** Returns the value of a finite number to the last bit: 0.1 is not a tenth here. */
+	/**
+	 * Returns the value of a finite number, for sorting. A double is the decimal
+	 * number that it prints as, but for a large one, which is an integer. The
+	 * order of doubles is that of these values.
+	 */
 	private static BigDecimal exactDecimalOf(Number number) {
-		if (isBig(number) || isSmallInteger(number)) {
+		if (isBig(number) || AwkDecimal.isExact(number)) {
 			return decimalOf(number);
 		}
 		double d = number.doubleValue();
+		if (Math.abs(d) < TWO_POW_53) {
+			return BigDecimal.valueOf(d);
+		}
 		return new BigDecimal(d); // NOPMD - exact on purpose
 	}
 
@@ -758,7 +848,7 @@ final class BigArithmetic {
 		if (number instanceof BigDecimal) {
 			return Math.abs((long) ((BigDecimal) number).scale()) > MAX_INTEGER_DIGITS ? null : ((BigDecimal) number).abs();
 		}
-		if (number instanceof BigInteger || isLargeInteger(number)) {
+		if (number instanceof BigInteger || number instanceof AwkDecimal || isLargeInteger(number)) {
 			return decimalOf(number).abs();
 		}
 		return null;

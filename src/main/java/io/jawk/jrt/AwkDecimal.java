@@ -140,12 +140,13 @@ public final class AwkDecimal extends Number implements Comparable<AwkDecimal> {
 		if (value.scale() > MAX_SCALE || value.scale() > 0 && value.precision() > MAX_SCALE) {
 			value = value.stripTrailingZeros();
 		}
-		if (value.scale() > MAX_SCALE || (long) value.precision() - Math.min(value.scale(), 0) > MAX_SCALE) {
+		if (value.scale() > MAX_SCALE || (long) value.precision() - Math.min(value.scale(), 0) > MAX_SCALE + 1) {
 			return null;
 		}
-		return new AwkDecimal(
-				value.setScale(Math.max(value.scale(), 0)).unscaledValue().longValue(),
-				Math.max(value.scale(), 0));
+		int decimals = Math.max(value.scale(), 0);
+		// Some numbers of 19 digits fit in 64 bits
+		BigInteger digits = value.setScale(decimals).unscaledValue();
+		return fits(digits, decimals) ? new AwkDecimal(digits.longValue(), decimals) : null;
 	}
 
 	/** Returns whether a number has an exponent of more than 4 digits, which {@link BigDecimal} may refuse. */

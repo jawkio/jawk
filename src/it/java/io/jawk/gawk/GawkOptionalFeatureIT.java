@@ -511,67 +511,97 @@ public class GawkOptionalFeatureIT extends AbstractGawkSuite {
 
 	@Test
 	public void test_mpfrbigint() throws Exception {
-		skip("gawk's -M bignum mode is not implemented by Jawk.");
+		AwkTestSupport.cliTest("GAWK mpfrbigint")
+				.argument("-f", gawkFile("mpfrbigint.awk"))
+				.expectLines(gawkPath("mpfrbigint.ok"))
+				.expectExit(0)
+				.runAndAssert();
 	}
 
 	@Test
 	public void test_mpfrbigint2() throws Exception {
-		skip("gawk's -M bignum mode is not implemented by Jawk.");
+		skip("gawk's hexadecimal integer constants are not implemented by Jawk.");
 	}
 
 	@Test
 	public void test_mpfrcase() throws Exception {
-		skip("gawk's -M bignum mode is not implemented by Jawk.");
+		skip("gawk's switch statement is not implemented by Jawk.");
 	}
 
 	@Test
 	public void test_mpfrcase2() throws Exception {
-		skip("gawk's -M bignum mode is not implemented by Jawk.");
+		skip("gawk's switch statement is not implemented by Jawk.");
 	}
 
 	@Test
 	public void test_mpfrfield() throws Exception {
-		skip("gawk's -M bignum mode is not implemented by Jawk.");
+		AwkTestSupport.cliTest("GAWK mpfrfield")
+				.argument("-f", gawkFile("mpfrfield.awk"))
+				.argument(gawkFile("mpfrfield.in"))
+				.expectLines(gawkPath("mpfrfield.ok"))
+				.expectExit(0)
+				.runAndAssert();
 	}
 
 	@Test
 	public void test_mpfrnegzero() throws Exception {
-		skip("gawk's -M bignum mode is not implemented by Jawk.");
+		skip("The integer 0 has no negative zero in Jawk.");
 	}
 
 	@Test
 	public void test_mpfrnegzero2() throws Exception {
-		skip("gawk's -M bignum mode is not implemented by Jawk.");
+		AwkTestSupport.cliTest("GAWK mpfrnegzero2")
+				.argument("-f", gawkFile("mpfrnegzero2.awk"))
+				.expectLines(gawkPath("mpfrnegzero2.ok"))
+				.expectExit(0)
+				.runAndAssert();
 	}
 
 	@Test
 	public void test_mpfrnonum() throws Exception {
-		skip("gawk's -M bignum mode is not implemented by Jawk.");
+		AwkTestSupport.cliTest("GAWK mpfrnonum")
+				.argument("-f", gawkFile("mpfrnonum.awk"))
+				.argument(gawkFile("mpfrnonum.in"))
+				.expectLines(gawkPath("mpfrnonum.ok"))
+				.expectExit(0)
+				.runAndAssert();
 	}
 
 	@Test
 	public void test_mpfrnr() throws Exception {
-		skip("gawk's -M bignum mode is not implemented by Jawk.");
+		skip("NR and FNR are 64-bit integers in Jawk.");
 	}
 
 	@Test
 	public void test_mpfrrem() throws Exception {
-		skip("gawk's -M bignum mode is not implemented by Jawk.");
+		AwkTestSupport.cliTest("GAWK mpfrrem")
+				.argument("-f", gawkFile("mpfrrem.awk"))
+				.expectLines(gawkPath("mpfrrem.ok"))
+				.expectExit(0)
+				.runAndAssert();
 	}
 
 	@Test
 	public void test_mpfrrndeval() throws Exception {
-		skip("gawk's -M bignum mode is not implemented by Jawk.");
+		skip("gawk's PREC and ROUNDMODE are not implemented by Jawk.");
 	}
 
 	@Test
 	public void test_mpfrstrtonum() throws Exception {
-		skip("gawk's -M bignum mode is not implemented by Jawk.");
+		AwkTestSupport.cliTest("GAWK mpfrstrtonum")
+				.argument("-f", gawkFile("mpfrstrtonum.awk"))
+				.expectLines(gawkPath("mpfrstrtonum.ok"))
+				.expectExit(0)
+				.runAndAssert();
 	}
 
 	@Test
 	public void test_mpgforcenum() throws Exception {
-		skip("gawk's -M bignum mode is not implemented by Jawk.");
+		AwkTestSupport.cliTest("GAWK mpgforcenum")
+				.argument("-f", gawkFile("mpgforcenum.awk"))
+				.expectLines(gawkPath("mpgforcenum.ok"))
+				.expectExit(0)
+				.runAndAssert();
 	}
 
 	@Test

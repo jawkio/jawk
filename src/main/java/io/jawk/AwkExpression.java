@@ -69,7 +69,8 @@ public class AwkExpression extends AwkTuples {
 	/**
 	 * Returns the value of this constant expression, exactly as
 	 * {@link Awk#eval(AwkExpression)} returns it: a {@link String}, a
-	 * {@link Long} or a {@link Double}.
+	 * {@link Long}, a {@link java.math.BigInteger} (an integer beyond 64 bits) or a
+	 * {@link Double}.
 	 * <p>
 	 * This is the evaluated value, not the source text: {@code 0.10} is
 	 * {@code 0.1}, {@code 010} is {@code 10}, and {@code 1e3} is {@code 1000}. A
@@ -127,6 +128,9 @@ public class AwkExpression extends AwkTuples {
 		}
 		if (tuple instanceof Tuple.PushDoubleTuple) {
 			return JRT.toJavaScalar(Double.valueOf(((Tuple.PushDoubleTuple) tuple).getValue()));
+		}
+		if (tuple instanceof Tuple.PushBigIntegerTuple) {
+			return ((Tuple.PushBigIntegerTuple) tuple).getValue();
 		}
 		return null;
 	}

@@ -34,7 +34,7 @@ public class StringToNumberTest {
 	public void testLongNumericStringsKeepAllTheirDigits() throws Exception {
 		AwkTestSupport.awkTest("A numeric string longer than a Double's textual form converts in full")
 				.script("BEGIN { s = sprintf(\"%d\", 10^26); print s + 0 }")
-				.expectLines("100000000000000004764729344")
+				.expectLines("100000000000000000000000000")
 				.runAndAssert();
 		AwkTestSupport.awkTest("A long numeric string round-trips through a numeric conversion")
 				.script("BEGIN { s = sprintf(\"%d\", 10^26); print (s + 0 == 10^26) ? \"equal\" : \"NOT equal\" }")
@@ -42,7 +42,7 @@ public class StringToNumberTest {
 				.runAndAssert();
 		AwkTestSupport.awkTest("A 50-digit numeric string is not truncated")
 				.script("BEGIN { print \"12345678901234567890123456789012345678901234567890\" + 0 }")
-				.expectLines("12345678901234566660398341115085767575755770822656")
+				.expectLines("12345678901234567890123456789012345678901234567890")
 				.runAndAssert();
 	}
 

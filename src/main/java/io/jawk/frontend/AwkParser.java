@@ -26,6 +26,7 @@ import java.io.File;
 import java.io.IOException;
 import java.io.LineNumberReader;
 import java.io.PrintStream;
+import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
@@ -5587,6 +5588,32 @@ public class AwkParser {
 	}
 
 	/**
+	 * An integer too large for a {@link Long}.
+	 */
+	private final class BigIntegerAst extends ScalarExpressionAst {
+
+		private BigInteger value;
+
+		private BigIntegerAst(BigInteger value) {
+			this.value = value;
+			addFlag(AstFlag.NON_STATEMENT);
+		}
+
+		@Override
+		public String toString() {
+			return super.toString() + " (" + value + ")";
+		}
+
+		@Override
+		public int populateTuples(AwkTuples tuples) {
+			pushSourceLineNumber(tuples);
+			tuples.push(value);
+			popSourceLineNumber(tuples);
+			return 1;
+		}
+	}
+
+	/**
 	 * Can either assume the role of a double or an integer
 	 * by aggressively normalizing the value to an int if possible.
 	 */
@@ -6805,9 +6832,11 @@ public class AwkParser {
 			try {
 				return new IntegerAst(Long.parseLong(integer));
 			} catch (NumberFormatException beyondLongRange) {
-				// A literal too large for a 64-bit integer is a floating-point
-				// constant, as in gawk, rather than a parse error.
-				return new DoubleAst(Double.parseDouble(integer));
+				// A literal too large for a 64-bit integer keeps all its digits
+				Number number = JRT.toNumber(integer);
+				return number instanceof BigInteger ?
+						new BigIntegerAst((BigInteger) number) :
+						new DoubleAst(number.doubleValue());
 			}
 		}
 

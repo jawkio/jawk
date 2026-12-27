@@ -27,8 +27,8 @@ import org.junit.Test;
 /**
  * Tests that arithmetic on integral operands stays exact in 64 bits
  * (<a href="https://github.com/jawkio/jawk/issues/537">#537</a>): results and
- * comparisons beyond 2^53 keep all their digits, and results that do not fit
- * in 64 bits fall back to floating point.
+ * comparisons beyond 2^53 keep all their digits. {@link BigNumberTest} covers
+ * the results that do not fit in 64 bits.
  */
 public class ExactIntegerArithmeticTest {
 
@@ -179,16 +179,16 @@ public class ExactIntegerArithmeticTest {
 	}
 
 	@Test
-	public void testOverflowFallsBackToFloatingPoint() throws Exception {
-		AwkTestSupport.awkTest("A sum beyond 64 bits must fall back to floating point")
+	public void testOverflowKeepsTheValue() throws Exception {
+		AwkTestSupport.awkTest("A sum beyond 64 bits must keep its value")
 				.script("BEGIN { print 9223372036854775806 + 2 }")
 				.expectLines("9223372036854775808")
 				.runAndAssert();
-		AwkTestSupport.awkTest("A product beyond 64 bits must fall back to floating point")
+		AwkTestSupport.awkTest("A product beyond 64 bits must keep its value")
 				.script("BEGIN { print 4611686018427387904 * 4 }")
 				.expectLines("18446744073709551616")
 				.runAndAssert();
-		AwkTestSupport.awkTest("Negating the most negative 64-bit integer must fall back to floating point")
+		AwkTestSupport.awkTest("Negating the most negative 64-bit integer must keep its value")
 				.script("BEGIN { x = -9223372036854775807 - 1; print -x }")
 				.expectLines("9223372036854775808")
 				.runAndAssert();
@@ -208,7 +208,7 @@ public class ExactIntegerArithmeticTest {
 				.script("BEGIN { print 5 / 0 }")
 				.expectLines("inf")
 				.runAndAssert();
-		AwkTestSupport.awkTest("Exponentiation stays in floating point")
+		AwkTestSupport.awkTest("A power that fits in 64 bits prints as an integer")
 				.script("BEGIN { print 2 ^ 62 }")
 				.expectLines("4611686018427387904")
 				.runAndAssert();

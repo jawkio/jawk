@@ -23,6 +23,7 @@ package io.jawk.intermediate;
  */
 
 import java.io.Serializable;
+import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
@@ -232,6 +233,35 @@ public abstract class Tuple implements Serializable {
 		 * @return literal double value
 		 */
 		public double getValue() {
+			return value;
+		}
+
+		@Override
+		public String toString() {
+			return getOpcode().name() + ", " + value;
+		}
+	}
+
+	/**
+	 * Tuple for an integer literal too large for a long.
+	 */
+	public static final class PushBigIntegerTuple extends Tuple {
+		private static final long serialVersionUID = 1L;
+
+		/** Literal integer value pushed onto the operand stack. */
+		private final BigInteger value;
+
+		PushBigIntegerTuple(BigInteger value) {
+			super(Opcode.PUSH_BIG_INTEGER);
+			this.value = value;
+		}
+
+		/**
+		 * Returns the literal value.
+		 *
+		 * @return literal integer value
+		 */
+		public BigInteger getValue() {
 			return value;
 		}
 

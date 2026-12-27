@@ -45,7 +45,8 @@ import io.jawk.util.AwkSettings;
  * methods such as checkNumArgs() and toAwkString().
  * <p>
  * Methods annotated with {@link JawkFunction} receive plain Java values: an
- * input-derived numeric string is passed as its {@code String} text, and an
+ * input-derived numeric string is passed as its {@code String} text, a
+ * {@code BigDecimal} given by Java code as itself, and an
  * {@link io.jawk.ext.annotations.JawkAssocArray} parameter receives a live
  * {@link Map} view of the AWK array whose reads return plain values. Use
  * {@link io.jawk.ext.annotations.JawkRawValue} to receive the values exactly

@@ -37,8 +37,9 @@ import io.jawk.intermediate.UninitializedObject;
  * conversions ({@code %tY}), and generally faster formatting. In exchange,
  * the format string follows {@link java.util.Formatter} semantics, not POSIX
  * AWK: conversions must match the value's Java type. AWK numbers holding an
- * integral value reach {@code String.format} as {@link Long}, other numbers
- * as {@link Double}, and text as {@link String}, so {@code %d} requires an
+ * integral value reach {@code String.format} as {@link Long}, or as
+ * {@link java.math.BigInteger} beyond 64 bits, other numbers as {@link Double} (or
+ * {@link java.math.BigDecimal} when that is what they are), and text as {@link String}, so {@code %d} requires an
  * integral value and {@code %f} a floating-point one; a mismatch raises Java's
  * {@link java.util.IllegalFormatException}. Input-derived values are passed
  * as plain strings, and uninitialized variables as Java {@code null} (which

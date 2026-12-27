@@ -29,7 +29,8 @@ import java.lang.annotation.Target;
 
 /**
  * Marks an extension function parameter that receives Jawk's raw runtime
- * values instead of plain Java values.
+ * values instead of plain Java values, or an extension function whose
+ * {@link java.math.BigDecimal} result is a computed number.
  * <p>
  * By default, extension functions receive plain Java values: an
  * input-derived numeric string is passed as its {@code String} text, and an
@@ -49,7 +50,18 @@ import java.lang.annotation.Target;
  * The argument is evaluated like any other argument. To inspect untyped
  * variables without assigning them, use {@link JawkIntrospect}.
  * </p>
+ * <p>
+ * On the function itself, this marker only matters when the function returns a
+ * {@link java.math.BigDecimal}, such as {@code new BigDecimal("1.50")}:
+ * </p>
+ * <ul>
+ * <li>without the marker, the script receives it like a field of the input: it
+ * prints as {@code 1.50}, and {@code typeof()} reports {@code strnum}</li>
+ * <li>with the marker, the script receives it like the result of a computation:
+ * it prints as {@code 1.5}, and {@code typeof()} reports {@code number}</li>
+ * </ul>
  */
 @Retention(RetentionPolicy.RUNTIME)
-@Target(ElementType.PARAMETER)
+@Target(
+{ ElementType.PARAMETER, ElementType.METHOD })
 public @interface JawkRawValue {}

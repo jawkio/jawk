@@ -171,8 +171,8 @@ Jawk provides three built-in `AwkSink` implementations:
   `String.format(...)` instead of AWK's formatting rules, giving scripts access to Java-only
   conversions (`%,d` grouping, `%(d` negative parentheses, `%tY` date/time, etc.) and faster
   formatting. Conversions must match the value's Java type: AWK integral numbers arrive as
-  `Long`, other numbers as `Double`, and text as `String`, so `%d` requires an integral value
-  and `%f` a floating-point one.
+  `Long` (`BigInteger` beyond 64 bits), other numbers as `Double` (`BigDecimal` when computed from
+  one), and text as `String`, so `%d` requires an integral value and `%f` a floating-point one.
 
   ```java
   awk.script("BEGIN { printf \"%,d\\n\", 1234567 }")

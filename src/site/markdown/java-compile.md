@@ -68,7 +68,7 @@ field.getFieldIndex();       // 3: the host can read the third field itself
 | Method | Result |
 | --- | --- |
 | `isConstant()` | `true` when the value depends neither on the input nor on the variables: a string or number literal, or what constant folding reduces to one (`2 * 3`, `"a" "b"`) |
-| `getConstantValue()` | The value `eval()` returns for a constant expression (`String`, `Long` or `Double`). Throws `IllegalStateException` when the expression is not constant |
+| `getConstantValue()` | The value `eval()` returns for a constant expression (`String`, `Long`, `Double`, or `BigInteger` for an integer beyond 64 bits). Throws `IllegalStateException` when the expression is not constant |
 | `getFieldIndex()` | `n` when the expression is exactly `$n` with a constant `n` (`0` for `$0`), `-1` otherwise |
 
 - The constant value is the evaluated one, not the source text: `0.10` is `0.1`, `010` is `10`, and `1e3` is `1000`.

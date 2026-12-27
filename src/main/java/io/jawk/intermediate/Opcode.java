@@ -57,6 +57,14 @@ public enum Opcode {
 	 */
 	PUSH_DOUBLE,
 	/**
+	 * Pushes an integer constant too large for a long onto the operand stack.
+	 * <p>
+	 * Argument: the integer value<br/>
+	 * Stack before: ...<br/>
+	 * Stack after: x ...
+	 */
+	PUSH_BIG_INTEGER,
+	/**
 	 * Pushes a string constant onto the operand stack.
 	 * <p>
 	 * Argument: the string value<br/>

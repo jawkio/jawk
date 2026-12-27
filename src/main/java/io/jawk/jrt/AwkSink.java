@@ -278,6 +278,8 @@ public abstract class AwkSink {
 	 * Numeric values are rendered with {@code OFMT} (or as integers when they
 	 * hold an integral value). String values — including numeric strings that
 	 * originate from input — are printed verbatim, as required by POSIX.
+	 * A computed {@link java.math.BigDecimal} prints with all its digits when
+	 * {@code OFMT} is the default one.
 	 * </p>
 	 *
 	 * @param value operand to format
@@ -285,7 +287,7 @@ public abstract class AwkSink {
 	 * @return the textual representation AWK would print for this operand
 	 */
 	protected final String formatPrintArgument(Object value, String ofmt) {
-		return AwkPrintf.toAwkString(value, ofmt, locale);
+		return AwkPrintf.toPrintString(value, ofmt, locale);
 	}
 
 	/**

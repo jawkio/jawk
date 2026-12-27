@@ -88,8 +88,9 @@ public final class ListAssocArray extends HashAssocArray {
 	 * <p>
 	 * Lists and maps, at any depth, are copied into new AWK arrays; the caller's
 	 * containers are never modified. A {@link Boolean}, at any depth, becomes
-	 * the boolean-typed number 1 or 0, and a {@link BigDecimal} or a
-	 * {@link BigInteger} a numeric string that keeps its digits.
+	 * the boolean-typed number 1 or 0, a {@link BigDecimal} a numeric string that
+	 * keeps its digits, and a {@link BigInteger} an integer, which is a
+	 * {@link Long} when it fits.
 	 * </p>
 	 *
 	 * @param value value to normalize
@@ -141,10 +142,13 @@ public final class ListAssocArray extends HashAssocArray {
 			// AWK has no boolean: 1 or 0, typed as gawk's mkbool() values are
 			return new GawkBool((Boolean) value);
 		}
-		if (value instanceof BigDecimal || value instanceof BigInteger) {
-			// A double cannot hold these: the text, as a numeric string, keeps the
-			// digits. Java writes it with a period, whatever the locale of the run
-			return StrNum.ofJavaNumber((Number) value);
+		if (value instanceof BigDecimal) {
+			// A decimal number, which prints with the digits Java gives it. Java
+			// writes it with a period, whatever the locale of the run
+			return new StrNum((BigDecimal) value);
+		}
+		if (value instanceof BigInteger) {
+			return BigArithmetic.toLongIfFits((BigInteger) value);
 		}
 		return value;
 	}

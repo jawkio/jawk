@@ -38,38 +38,47 @@ public final class StrNum implements Serializable {
 
 	private static final long serialVersionUID = 1L;
 
+	/** The text is a number, which was not converted yet. */
+	private static final Object UNCONVERTED_NUMBER = new Object();
+
+	/** The text is not a number. */
+	private static final Object NOT_A_NUMBER = new Object();
+
+	/** The text, as it prints. */
 	private final String value;
+
+	/** The decimal separator of the text. */
 	private final char decimalSeparator;
-	// Whether Java wrote the text, for a number: its decimal separator is the
-	// period in every run, whatever the locale
-	private final boolean javaNumber;
-	// Parse caches, recomputed on demand after deserialization
-	private transient Boolean numeric;
-	private transient Double numericValue;
+
+	/** The number Java handed over, whose digits are the text, {@code null} for an input. */
+	private final BigDecimal javaNumber;
+
+	// What the text was found to be, null at first and after deserialization:
+	// the Number, or one of the markers above. One field, so that a value shared
+	// by two threads is either unknown or complete
+	private transient Object number;
 
 	StrNum(String value) {
 		this(value, '.');
 	}
 
 	StrNum(String value, char decimalSeparator) {
-		this(value, decimalSeparator, false);
-	}
-
-	private StrNum(String value, char decimalSeparator, boolean javaNumber) {
 		this.value = value == null ? "" : value;
 		this.decimalSeparator = decimalSeparator;
-		this.javaNumber = javaNumber;
+		this.javaNumber = null;
 	}
 
 	/**
-	 * Creates the numeric string of a Java number a double cannot hold, such as
-	 * a {@link BigDecimal}: its text, which keeps its digits.
+	 * Creates the numeric string of a decimal number handed over by Java: it
+	 * prints with the digits Java gives it ({@code 12.50}) and computes as the
+	 * decimal number it is.
 	 *
 	 * @param number number to represent
-	 * @return the numeric string
 	 */
-	static StrNum ofJavaNumber(Number number) {
-		return new StrNum(number.toString(), '.', true);
+	StrNum(BigDecimal number) {
+		this.value = number.toString();
+		this.decimalSeparator = '.';
+		this.javaNumber = number;
 	}
 
 	/**
@@ -77,10 +86,10 @@ public final class StrNum implements Serializable {
 	 * with a period as its decimal separator whatever the locale of the run: it
 	 * must not be converted again for another locale.
 	 *
-	 * @return {@code true} when created with {@link #ofJavaNumber(Number)}
+	 * @return {@code true} when created with {@link #StrNum(BigDecimal)}
 	 */
 	boolean isJavaNumber() {
-		return javaNumber;
+		return javaNumber != null;
 	}
 
 	/**
@@ -90,33 +99,74 @@ public final class StrNum implements Serializable {
 	 * @return {@code true} when the text is a valid AWK number
 	 */
 	public boolean isNumber() {
-		if (numeric == null) {
-			numeric = Boolean.valueOf(JRT.isParseableNumber(value, decimalSeparator));
+		Object known = number;
+		if (known == null) {
+			known = recognize();
+			number = known;
 		}
-		return numeric.booleanValue();
+		return known != NOT_A_NUMBER;
+	}
+
+	private Object recognize() {
+		if (javaNumber != null) {
+			return javaNumber;
+		}
+		// One pass is enough for most numbers of an input
+		Number small = JRT.parseSmallNumber(value, 0, value.length(), decimalSeparator);
+		if (small != null) {
+			return small;
+		}
+		return JRT.isParseableNumber(value, decimalSeparator) ? UNCONVERTED_NUMBER : NOT_A_NUMBER;
+	}
+
+	/**
+	 * Returns this scalar's number: exact for an integer, whatever its size, and
+	 * for a {@link BigDecimal} handed over by Java, a {@link Double} otherwise.
+	 *
+	 * @return the number, or {@code null} when {@link #isNumber()} is false
+	 */
+	Number numberValue() {
+		Object known = number;
+		return known instanceof Number ? (Number) known : convert();
+	}
+
+	private Number convert() {
+		if (!isNumber()) {
+			return null;
+		}
+		Object known = number;
+		if (known == UNCONVERTED_NUMBER) {
+			// Recognition ignores leading and trailing blanks, so parsing must
+			// strip them: the two move together.
+			String text = JRT.normalizeNumberForComparison(JRT.trimWhitespace(value), decimalSeparator);
+			known = text.length() == value.length() && decimalSeparator == '.' ?
+					// recognize() found that it is not a small number
+					JRT.parseLargeNumber(text, 0, text.length()) :
+					JRT.parseNumber(text, 0, text.length());
+			number = known;
+		}
+		return (Number) known;
 	}
 
 	/**
 	 * Returns this scalar's numeric value.
 	 *
-	 * @return the parsed numeric value
+	 * @return the parsed numeric value, {@code 0} when {@link #isNumber()} is
+	 *         false
 	 */
 	public double doubleValue() {
-		if (numericValue == null) {
-			numericValue = Double.valueOf(parseDoubleValue());
-		}
-		return numericValue.doubleValue();
+		Number known = numberValue();
+		return known == null ? 0 : known.doubleValue();
 	}
 
-	private double parseDoubleValue() {
-		// Recognition ignores leading and trailing blanks, so parsing must
-		// strip them: the two move together.
-		String normalizedValue = JRT.normalizeNumberForComparison(JRT.trimWhitespace(value), decimalSeparator);
-		try {
-			return Double.parseDouble(normalizedValue);
-		} catch (NumberFormatException nfe) {
-			return new BigDecimal(normalizedValue).doubleValue();
-		}
+	/**
+	 * Returns the Java value of this scalar: the {@link BigDecimal} that Java
+	 * handed over, or the text of an input.
+	 *
+	 * @return a {@link BigDecimal} or a {@link String}
+	 */
+	public Object toJavaValue() {
+		return javaNumber == null ? value : javaNumber;
 	}
 
 	@Override

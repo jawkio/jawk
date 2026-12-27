@@ -61,6 +61,9 @@ final class BigArithmetic {
 	/** Number of decimal digits that always fit in {@link #MAX_INTEGER_BITS}. */
 	static final int MAX_INTEGER_DIGITS = 315_652;
 
+	/** Longest text of an integer that may be exact: a sign, and octal digits of 3 bits. */
+	private static final int MAX_INTEGER_TEXT = MAX_INTEGER_BITS / 3 + 2;
+
 	/** Number of decimal digits below which algorithms that take the square of the time are the fastest. */
 	private static final int DIGITS_AT_ONCE = 1024;
 
@@ -129,7 +132,7 @@ final class BigArithmetic {
 	 * @return the integer, or a {@link Double} when it is too large to stay exact
 	 */
 	static Number parseInteger(String digits, int radix) {
-		if (digits.length() <= MAX_INTEGER_DIGITS) {
+		if (digits.length() <= MAX_INTEGER_TEXT) {
 			boolean negative = !digits.isEmpty() && digits.charAt(0) == '-';
 			BigInteger magnitude = parseDigits(digits, negative ? 1 : 0, radix);
 			return integerResult(negative ? magnitude.negate() : magnitude);
@@ -495,7 +498,9 @@ final class BigArithmetic {
 			BigDecimal y = decimalOf(b);
 			if (x != null && y != null && (y.signum() >= 0 || x.signum() != 0)) {
 				long exponent = toLong(y);
-				if (Math.abs(exponent) <= MAX_DECIMAL_EXPONENT && BigDecimal.valueOf(exponent).compareTo(y) == 0) {
+				if (exponent >= -MAX_DECIMAL_EXPONENT
+						&& exponent <= MAX_DECIMAL_EXPONENT
+						&& BigDecimal.valueOf(exponent).compareTo(y) == 0) {
 					try {
 						if (x.scale() <= 0 && exponent >= 0 && integerDigits(x) * exponent <= MAX_INTEGER_DIGITS) {
 							return x.pow((int) exponent);

@@ -312,6 +312,34 @@ public class BigArithmeticTest {
 	}
 
 	@Test
+	public void textsConvertUpToTheSizeLimit() {
+		char[] zeros = new char[400_000];
+		Arrays.fill(zeros, '0');
+		String text = new String(zeros);
+		// The largest integers have 1,048,576 bits, whatever the radix
+		int[] bits = { 3, 4 };
+		for (int bitsPerDigit : bits) {
+			int radix = 1 << bitsPerDigit;
+			int length = (BigArithmetic.MAX_INTEGER_BITS - 1) / bitsPerDigit;
+			BigInteger power = BigInteger.ONE.shiftLeft(length * bitsPerDigit);
+			assertEquals(power, JRT.parseInteger("1" + text.substring(0, length), radix));
+			assertEquals(power.negate(), JRT.parseInteger("-1" + text.substring(0, length), radix));
+			assertEquals(Double.POSITIVE_INFINITY, JRT.parseInteger("1" + text.substring(0, length + 1), radix));
+		}
+		assertEquals(BigInteger.TEN.pow(315_652), JRT.toNumber("1" + text.substring(0, 315_652)));
+		assertEquals(Double.POSITIVE_INFINITY, JRT.toNumber("1" + text.substring(0, 315_653)));
+		assertEquals(Double.NEGATIVE_INFINITY, JRT.toNumber("-1" + text.substring(0, 315_653)));
+	}
+
+	@Test
+	public void extremeExponentsGiveTheDoubles() {
+		assertEquals(0.0, JRT.pow(decimal("2"), Long.MIN_VALUE));
+		assertEquals(Double.POSITIVE_INFINITY, JRT.pow(decimal("2"), Long.MAX_VALUE));
+		assertEquals(Double.POSITIVE_INFINITY, JRT.pow(decimal("0.5"), Long.MIN_VALUE));
+		assertEquals(0.0, JRT.pow(decimal("2"), integer("-100000000000000000000")));
+	}
+
+	@Test
 	public void quotientsAreNotRoundedToAnInteger() {
 		// The nearest double is 1000000000
 		assertEquals(Math.nextDown(1e9), JRT.divide(999999999999999999L, 1000000000L));

@@ -95,7 +95,7 @@ awk.eval("price * 3 == 59.7"); // 1
 ```
 
 - A `BigInteger` is an integer like any other in AWK: [integers are exact](compatibility.html#integer-arithmetic), whatever their size. `typeof()` reports `number`.
-- A `BigDecimal` computes in decimal, and so does everything computed from it. Another operand is converted to decimal: the double `0.1` counts as `0.1`. A result has 34 significant digits, or as many as the longest operand, rounded half even. It prints with all its digits and without trailing zeros, whatever `OFMT` and `CONVFMT` are.
+- A `BigDecimal` computes in decimal, and so does everything computed from it. Another operand is converted to decimal: the double `0.1` counts as `0.1`. A result has 34 significant digits, or as many as the longest operand, rounded half even. It prints with all its digits and without trailing zeros, unless `OFMT` is changed from its default, `%.6g`: with `OFMT = "%.2f"`, `print price / 3` prints `6.63`. Its conversion to a string (`x ""`) always keeps all its digits, whatever `CONVFMT` is.
 - A `BigDecimal` that is not computed prints exactly as Java gave it (`12.50`), with a period in any locale. It is a numeric string, like a field read from the input: `typeof()` reports `strnum`.
 - `sqrt()`, `exp()`, `log()`, `sin()`, `cos()`, `atan2()` and a fractional or huge exponent of `^` compute in double.
 - Decimal numbers in the program text and in text input are doubles. So are the fields of an `InputSource`, which are text. To compute in decimal, give the values as `BigDecimal`.

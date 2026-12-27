@@ -205,6 +205,26 @@ public final class AwkPrintf {
 		return numberToAwkString(((Number) value).doubleValue(), conversionFormat, locale);
 	}
 
+	/**
+	 * Converts a value to the text that {@code print} writes: its string value,
+	 * except for a {@link BigDecimal}, which follows an {@code OFMT} that is not
+	 * the default one. With the default one, it keeps all its digits.
+	 *
+	 * @param value value to print
+	 * @param ofmt output format ({@code OFMT})
+	 * @param locale locale used for numeric formatting
+	 * @return the text to print
+	 */
+	static String toPrintString(Object value, String ofmt, Locale locale) {
+		if (value instanceof BigDecimal
+				&& ofmt != null
+				&& !DEFAULT_CONVFMT.equals(ofmt)
+				&& !BigArithmetic.isIntegral((BigDecimal) value)) {
+			return sprintf(locale, DEFAULT_CONVFMT, ofmt, value);
+		}
+		return toAwkString(value, ofmt, locale);
+	}
+
 	private static String numberToAwkString(final double number, final String conversionFormat, final Locale locale) {
 		if (Double.isNaN(number)) {
 			return "nan";

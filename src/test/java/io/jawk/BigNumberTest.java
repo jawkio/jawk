@@ -216,6 +216,33 @@ public class BigNumberTest {
 	}
 
 	@Test
+	public void computedDecimalsFollowTheOfmtOfTheScript() throws Exception {
+		AwkTestSupport.awkTest("OFMT applies to a computed BigDecimal once the script changes it")
+				.script(
+						"BEGIN { old = OFMT; q = n / 3; print q; OFMT = \"%.15g\"; print q, -q, q * 3, n * 1, n * 2, d, d * 1, 1 / 4;"
+								+ " print q > \"/dev/stdout\"; OFMT = \"%.2f\"; print q, n * 2, d, d * 1; print q \"\"; OFMT = old; print q }")
+				.preassign("n", new BigDecimal("212.00"))
+				.preassign("d", new BigDecimal("0.12345678901234567890"))
+				.expectLines(
+						"70.66666666666666666666666666666667",
+						"70.6666666666667 -70.6666666666667 212 212 424 0.12345678901234567890 0.123456789012346 0.25",
+						"70.6666666666667",
+						"70.67 424 0.12345678901234567890 0.12",
+						"70.66666666666666666666666666666667",
+						"70.66666666666666666666666666666667")
+				.runAndAssert();
+		AwkSettings settings = new AwkSettings();
+		settings.setLocale(Locale.FRANCE);
+		AwkTestSupport.awkTest("OFMT set from outside applies too, with the separator of the locale")
+				.script("BEGIN { print n / 3 }")
+				.withAwk(new Awk(settings))
+				.preassign("OFMT", "%.3f")
+				.preassign("n", new BigDecimal("212"))
+				.expectLines("70,667")
+				.runAndAssert();
+	}
+
+	@Test
 	public void computedDecimalsAreNumbersWhereverTheyGo() throws Exception {
 		AwkTestSupport.awkTest("A special variable takes the text of a computed number, and that of a Java number")
 				.script(

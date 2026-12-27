@@ -46,7 +46,8 @@ released version automatically via .github/scripts/stamp-behavior-changes.sh.
 - A `java.math.BigDecimal` given by Java code now computes in decimal, not in doubles, and so does
   everything computed from it: with `price` set to `new BigDecimal("0.10")`, `print price * 3` prints
   `0.3`, `price * 3 == 0.3` is true, and `eval("price * 3")` returns the `BigDecimal` `0.30`. The
-  results keep 34 significant digits, or as many as the longest operand. Decimal numbers in the
+  results keep 34 significant digits, or as many as the longest operand. `print` writes them all,
+  unless the script changes `OFMT` from its default, `%.6g`. Decimal numbers in the
   program text and in the input are doubles, as before
   ([#658](https://github.com/jawkio/jawk/issues/658)).
 - A global that a run only reads, and never assigns, is no longer part of the persistent memory

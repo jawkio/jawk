@@ -296,6 +296,10 @@ public class AwkDecimalTest {
 		assertEquals(new AwkDecimal(298023223876953125L, 18), JRT.pow("3.3554432", -1L));
 		assertEquals(new AwkDecimal(-3814697265625L, 18), JRT.pow(-262144L, -1L));
 		assertEquals(1 / 3.3554433, JRT.pow("3.3554433", -1L));
+		assertEquals(Math.pow(3e-18, -1), JRT.pow("0.000000000000000003", -1L));
+		assertEquals(Math.pow(3e-18, -2), JRT.pow("0.000000000000000003", -2L));
+		assertEquals(500000000000000000L, JRT.pow("0.000000000000000002", -1L));
+		assertEquals(BigInteger.TEN.pow(36), JRT.pow("0.000000000000000001", -2L));
 		assertEquals(10000000000000000L, JRT.pow("0.0001", -4L));
 		assertEquals(new BigInteger("100000000000000000000"), JRT.pow("0.00001", -4L));
 		assertEquals(new BigInteger("9223372036854775808"), JRT.negate(new AwkDecimal(Long.MIN_VALUE, 0)));
@@ -371,6 +375,38 @@ public class AwkDecimalTest {
 		assertEquals(new AwkDecimal(1, 0), AwkDecimal.pow(new AwkDecimal(0, 0), 0));
 		assertEquals(4L, AwkDecimal.pow(new AwkDecimal(5, 1), -2));
 		assertEquals(new AwkDecimal(59604644775390625L, 16), AwkDecimal.pow(new AwkDecimal(8, 1), -8));
+	}
+
+	@Test
+	public void negativePowersAreExactWhenTheyFit() {
+		int exactPowers = 0;
+		for (int i = 0; i < ROUNDS / 4; i++) {
+			Number base = randomNumber();
+			if (i % 4 != 0) {
+				// Only the powers of 2 and 5 have an inverse with a finite number of decimals
+				long unscaled = (1L << random.nextInt(20)) * BigInteger.valueOf(5).pow(random.nextInt(18)).longValue();
+				base = new AwkDecimal(random.nextBoolean() ? unscaled : -unscaled, random.nextInt(19));
+			}
+			if (base instanceof Double || exact(base).signum() == 0) {
+				continue;
+			}
+			int exponent = 1 + random.nextInt(3);
+			BigDecimal expected;
+			try {
+				expected = BigDecimal.ONE.divide(exact(base).pow(exponent)).stripTrailingZeros();
+			} catch (ArithmeticException endless) {
+				expected = null;
+			}
+			Number actual = AwkDecimal.pow(base, -exponent);
+			String operation = base + " ^ -" + exponent;
+			if (expected != null && (expected.scale() <= 0 || fits(expected))) {
+				assertEquals(operation, 0, expected.compareTo(exactResult(actual)));
+				exactPowers++;
+			} else {
+				assertNull(operation, actual);
+			}
+		}
+		assertTrue("exact powers: " + exactPowers, exactPowers > ROUNDS / 40);
 	}
 
 	@Test

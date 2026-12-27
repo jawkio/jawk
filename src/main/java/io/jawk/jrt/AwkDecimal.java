@@ -650,8 +650,12 @@ public final class AwkDecimal extends Number implements Comparable<AwkDecimal> {
 	/** Returns the inverse of a number, {@code null} when it is not exact. */
 	private static Number inverse(Number number) {
 		Number inverse = divide(Long.valueOf(1), number);
-		if (!(inverse instanceof Double)) {
+		if (inverse instanceof AwkDecimal) {
 			return inverse;
+		}
+		if (!(inverse instanceof Double)) {
+			// An integer may only be the integer part
+			return POWERS[scaleOf(number)] % unscaledOf(number) == 0 ? inverse : null;
 		}
 		// A quotient has 15 digits at most, but a power as many as fit
 		BigInteger[] digits = BigInteger.TEN.pow(MAX_SCALE + scaleOf(number)).divideAndRemainder(digitsOf(number));

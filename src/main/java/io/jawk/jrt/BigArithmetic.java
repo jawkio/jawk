@@ -70,6 +70,9 @@ final class BigArithmetic {
 	/** 2^53: a double holds every integer up to this one. */
 	private static final double TWO_POW_53 = 9007199254740992.0;
 
+	/** Significant bits of a double. */
+	private static final int DOUBLE_BITS = 53;
+
 	/** Largest exponent {@link BigDecimal#pow(int, MathContext)} takes. */
 	private static final int MAX_DECIMAL_EXPONENT = 999_999_999;
 
@@ -117,7 +120,9 @@ final class BigArithmetic {
 	}
 
 	/**
-	 * Parses the digits of an integer.
+	 * Parses the digits of an integer, as {@link BigInteger#BigInteger(String, int)}
+	 * does, but within the size limit of integers, and in a time that stays short
+	 * for a text of 100,000 digits.
 	 *
 	 * @param digits digits, with an optional leading minus sign
 	 * @param radix 8, 10 or 16
@@ -324,7 +329,8 @@ final class BigArithmetic {
 	/**
 	 * Divides two numbers, at least one of which is big, or two integers whose
 	 * quotient does not fit in 64 bits. The quotient of two integers is an integer
-	 * when there is no remainder, and a double otherwise.
+	 * when there is no remainder or from 2^53, and a double otherwise. Its integer
+	 * part is exact.
 	 *
 	 * @param a dividend
 	 * @param b divisor
@@ -348,7 +354,12 @@ final class BigArithmetic {
 		long integerPart = areIntegers(x, y) ? integerDigits(x) : Math.min(x.precision(), integerDigits(x));
 		int digits = (int) Math.max(integerPart + QUOTIENT_GUARD_DIGITS, Math.max(x.precision(), y.precision()));
 		try {
-			return divide(x, y, decimalContext(digits));
+			MathContext context = decimalContext(digits);
+			BigDecimal quotient = divide(x, y, context);
+			// int() gives the exact integer part: a quotient is not rounded up to the next one
+			boolean roundedUp = stripFractionZeros(quotient).scale() <= 0
+					&& quotient.multiply(y).abs().compareTo(x.abs()) > 0;
+			return roundedUp ? divide(x, y, new MathContext(context.getPrecision(), RoundingMode.DOWN)) : quotient;
 		} catch (ArithmeticException outOfRange) {
 			return a.doubleValue() / b.doubleValue();
 		}
@@ -356,19 +367,42 @@ final class BigArithmetic {
 
 	private static Number divideIntegers(BigInteger dividend, BigInteger divisor) {
 		BigInteger[] quotientAndRemainder = dividend.divideAndRemainder(divisor);
-		if (quotientAndRemainder[1].signum() == 0) {
+		if (quotientAndRemainder[1].signum() == 0 || quotientAndRemainder[0].bitLength() > DOUBLE_BITS) {
 			return integerResult(quotientAndRemainder[0]);
 		}
 		double quotient = roundedQuotient(dividend.abs(), divisor.abs());
-		return Double.valueOf(dividend.signum() == divisor.signum() ? quotient : -quotient);
+		return withIntegerPart(
+				dividend.signum() == divisor.signum() ? quotient : -quotient,
+				quotientAndRemainder[0].longValue());
 	}
 
-	/** Returns the double that is the closest to the quotient of two positive integers. */
+	/**
+	 * Returns the quotient of two integers which has a remainder: a double with
+	 * the exact integer part, or this integer part from 2^53, where a double has no
+	 * fractional part.
+	 *
+	 * @param quotient the quotient, that rounding may have moved to another integer
+	 * @param integerPart the exact quotient, truncated toward zero
+	 * @return the quotient, whose truncation toward zero is {@code integerPart}
+	 */
+	static Number withIntegerPart(double quotient, long integerPart) {
+		if (integerPart >= TWO_POW_53 || integerPart <= -TWO_POW_53) {
+			return integerPart;
+		}
+		long rounded = (long) quotient;
+		if (rounded == integerPart) {
+			return quotient;
+		}
+		return Math.abs(rounded) < Math.abs(integerPart) ?
+				(double) integerPart :
+				Math.nextAfter(integerPart + Math.signum(quotient), 0.0);
+	}
+
+	/** Returns the double that is the closest to the quotient, below 2^54, of two positive integers. */
 	private static double roundedQuotient(BigInteger dividend, BigInteger divisor) {
 		// The integer part of quotient * 2^shift has 62 or 63 bits
 		int shift = QUOTIENT_BITS - dividend.bitLength() + divisor.bitLength();
-		BigInteger[] quotientAndRemainder = dividend.shiftLeft(Math.max(shift, 0))
-				.divideAndRemainder(divisor.shiftLeft(Math.max(-shift, 0)));
+		BigInteger[] quotientAndRemainder = dividend.shiftLeft(shift).divideAndRemainder(divisor);
 		// The last bit tells that the quotient is above a number halfway between two doubles
 		long bits = quotientAndRemainder[0].longValue() | (quotientAndRemainder[1].signum() == 0 ? 0 : 1);
 		if (shift < MIN_SUBNORMAL_SHIFT) {
@@ -378,39 +412,6 @@ final class BigArithmetic {
 		return shift > MAX_SUBNORMAL_SHIFT ?
 				0.0 :
 				new BigDecimal(bits).divide(new BigDecimal(BigInteger.ONE.shiftLeft(shift))).doubleValue();
-	}
-
-	/**
-	 * Computes the integer part of a quotient, exactly.
-	 *
-	 * @param a dividend
-	 * @param b divisor
-	 * @return the quotient truncated toward zero, or {@code null} when an operand
-	 *         is not exact, the divisor is zero, or the quotient is too large
-	 */
-	static Number divideToInteger(Number a, Number b) {
-		if (!(a instanceof BigDecimal) && !(b instanceof BigDecimal)) {
-			BigInteger x = integerOf(a);
-			BigInteger y = integerOf(b);
-			return x == null || y == null || y.signum() == 0 ? null : integerResult(x.divide(y));
-		}
-		BigDecimal x = decimalOf(a);
-		BigDecimal y = decimalOf(b);
-		if (x == null || y == null || y.signum() == 0) {
-			return null;
-		}
-		if (x.abs().compareTo(y.abs()) < 0) {
-			return BigDecimal.ZERO;
-		}
-		if (integerDigits(x) - integerDigits(y) >= MAX_INTEGER_DIGITS) {
-			return null;
-		}
-		int scale = Math.max(x.scale(), y.scale());
-		try {
-			return new BigDecimal(x.setScale(scale).unscaledValue().divide(y.setScale(scale).unscaledValue()));
-		} catch (ArithmeticException outOfRange) {
-			return null;
-		}
 	}
 
 	/**
@@ -663,7 +664,8 @@ final class BigArithmetic {
 	}
 
 	/**
-	 * Orders two numbers of any type by their exact value. Unlike the relational
+	 * Orders two numbers of any type by their exact value: the JDK only compares
+	 * numbers of the same type. Unlike the relational
 	 * operators, which convert an integer to a double to compare it with one, the
 	 * order is total, as sorting requires. NaN comes last.
 	 *
@@ -795,6 +797,9 @@ final class BigArithmetic {
 	/**
 	 * Returns the text of a number: an integral value without a fractional part,
 	 * as any number of AWK, and all the significant digits of another one.
+	 * {@link BigDecimal#toPlainString()} would keep the zeros of {@code 1.50}, which
+	 * AWK prints as {@code 1.5}, and write the billion zeros of
+	 * {@code new BigDecimal("1E+1000000000")}.
 	 *
 	 * @param decimal number to convert
 	 * @return its text, with a period as decimal separator

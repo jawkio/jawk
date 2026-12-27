@@ -211,8 +211,10 @@ Jawk differs from `gawk -M` as follows:
   `PREC` nor `ROUNDMODE`. Decimal arithmetic is available to the values that Java code gives as
   `BigDecimal` (see [Variables and Arguments](java-variables.html#big-numbers)).
 - An operation between an integer and a double is computed in double.
-- A division that does not come out even is a double, but the expression `int(a / b)` is always
-  exact. With `q = a / b`, `q` is a double already, and `int(q)` cannot restore its lost digits.
+- A division of integers that does not come out even is a double below 2^53, and an integer,
+  truncated toward zero, from there: a double has no fractional part anymore. Its integer part is
+  always exact, so `int(a / b)` is too, and `a - int(a / b) * b` is `a % b`. `gawk -M` rounds the
+  quotient to 53 bits, unless `PREC` is larger.
 - `sqrt()` of the square of an integer is exact. The other math functions compute in double.
 - Integers are limited to 1,048,576 bits (315,652 digits). A larger result is a double, that is
   `inf`, so that a number growing by mistake does not exhaust the memory.

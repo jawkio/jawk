@@ -1297,8 +1297,10 @@ public class JRT {
 	/**
 	 * Divides two AWK scalars. The quotient of two integers is an exact integer
 	 * when there is no remainder: a {@link Long}, or a {@link BigInteger} when it
-	 * does not fit. Otherwise it is a double, as any other quotient, and
-	 * {@link #divideToInteger(Object, Object)} gives its exact integer part.
+	 * does not fit. Otherwise it is a double, as any other quotient, but its
+	 * integer part is always the exact one: the double is never rounded up to the
+	 * next integer, and a quotient from 2^53, where a double has no fractional part,
+	 * is an integer truncated toward zero.
 	 * A quotient with a {@link BigDecimal} is a {@link BigDecimal}.
 	 *
 	 * @param o1 the dividend
@@ -1329,7 +1331,11 @@ public class JRT {
 			// divide() already looked for a remainder, but not that of two texts
 			boolean fraction = l2 == 0 || n1 == o1 && n2 == o2 && l2 != -1 || l1 % l2 != 0;
 			if (fraction) {
-				return n1.doubleValue() / n2.doubleValue();
+				double quotient = (double) l1 / (double) l2;
+				// Only a dividend from 2^53 may give a quotient rounded to another integer
+				return l2 == 0 || l1 > -TWO_POW_53 && l1 < TWO_POW_53 ?
+						(Object) quotient :
+						BigArithmetic.withIntegerPart(quotient, l1 / l2);
 			}
 			return l1 == Long.MIN_VALUE && l2 == -1 ? BigArithmetic.divide(n1, n2) : (Object) (l1 / l2);
 		}
@@ -1438,36 +1444,6 @@ public class JRT {
 			return BigArithmetic.negate(number);
 		}
 		return -number.doubleValue();
-	}
-
-	/**
-	 * Divides two AWK scalars, and truncates the quotient toward zero, as
-	 * {@code int(o1 / o2)} does. The integer part of the quotient of two integers,
-	 * or of two decimal numbers, is exact, whatever its size:
-	 * {@code o1 - int(o1 / o2) * o2} is {@code o1 % o2}.
-	 *
-	 * @param o1 the dividend
-	 * @param o2 the divisor
-	 * @return {@code int(o1 / o2)} as a canonical AWK scalar
-	 */
-	public static Object divideToInteger(Object o1, Object o2) {
-		if (isExactIntegral(o1) && isExactIntegral(o2)) {
-			long divisor = ((Number) o2).longValue();
-			// Long.MIN_VALUE / -1 does not fit
-			if (divisor != 0 && divisor != -1) {
-				return ((Number) o1).longValue() / divisor;
-			}
-		}
-		return divideNumbersToInteger(o1, o2);
-	}
-
-	/** Divides two scalars to an integer, but for two integers with a 64-bit quotient. */
-	private static Object divideNumbersToInteger(Object o1, Object o2) {
-		Number n1 = toNumber(o1);
-		Number n2 = toNumber(o2);
-		boolean integers = isExactIntegral(n1) && isExactIntegral(n2);
-		Number quotient = integers || isAnyBig(n1, n2) ? BigArithmetic.divideToInteger(n1, n2) : null;
-		return quotient == null ? truncate(divide(n1, n2)) : quotient;
 	}
 
 	/**

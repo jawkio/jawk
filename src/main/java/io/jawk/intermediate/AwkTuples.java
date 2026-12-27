@@ -784,14 +784,6 @@ public class AwkTuples implements Serializable {
 	}
 
 	/**
-	 * Divides the top two elements of the stack, and keeps the integer part of
-	 * the exact quotient: {@code int(x1 / x2)}.
-	 */
-	public void divideToInteger() {
-		queue.add(new Tuple.NoOperandTuple(Opcode.DIVIDE_TO_INTEGER));
-	}
-
-	/**
 	 * <p>
 	 * sqrt.
 	 * </p>

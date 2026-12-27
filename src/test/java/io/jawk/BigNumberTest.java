@@ -135,30 +135,31 @@ public class BigNumberTest {
 						"422550200076076467165567735125 422550200076076467165567735125")
 				.runAndAssert();
 		AwkTestSupport.awkTest("int(a / b) and a % b agree next to a multiple")
-				.script("{ q = int($1 / $2); print q, $1 - q * $2, $1 % $2 }")
+				.script("{ q = $1 / $2; q = int(q); print q, $1 - q * $2, $1 % $2, int($1 / $2), int(1 + $1 / $2) - 1 }")
 				.stdin("2946959183520392373 686142404\n2102433049559646863 700811016519882288\n")
-				.expectLines("4294967293 1 1", "2 700811016519882287 700811016519882287")
+				.expectLines("4294967293 1 1 4294967293 4294967293", "2 700811016519882287 700811016519882287 2 2")
 				.runAndAssert();
 	}
 
 	@Test
-	public void quotientsOfIntegersAreDoubles() throws Exception {
-		AwkTestSupport.awkTest("Only int(a / b) sees the exact integer part of a quotient")
+	public void quotientsHaveAnExactIntegerPart() throws Exception {
+		AwkTestSupport.awkTest("int() gives the same integer whatever the expression around the quotient")
 				.script(
 						"BEGIN { OFMT = \"%.2f\"; t = int(1766700000123456789 / 10); print t, t / 1e8, 176670000012345678 / 1e8;"
-								+ " x = 10 ^ 17 / 7; print x, typeof(x), int(x), int(10 ^ 17 / 7), int((10 ^ 17) / 7 + 0); a[x] = 1; for (k in a) print k;"
+								+ " x = 10 ^ 17 / 7; print x, typeof(x), int(x), int(10 ^ 17 / 7), int(1 + 10 ^ 17 / 7); a[x] = 1; for (k in a) print k;"
 								+ " y = int(10 ^ 30 / 7); print (sqrt(y * y) == y), y * 0.1 }")
 				.withExtensions(new GawkExtension())
 				.expectLines(
 						"176670000012345678 1766700000.12 1766700000.12",
-						"14285714285714286 number 14285714285714286 14285714285714285 14285714285714286",
-						"14285714285714286",
+						"14285714285714285 number 14285714285714285 14285714285714285 14285714285714286",
+						"14285714285714285",
 						"1 14285714285714287003619557376")
 				.runAndAssert();
 		Awk awk = new Awk();
-		assertEquals(14285714285714286L, awk.eval("10 ^ 17 / 7"));
-		assertEquals(4611686018427387904L, awk.compileExpression("9223372036854775807 / 2").getConstantValue());
-		assertEquals(Double.valueOf(Math.pow(2, 70) / 3), awk.eval("2 ^ 70 / 3"));
+		assertEquals(14285714285714285L, awk.eval("10 ^ 17 / 7"));
+		assertEquals(4611686018427387903L, awk.compileExpression("9223372036854775807 / 2").getConstantValue());
+		assertEquals(new BigInteger("393530540239137101141"), awk.eval("2 ^ 70 / 3"));
+		assertEquals(Double.valueOf(1000000 / 3.0), awk.eval("10 ^ 6 / 3"));
 	}
 
 	@Test

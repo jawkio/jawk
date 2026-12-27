@@ -49,7 +49,8 @@ released version automatically via .github/scripts/stamp-behavior-changes.sh.
 - A `java.math.BigDecimal` given by Java code now computes in decimal, not in doubles, and so does
   everything computed from it: with `price` set to `new BigDecimal("0.10")`, `print price * 3` prints
   `0.3`, `price * 3 == 0.3` is true, and `eval("price * 3")` returns the `BigDecimal` `0.30`. The
-  results keep 34 significant digits, or as many as the longest operand
+  results keep 34 significant digits, or as many as the longest operand. `print` writes them all,
+  unless the script changes `OFMT` from its default, `%.6g`
   ([#658](https://github.com/jawkio/jawk/issues/658)).
 - Decimal numbers are now exact, in the program text, in the input and in what is computed from
   them, as long as their digits fit in 64 bits: `0.1 + 0.2 == 0.3` is true, and `5.5 % 0.1` is `0`.

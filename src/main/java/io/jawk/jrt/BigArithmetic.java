@@ -886,6 +886,11 @@ final class BigArithmetic {
 		return zeros == 0 ? decimal : decimal.setScale(decimal.scale() - zeros);
 	}
 
+	/** Returns whether a number has no fractional part. */
+	static boolean isIntegral(BigDecimal decimal) {
+		return stripFractionZeros(decimal).scale() <= 0;
+	}
+
 	/**
 	 * Returns the text of a number: an integral value without a fractional part,
 	 * as any number of AWK, and all the significant digits of another one.

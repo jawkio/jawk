@@ -351,6 +351,8 @@ public abstract class AwkSink {
 	 * A {@link Double} counts as the decimal number that it prints as, unless it is
 	 * the object that the script gave to this sink for a number that is not a
 	 * decimal one, such as {@code sqrt(2)}.
+	 * A computed {@link java.math.BigDecimal} prints with all its digits when
+	 * {@code OFMT} is the default one.
 	 * </p>
 	 *
 	 * @param value operand to format
@@ -358,7 +360,7 @@ public abstract class AwkSink {
 	 * @return the textual representation AWK would print for this operand
 	 */
 	protected final String formatPrintArgument(Object value, String ofmt) {
-		return AwkPrintf.toAwkString(toScriptNumber(value), ofmt, locale);
+		return AwkPrintf.toPrintString(toScriptNumber(value), ofmt, locale);
 	}
 
 	/**

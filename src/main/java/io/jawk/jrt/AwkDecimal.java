@@ -731,10 +731,14 @@ public final class AwkDecimal extends Number implements Comparable<AwkDecimal> {
 		return BigDecimal.valueOf(unscaled, scale);
 	}
 
-	/** {@inheritDoc} */
+	/**
+	 * Returns the integer part of this number, or the closest {@code int} when it
+	 * does not fit, as {@link Double#intValue()} does.
+	 */
 	@Override
 	public int intValue() {
-		return (int) doubleValue();
+		// The closest double may be the next integer
+		return (int) Math.max(Integer.MIN_VALUE, Math.min(Integer.MAX_VALUE, longValue()));
 	}
 
 	/**

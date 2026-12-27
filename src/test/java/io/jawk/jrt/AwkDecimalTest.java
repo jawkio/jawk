@@ -419,6 +419,10 @@ public class AwkDecimalTest {
 			assertEquals(Double.parseDouble(decimal.toString()), decimal.doubleValue(), 0.0);
 		}
 		assertEquals(-2, new AwkDecimal(-29, 1).intValue());
+		assertEquals(1, new AwkDecimal(199999999999999999L, 17).intValue());
+		assertEquals(-1, new AwkDecimal(-199999999999999999L, 17).intValue());
+		assertEquals(Integer.MAX_VALUE, new AwkDecimal(Long.MAX_VALUE, 1).intValue());
+		assertEquals(Integer.MIN_VALUE, new AwkDecimal(Long.MIN_VALUE, 1).intValue());
 		assertEquals(2.5f, new AwkDecimal(25, 1).floatValue(), 0f);
 		assertEquals("0.001", new AwkDecimal(10, 4).toString());
 		assertEquals("1000", new AwkDecimal(10000, 1).toString());

@@ -176,7 +176,11 @@ public class JRT {
 			if (index < 0 || index >= size()) {
 				throw new IndexOutOfBoundsException("Field index " + index + ", NF " + size());
 			}
-			return toJavaNumber(jrtGetInputField(index + 1L));
+			Object field = jrtGetInputField(index + 1L);
+			if (field instanceof Double) {
+				awkSink.noteScriptValues(field);
+			}
+			return toJavaNumber(field);
 		}
 
 		@Override
@@ -1958,29 +1962,12 @@ public class JRT {
 		return value instanceof Double ? AwkDecimal.fromDouble((Double) value) : value;
 	}
 
-	/**
-	 * Converts the {@link Double}s among the values that Java code gives, as
-	 * {@link #fromJavaNumber(Object)} does.
-	 *
-	 * @param values values, left as they are
-	 * @return the converted values, in the same array when there is no Double
-	 */
-	static Object[] fromJavaNumbers(Object[] values) {
-		Object[] converted = values;
-		for (int i = 0; i < values.length; i++) {
-			if (values[i] instanceof Double) {
-				converted = converted == values ? values.clone() : converted;
-				converted[i] = fromJavaNumber(values[i]);
-			}
-		}
-		return converted;
-	}
-
 	/** Returns the values that a sink expects: only those of Jawk print decimal numbers. */
 	private static Object[] sinkValues(AwkSink sink, Object[] values) {
 		if (values == null || sink.printsDecimals()) {
 			return values;
 		}
+		sink.noteScriptValues(values);
 		Object[] converted = values;
 		for (int i = 0; i < values.length; i++) {
 			if (values[i] instanceof AwkDecimal) {
@@ -3928,6 +3915,9 @@ public class JRT {
 	 */
 	public void printRecordDefault() throws IOException {
 		Object record = jrtGetInputField(0);
+		if (record instanceof Double) {
+			awkSink.noteScriptValues(record);
+		}
 		awkSink.printRecord(ofs, ors, ofmt, recordFieldsView, awkSink.printsDecimals() ? record : toJavaNumber(record));
 	}
 

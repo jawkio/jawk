@@ -245,6 +245,49 @@ public class DecimalNumberTest {
 		assertEquals("0.2 2.68|0.2 2.68|0.2|7|0.10000000000000001|", results.toString());
 	}
 
+	/** A sink of the host application, which writes as those of Jawk do. */
+	private static class TextSink extends AwkSink {
+
+		protected final StringBuilder text = new StringBuilder();
+
+		@Override
+		public void print(String ofs, String ors, String ofmt, Object... values) {
+			for (int i = 0; i < values.length; i++) {
+				text.append(i == 0 ? "" : ofs).append(formatPrintArgument(values[i], ofmt));
+			}
+			text.append(ors);
+		}
+
+		@Override
+		public void printf(String ofs, String ors, String ofmt, String convfmt, String format, Object... values) {
+			text.append(sprintf(convfmt, format, values));
+		}
+	}
+
+	@Test
+	public void sinksTellDoublesFromDecimals() throws Exception {
+		String script = "BEGIN { printf \"%.17f %.1f %.1f %s\\n\", sqrt(0.01), sqrt(0.0225), 0.15, 1 / 3; OFMT = \"%.17f\";"
+				+ " print sqrt(0.01), 0.1, 1 / 3; $0 = sqrt(0.01); print; print $0; $0 = 0.1; print; print $0 }";
+		TextSink sink = new TextSink();
+		new Awk().script(script).execute(sink);
+		assertEquals(new Awk().script(script).execute(), sink.text.toString());
+		assertTrue(
+				sink.text.toString(),
+				sink.text.toString()
+						.startsWith("0.10000000000000001 0.1 0.2 0.333333\n0.10000000000000001 0.10000000000000000 "));
+
+		TextSink fieldsSink = new TextSink() {
+			@Override
+			public void printRecord(String ofs, String ors, String ofmt, List<Object> fields, Object record) {
+				for (Object field : fields) {
+					text.append(formatPrintArgument(field, ofmt)).append('|');
+				}
+			}
+		};
+		new Awk().script("{ OFMT = \"%.17f\"; $2 = sqrt(0.01); $3 = 0.1; print }").input("a b c").execute(fieldsSink);
+		assertEquals("a|0.10000000000000001|0.10000000000000000|", fieldsSink.text.toString());
+	}
+
 	@Test
 	public void evalReturnsDoubles() throws Exception {
 		Awk awk = new Awk();

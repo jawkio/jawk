@@ -647,11 +647,24 @@ public final class AwkDecimal extends Number implements Comparable<AwkDecimal> {
 		return result;
 	}
 
+	/** Returns the inverse of a number, {@code null} when it is not exact. */
+	private static Number inverse(Number number) {
+		Number inverse = divide(Long.valueOf(1), number);
+		if (!(inverse instanceof Double)) {
+			return inverse;
+		}
+		// A quotient has 15 digits at most, but a power as many as fit
+		BigInteger[] digits = BigInteger.TEN.pow(MAX_SCALE + scaleOf(number)).divideAndRemainder(digitsOf(number));
+		return digits[1].signum() == 0 && fits(digits[0], MAX_SCALE) ?
+				new AwkDecimal(digits[0].longValue(), MAX_SCALE).strip() :
+				null;
+	}
+
 	/** Raises the inverse of a number to a positive power, {@code null} when it is not exact. */
 	private static Number inversePower(Number base, long exponent) {
 		// When the inverse has too many decimals, its powers have even more
-		Number inverse = divide(Long.valueOf(1), base);
-		Object result = inverse instanceof Double ? inverse : JRT.pow(inverse, exponent);
+		Number inverse = inverse(base);
+		Object result = inverse == null ? null : JRT.pow(inverse, exponent);
 		return result instanceof Double ? null : (Number) result;
 	}
 

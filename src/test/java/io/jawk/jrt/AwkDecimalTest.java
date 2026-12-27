@@ -293,6 +293,9 @@ public class AwkDecimalTest {
 		assertEquals(18014398509481983L, JRT.divide(JRT.multiply("0.5", 36028797018963966L), 1L));
 		assertEquals(10000000000000000L, JRT.divide(1L, "0.0000000000000001"));
 		assertEquals(10000000000000000L, JRT.pow("0.01", -8L));
+		assertEquals(new AwkDecimal(298023223876953125L, 18), JRT.pow("3.3554432", -1L));
+		assertEquals(new AwkDecimal(-3814697265625L, 18), JRT.pow(-262144L, -1L));
+		assertEquals(1 / 3.3554433, JRT.pow("3.3554433", -1L));
 		assertEquals(10000000000000000L, JRT.pow("0.0001", -4L));
 		assertEquals(new BigInteger("100000000000000000000"), JRT.pow("0.00001", -4L));
 		assertEquals(new BigInteger("9223372036854775808"), JRT.negate(new AwkDecimal(Long.MIN_VALUE, 0)));

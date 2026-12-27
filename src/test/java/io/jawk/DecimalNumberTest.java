@@ -286,6 +286,20 @@ public class DecimalNumberTest {
 		};
 		new Awk().script("{ OFMT = \"%.17f\"; $2 = sqrt(0.01); $3 = 0.1; print }").input("a b c").execute(fieldsSink);
 		assertEquals("a|0.10000000000000001|0.10000000000000000|", fieldsSink.text.toString());
+
+		TextSink collectingSink = new TextSink() {
+			@Override
+			public void printRecord(String ofs, String ors, String ofmt, List<Object> fields, Object record) {
+				text.append(sprintf(ofmt, "%.17f %.1f %.1f %.17f|", fields.toArray()));
+			}
+		};
+		new Awk()
+				.script("{ $1 = sqrt(0.01); $2 = sqrt(0.0225); $3 = 0.15; $4 = 0.1; print; $1 = 0.1; $4 = sqrt(0.01); print }")
+				.input("a")
+				.execute(collectingSink);
+		assertEquals(
+				"0.10000000000000001 0.1 0.2 0.10000000000000000|0.10000000000000000 0.1 0.2 0.10000000000000001|",
+				collectingSink.text.toString());
 	}
 
 	@Test

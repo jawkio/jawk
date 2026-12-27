@@ -25,6 +25,7 @@ package io.jawk.jrt;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.io.PrintStream;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
@@ -45,6 +46,9 @@ public abstract class AwkSink {
 
 	/** The last values that the script gave to this sink, when it is not one of Jawk. */
 	private Object[] scriptValues = new Object[0];
+
+	/** The doubles among the fields that this sink read since then. */
+	private final List<Object> scriptFields = new ArrayList<>();
 
 	private final Locale locale;
 
@@ -326,20 +330,39 @@ public abstract class AwkSink {
 		// The sinks of Jawk receive the decimal numbers, and threads may share them
 		if (!printsDecimals()) {
 			scriptValues = values;
+			scriptFields.clear();
 		}
+	}
+
+	/**
+	 * Notes a field that this sink reads while it prints the record.
+	 *
+	 * @param field a double of the script
+	 */
+	final void noteScriptField(Object field) {
+		if (!printsDecimals() && !isScriptValue(field)) {
+			scriptFields.add(field);
+		}
+	}
+
+	/** Returns whether a value is one of the objects that the script gave. */
+	private boolean isScriptValue(Object value) {
+		for (Object scriptValue : scriptValues) {
+			if (scriptValue == value) { // NOPMD - the very object that the script gave
+				return true;
+			}
+		}
+		for (Object field : scriptFields) {
+			if (field == value) { // NOPMD - same
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/** Returns the number that a value stands for: a decimal one for a {@link Double}, but those of the script. */
 	private Object toScriptNumber(Object value) {
-		if (printsDecimals() || !(value instanceof Double)) {
-			return value;
-		}
-		for (Object scriptValue : scriptValues) {
-			if (scriptValue == value) { // NOPMD - the very object that the script gave
-				return value;
-			}
-		}
-		return JRT.fromJavaNumber(value);
+		return printsDecimals() || !(value instanceof Double) || isScriptValue(value) ? value : JRT.fromJavaNumber(value);
 	}
 
 	/**
@@ -349,8 +372,8 @@ public abstract class AwkSink {
 	 * hold an integral value). String values — including numeric strings that
 	 * originate from input — are printed verbatim, as required by POSIX.
 	 * A {@link Double} counts as the decimal number that it prints as, unless it is
-	 * the object that the script gave to this sink for a number that is not a
-	 * decimal one, such as {@code sqrt(2)}.
+	 * the object that the script gave to this sink, in the current call, for a
+	 * number that is not a decimal one, such as {@code sqrt(2)}.
 	 * A computed {@link java.math.BigDecimal} prints with all its digits when
 	 * {@code OFMT} is the default one.
 	 * </p>
@@ -375,8 +398,8 @@ public abstract class AwkSink {
 	 * overriding it keeps {@code printf} and {@code sprintf} consistent.
 	 * A {@link Double} counts as the decimal number that it prints as, so that
 	 * {@code 0.15} is rounded as the script does, unless it is the object that the
-	 * script gave to this sink for a number that is not a decimal one, such as
-	 * {@code sqrt(2)}.
+	 * script gave to this sink, in the current call, for a number that is not a
+	 * decimal one, such as {@code sqrt(2)}.
 	 * </p>
 	 *
 	 * @param convfmt number-to-string conversion format ({@code CONVFMT})

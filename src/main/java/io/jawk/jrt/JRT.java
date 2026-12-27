@@ -178,7 +178,7 @@ public class JRT {
 			}
 			Object field = jrtGetInputField(index + 1L);
 			if (field instanceof Double) {
-				awkSink.noteScriptValues(field);
+				awkSink.noteScriptField(field);
 			}
 			return toJavaNumber(field);
 		}
@@ -3915,10 +3915,11 @@ public class JRT {
 	 */
 	public void printRecordDefault() throws IOException {
 		Object record = jrtGetInputField(0);
-		if (record instanceof Double) {
+		if (!awkSink.printsDecimals()) {
 			awkSink.noteScriptValues(record);
+			record = toJavaNumber(record);
 		}
-		awkSink.printRecord(ofs, ors, ofmt, recordFieldsView, awkSink.printsDecimals() ? record : toJavaNumber(record));
+		awkSink.printRecord(ofs, ors, ofmt, recordFieldsView, record);
 	}
 
 	/**

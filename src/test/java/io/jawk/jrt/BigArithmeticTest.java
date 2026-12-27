@@ -117,13 +117,13 @@ public class BigArithmeticTest {
 					if (quotientAndRemainder[1].signum() == 0) {
 						assertEquals(operands, canonical(quotientAndRemainder[0]), quotient);
 					} else {
-						// int(x / y) is exact, also when x / y is not
+						// The integer part of x / y is exact, also when x / y is not
 						assertEquals(
 								operands,
 								quotientAndRemainder[0].toString(),
-								AwkPrintf.toAwkString(JRT.divideToInteger(x, y), "%.6g", Locale.US));
+								AwkPrintf.toAwkString(integerQuotient(x, y), "%.6g", Locale.US));
 						// a - int(a / b) * b is a % b
-						Object product = JRT.multiply(JRT.divideToInteger(x, y), y);
+						Object product = JRT.multiply(integerQuotient(x, y), y);
 						assertTrue(operands, JRT.compare2(JRT.subtract(x, product), JRT.mod(x, y), 0));
 					}
 				}
@@ -201,6 +201,11 @@ public class BigArithmeticTest {
 		assertEquals(Double.NEGATIVE_INFINITY, JRT.toNumber("-" + new String(digits)));
 	}
 
+	/** Computes {@code int(a / b)}. */
+	private static Object integerQuotient(Object a, Object b) {
+		return JRT.truncate(JRT.divide(a, b));
+	}
+
 	@Test
 	public void divisionGivesTheMostUsefulType() {
 		assertEquals(new AwkDecimal(25, 1), JRT.divide(5L, 2L));
@@ -209,8 +214,11 @@ public class BigArithmeticTest {
 		assertEquals(Long.valueOf(10L), JRT.divide(JRT.pow(10L, 30L), JRT.pow(10L, 29L)));
 		// Neither operand fits in a double, but the quotient does
 		assertEquals(new AwkDecimal(4, 1), JRT.divide(JRT.pow(10L, 400L), JRT.multiply(25L, JRT.pow(10L, 399L))));
-		assertEquals(922337203685477632L, JRT.toJavaScalar(JRT.divide(Long.MAX_VALUE, 10L)));
-		assertEquals(922337203685477580L, JRT.divideToInteger(Long.MAX_VALUE, 10L));
+		// A double has no fractional part from 2^53
+		assertEquals(922337203685477580L, JRT.divide(Long.MAX_VALUE, 10L));
+		assertEquals(Double.valueOf(9007199254740991.0), JRT.divide(18014398509481983L, 2L));
+		assertEquals(9007199254740992L, JRT.divide(18014398509481985L, 2L));
+		assertEquals(922337203685477580L, integerQuotient(Long.MAX_VALUE, 10L));
 		assertEquals(Double.POSITIVE_INFINITY, JRT.divide(JRT.pow(10L, 30L), 0L));
 		assertEquals(Double.NEGATIVE_INFINITY, JRT.divide(decimal("-1.5"), 0L));
 		assertTrue(((Double) JRT.mod(JRT.pow(10L, 30L), 0L)).isNaN());
@@ -254,7 +262,7 @@ public class BigArithmeticTest {
 	public void decimalIntegersComputeExactly() {
 		Object a = decimal("999999999999999999999999999999999999999999999999999999999999");
 		Object b = decimal("70000000000000000000000000000000000000000001");
-		Object quotient = JRT.divideToInteger(a, b);
+		Object quotient = integerQuotient(a, b);
 		assertNumberEquals(integer(a.toString()).divide(integer(b.toString())).toString(), quotient);
 		assertTrue(JRT.compare2(JRT.subtract(a, JRT.multiply(quotient, b)), JRT.mod(a, b), 0));
 		assertEquals(integer(a.toString()).pow(3).toString(), JRT.pow(a, 3L).toString());
@@ -272,15 +280,12 @@ public class BigArithmeticTest {
 			// halfway * 2^exponent is halfway between two doubles
 			boolean subnormal = i % 4 == 0;
 			int precision = subnormal ? 1 + random.nextInt(52) : 53;
-			int exponent = subnormal ? -1075 : random.nextInt(400) - 200;
+			// Below 1, for no quotient to be next to an integer
+			int exponent = subnormal ? -1075 : random.nextInt(300) - 400;
 			long halfway = 1L << precision | random.nextLong() & (1L << precision) - 1 | 1;
 			BigInteger divisor = new BigInteger(200 + random.nextInt(200), random).setBit(199);
 			BigInteger dividend = BigInteger.valueOf(halfway).multiply(divisor);
-			if (exponent > 0) {
-				dividend = dividend.shiftLeft(exponent);
-			} else {
-				divisor = divisor.shiftLeft(-exponent);
-			}
+			divisor = divisor.shiftLeft(-exponent);
 			long even = halfway / 2 + (halfway / 2 & 1);
 			long[] expected = { halfway / 2, even, halfway / 2 + 1 };
 			for (int j = -1; j <= 1; j++) {
@@ -293,7 +298,6 @@ public class BigArithmeticTest {
 		}
 		assertEquals(0.0, JRT.divide(1L, JRT.pow(2L, 1076L)));
 		assertEquals(Double.MIN_VALUE, JRT.divide(3L, JRT.pow(2L, 1076L)));
-		assertEquals(Double.POSITIVE_INFINITY, JRT.divide(JRT.pow(10L, 400L), 3L));
 	}
 
 	@Test
@@ -310,11 +314,12 @@ public class BigArithmeticTest {
 	@Test
 	public void quotientsAreNotRoundedToAnInteger() {
 		// The nearest double is 1000000000
-		Object quotient = JRT.divide(999999999999999999L, 1000000000L);
-		assertEquals("1000000000", toAwkString(quotient));
-		assertEquals(1000000000L, JRT.toJavaScalar(quotient));
-		assertEquals(Double.valueOf(1e9), quotient);
-		assertEquals(999999999L, JRT.divideToInteger(999999999999999999L, 1000000000L));
+		assertEquals(Math.nextDown(1e9), JRT.divide(999999999999999999L, 1000000000L));
+		assertEquals(-Math.nextDown(1e9), JRT.divide(999999999999999999L, -1000000000L));
+		assertEquals(Math.nextDown(1.0), JRT.divide(Long.MAX_VALUE - 1, Long.MAX_VALUE));
+		assertEquals(-Math.nextDown(1.0), JRT.divide(JRT.negate(JRT.pow(10L, 40L)), JRT.add(JRT.pow(10L, 40L), 1L)));
+		// 999999900000009999999000000099.9999990..., with 34 digits
+		assertNumberEquals("999999900000009999999000000099", integerQuotient(1L, decimal("1.0000001E-30")));
 		assertEquals(Double.valueOf(0), JRT.toNumber(JRT.divide(1L, JRT.pow(10L, 400L))));
 	}
 
@@ -390,10 +395,10 @@ public class BigArithmeticTest {
 			if (b == 0 || a == Long.MIN_VALUE && b == -1) {
 				continue;
 			}
-			Object quotient = JRT.divideToInteger(a, b);
+			Object quotient = integerQuotient(a, b);
 			assertEquals(a + " / " + b, a / b, quotient);
 			assertEquals(a + " / " + b, JRT.divide(a, b), JRT.divide(Long.toString(a), Long.toString(b)));
-			assertEquals(a + " / " + b, quotient, JRT.divideToInteger(Long.toString(a), Long.toString(b)));
+			assertEquals(a + " / " + b, quotient, integerQuotient(Long.toString(a), Long.toString(b)));
 		}
 	}
 
@@ -406,23 +411,23 @@ public class BigArithmeticTest {
 			// Just below a multiple, where rounding gives the next integer
 			BigInteger x = expected.multiply(y).subtract(BigInteger.ONE);
 			expected = x.divide(y);
-			assertEquals(canonical(expected), JRT.divideToInteger(canonical(x), canonical(y)));
-			assertEquals(canonical(expected.negate()), JRT.divideToInteger(canonical(x.negate()), canonical(y)));
-			assertNumberEquals(expected.toString(), JRT.divideToInteger(new BigDecimal(x), canonical(y)));
+			assertEquals(canonical(expected), integerQuotient(canonical(x), canonical(y)));
+			assertEquals(canonical(expected.negate()), integerQuotient(canonical(x.negate()), canonical(y)));
+			assertNumberEquals(expected.toString(), integerQuotient(new BigDecimal(x), canonical(y)));
 			// Also from the quotient, when it is a decimal number
 			assertNumberEquals(expected.toString(), JRT.truncate(JRT.divide(new BigDecimal(x), canonical(y))));
 			int scale = random.nextInt(40) - 20;
-			assertNumberEquals(expected.toString(), JRT.divideToInteger(new BigDecimal(x, scale), new BigDecimal(y, scale)));
+			assertNumberEquals(expected.toString(), integerQuotient(new BigDecimal(x, scale), new BigDecimal(y, scale)));
 		}
-		assertNumberEquals("99999999000000009999999900000000", JRT.divideToInteger(decimal("1E+40"), 100000001L));
-		assertNumberEquals("7", JRT.divideToInteger(decimal("0.75"), 0.1));
-		assertNumberEquals("0", JRT.divideToInteger(decimal("-0.75"), 1L));
-		assertEquals(integer("9223372036854775808"), JRT.divideToInteger(Long.MIN_VALUE, -1L));
-		assertEquals(-5L, JRT.divideToInteger(5L, -1L));
-		assertEquals(3L, JRT.divideToInteger(7.5, 2L));
-		assertEquals(Double.POSITIVE_INFINITY, JRT.divideToInteger(5L, 0L));
-		assertEquals(Double.NEGATIVE_INFINITY, JRT.divideToInteger(decimal("-5"), 0L));
-		assertEquals("1E+400000", toAwkString(JRT.divideToInteger(decimal("1E+400000"), 1L)));
+		assertNumberEquals("99999999000000009999999900000000", integerQuotient(decimal("1E+40"), 100000001L));
+		assertNumberEquals("7", integerQuotient(decimal("0.75"), 0.1));
+		assertNumberEquals("0", integerQuotient(decimal("-0.75"), 1L));
+		assertEquals(integer("9223372036854775808"), integerQuotient(Long.MIN_VALUE, -1L));
+		assertEquals(-5L, integerQuotient(5L, -1L));
+		assertEquals(3L, integerQuotient(7.5, 2L));
+		assertEquals(Double.POSITIVE_INFINITY, integerQuotient(5L, 0L));
+		assertEquals(Double.NEGATIVE_INFINITY, integerQuotient(decimal("-5"), 0L));
+		assertEquals("1E+400000", toAwkString(integerQuotient(decimal("1E+400000"), 1L)));
 	}
 
 	@Test
@@ -457,7 +462,7 @@ public class BigArithmeticTest {
 		assertEquals(300_001, toAwkString(JRT.add(huge, 0L)).length());
 		assertNumberEquals("1", JRT.mod(JRT.add(huge, 1L), 10L));
 		Object power = JRT.pow(10L, 300_000L);
-		assertEquals(power, JRT.divideToInteger(JRT.add(JRT.multiply(3L, power), 1L), 3L));
+		assertEquals(power, integerQuotient(JRT.add(JRT.multiply(3L, power), 1L), 3L));
 		assertEquals(0L, JRT.toJavaScalar(JRT.divide(1L, power)));
 		assertEquals("1E-300000", toAwkString(JRT.divide(decimal("1"), power)));
 		assertEquals("1E-300000", toAwkString(JRT.pow(new BigDecimal((BigInteger) power), -1L)));

@@ -101,7 +101,7 @@ public interface AssocArray extends Map<Object, Object> {
 			return number.isIntegral() ? (Object) number.longValue() : number.toString();
 		}
 		if (BigArithmetic.isBig(key)) {
-			// A subscript is a string: the text of the number
+			// A subscript is a string: the text that print gives, without the zeros of 1.50
 			return key instanceof BigDecimal ? BigArithmetic.toText((BigDecimal) key) : key.toString();
 		}
 		return key;

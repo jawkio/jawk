@@ -53,8 +53,10 @@ import java.util.concurrent.ConcurrentHashMap;
  * gawk-style positional specifiers ({@code %n$}) are honored;</li>
  * <li>{@code %d} and {@code %i} print all the digits of values that exceed the
  * 64-bit range. So do {@code %u}, {@code %o}, {@code %x} and {@code %X} for a
- * positive integer, and fall back to {@code %g} notation
- * for a double or a negative integer, like gawk;</li>
+ * positive integer. These four print a negative integer as the unsigned 64-bit
+ * integer with the same bits ({@code -1} is {@code ffffffffffffffff}): beyond the
+ * 64-bit range, there is none, and they fall back to {@code %g} notation, like
+ * gawk, as they do for a double;</li>
  * <li>NaN and infinities print as {@code nan}, {@code inf}, and {@code -inf};</li>
  * <li>{@code %e}, {@code %f}, and {@code %g} round halfway cases to even, like
  * the C library used by gawk;</li>

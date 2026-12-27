@@ -1360,7 +1360,9 @@ public class JRT {
 	 * when there is no remainder: a {@link Long}, or a {@link BigInteger} when it
 	 * does not fit. The quotient of two decimal numbers or integers is an
 	 * {@link AwkDecimal} when it has 15 digits at most. Any other one is a double,
-	 * and {@link #divideToInteger(Object, Object)} gives its exact integer part.
+	 * but its integer part is always the exact one: the double is never rounded to
+	 * another integer, and a quotient from 2^53, where a double has no fractional
+	 * part, is an integer truncated toward zero.
 	 * A quotient with a {@link BigDecimal} is a {@link BigDecimal}.
 	 *
 	 * @param o1 the dividend
@@ -1523,42 +1525,6 @@ public class JRT {
 			return ((AwkDecimal) number).negate();
 		}
 		return -number.doubleValue();
-	}
-
-	/**
-	 * Divides two AWK scalars, and truncates the quotient toward zero, as
-	 * {@code int(o1 / o2)} does. The integer part of the quotient of two integers,
-	 * or of two decimal numbers, is exact, whatever its size:
-	 * {@code o1 - int(o1 / o2) * o2} is {@code o1 % o2}.
-	 *
-	 * @param o1 the dividend
-	 * @param o2 the divisor
-	 * @return {@code int(o1 / o2)} as a canonical AWK scalar
-	 */
-	public static Object divideToInteger(Object o1, Object o2) {
-		if (isExactIntegral(o1) && isExactIntegral(o2)) {
-			long divisor = ((Number) o2).longValue();
-			// Long.MIN_VALUE / -1 does not fit
-			if (divisor != 0 && divisor != -1) {
-				return ((Number) o1).longValue() / divisor;
-			}
-		}
-		return divideNumbersToInteger(o1, o2);
-	}
-
-	/** Divides two scalars to an integer, but for two integers with a 64-bit quotient. */
-	private static Object divideNumbersToInteger(Object o1, Object o2) {
-		Number n1 = toNumber(o1);
-		Number n2 = toNumber(o2);
-		if (areDecimals(n1, n2)) {
-			Long quotient = AwkDecimal.divideToInteger(n1, n2);
-			if (quotient != null) {
-				return quotient;
-			}
-		}
-		boolean exact = AwkDecimal.isExact(n1) && AwkDecimal.isExact(n2);
-		Number quotient = exact || isAnyBig(n1, n2) ? BigArithmetic.divideToInteger(n1, n2) : null;
-		return quotient == null ? truncate(divide(n1, n2)) : quotient;
 	}
 
 	/**

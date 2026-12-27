@@ -92,6 +92,9 @@ public final class AwkDecimal extends Number implements Comparable<AwkDecimal> {
 
 	private static final int DOUBLE_DIGITS = 15;
 
+	/** 2^-51: more than the relative error of a quotient of two rounded numbers. */
+	private static final double QUOTIENT_ERROR = 0x1p-51;
+
 	/** Number of decimals tried first for a quotient, which then keeps its trailing zeros. */
 	private static final int SHORT_QUOTIENT_SCALE = 4;
 
@@ -423,9 +426,29 @@ public final class AwkDecimal extends Number implements Comparable<AwkDecimal> {
 	 */
 	static Number divide(Number a, Number b) {
 		double quotient = a.doubleValue() / b.doubleValue();
-		if (Math.abs(quotient) >= DOUBLE_DIGITS_LIMIT) {
-			return longQuotient(a, b, quotient);
+		Number exact = Math.abs(quotient) >= DOUBLE_DIGITS_LIMIT ?
+				longQuotient(a, b, quotient) :
+				shortQuotient(a, b, quotient);
+		return exact instanceof Double && isNextToInteger(quotient) ? withIntegerPart(a, b, quotient) : exact;
+	}
+
+	/** Returns whether rounding may have moved a quotient to another integer. */
+	private static boolean isNextToInteger(double quotient) {
+		// The operands and the quotient are each rounded by half a unit at most
+		return Math.abs(quotient - Math.rint(quotient)) <= Math.abs(quotient) * QUOTIENT_ERROR;
+	}
+
+	/** Returns a rounded quotient, with its exact integer part. */
+	private static Number withIntegerPart(Number a, Number b, double quotient) {
+		if (unscaledOf(b) == 0) {
+			return quotient;
 		}
+		Long integerPart = divideToInteger(a, b);
+		return integerPart == null ? BigArithmetic.divide(a, b) : BigArithmetic.withIntegerPart(quotient, integerPart);
+	}
+
+	/** Returns a quotient below 10^15, exact when it has 15 digits at most. */
+	private static Number shortQuotient(Number a, Number b, double quotient) {
 		long dividend = unscaledOf(a);
 		long divisor = unscaledOf(b);
 		int shift = scaleOf(b) - scaleOf(a);
@@ -475,7 +498,9 @@ public final class AwkDecimal extends Number implements Comparable<AwkDecimal> {
 	 * @return the quotient, exact when it has 15 digits at most
 	 */
 	static Number divide(long dividend, long divisor) {
-		return quotient(dividend, divisor, (double) dividend / (double) divisor);
+		double quotient = (double) dividend / (double) divisor;
+		Number exact = quotient(dividend, divisor, quotient);
+		return exact instanceof Double && isNextToInteger(quotient) ? withIntegerPart(dividend, divisor, quotient) : exact;
 	}
 
 	/**

@@ -161,7 +161,19 @@ public class AwkDecimalTest {
 			if (isShort) {
 				found++;
 			}
-			check(a + " / " + b, quotient, a.doubleValue() / b.doubleValue(), actual);
+			// The closest double, or the quotient of the closest doubles
+			double closest = quotient.doubleValue();
+			double rounded = actual.doubleValue() == closest ? closest : a.doubleValue() / b.doubleValue();
+			BigDecimal integerPart = exact(a).divideToIntegralValue(exact(b));
+			if (isShort
+					|| new BigDecimal(rounded).toBigInteger().equals(integerPart.toBigInteger())
+							&& Math.abs(rounded) < 1L << 53) {
+				check(a + " / " + b, quotient, rounded, actual);
+			} else {
+				// Rounding would give another integer part
+				assertEquals(a + " / " + b, integerPart.toBigInteger(), exactResult(JRT.truncate(actual)).toBigInteger());
+				assertEquals(a + " / " + b, rounded, actual.doubleValue(), Math.max(1, Math.abs(rounded) * 1e-15));
+			}
 			if (a instanceof Long && b instanceof Long && a.longValue() % b.longValue() != 0) {
 				assertEquals(actual, AwkDecimal.divide(a.longValue(), b.longValue()));
 			}
@@ -188,11 +200,29 @@ public class AwkDecimalTest {
 			}
 			String operands = a + " " + b;
 			assertEquals(operands, 0, exact(a).remainder(exact(b)).compareTo(exactResult(JRT.mod(a, b))));
+			assertEquals(operands, 0, exact(a).divideToIntegralValue(exact(b)).compareTo(exactResult(integerQuotient(a, b))));
+			assertEquals(exact(a).toBigInteger().longValue(), a.longValue());
+		}
+	}
+
+	@Test
+	public void quotientsNextToAnIntegerKeepTheirIntegerPart() {
+		for (int i = 0; i < ROUNDS; i++) {
+			long divisor = (random.nextLong() >>> 1 + random.nextInt(62)) + 1;
+			long integer = (random.nextLong() >>> 1 + random.nextInt(62)) / divisor + 1;
+			Number a = new AwkDecimal(integer * divisor - 1 + random.nextInt(3), random.nextInt(19));
+			Number b = new AwkDecimal(divisor, random.nextInt(19));
+			Object quotient = JRT.divide(a, b);
+			String operands = a + " " + b;
 			assertEquals(
 					operands,
 					0,
-					exact(a).divideToIntegralValue(exact(b)).compareTo(exactResult(JRT.divideToInteger(a, b))));
-			assertEquals(exact(a).toBigInteger().longValue(), a.longValue());
+					exact(a).divideToIntegralValue(exact(b)).compareTo(exactResult(JRT.truncate(quotient))));
+			assertEquals(
+					operands,
+					exact(a).doubleValue() / exact(b).doubleValue(),
+					((Number) quotient).doubleValue(),
+					1e-15 * Math.abs(((Number) quotient).doubleValue()) + 1);
 		}
 	}
 
@@ -205,12 +235,17 @@ public class AwkDecimalTest {
 			BigDecimal y = b.toBigDecimal();
 			assertEquals(a + " " + b, 0, x.remainder(y).compareTo(exactResult(JRT.mod(a, b))));
 			assertEquals(a + " " + b, 0, y.compareTo(exactResult(JRT.mod(b, a))));
-			assertEquals(a + " " + b, 0, x.divideToIntegralValue(y).compareTo(exactResult(JRT.divideToInteger(a, b))));
+			assertEquals(a + " " + b, 0, x.divideToIntegralValue(y).compareTo(exactResult(integerQuotient(a, b))));
 			// 40, but computed from a fraction
 			AwkDecimal integer = new AwkDecimal(400, 1);
 			assertEquals(a.multiply(BigInteger.valueOf(40)), JRT.multiply(a, integer));
 			assertEquals(a.add(BigInteger.valueOf(40)), JRT.add(integer, a));
 		}
+	}
+
+	/** Computes {@code int(a / b)}. */
+	private static Object integerQuotient(Object a, Object b) {
+		return JRT.truncate(JRT.divide(a, b));
 	}
 
 	private static BigDecimal exactResult(Object number) {
@@ -268,11 +303,11 @@ public class AwkDecimalTest {
 	public void smallestDigitsCompute() {
 		AwkDecimal smallest = new AwkDecimal(Long.MIN_VALUE, 4);
 		assertEquals(new AwkDecimal(0, 0), JRT.mod(smallest, smallest));
-		assertEquals(1L, JRT.divideToInteger(smallest, smallest));
+		assertEquals(1L, integerQuotient(smallest, smallest));
 		assertEquals(new AwkDecimal(1, 0), JRT.divide(smallest, smallest));
 		assertEquals(
 				0,
-				exactResult(JRT.divideToInteger(smallest, new AwkDecimal(-1, 4))).compareTo(BigDecimal.valueOf(2).pow(63)));
+				exactResult(integerQuotient(smallest, new AwkDecimal(-1, 4))).compareTo(BigDecimal.valueOf(2).pow(63)));
 	}
 
 	@Test
@@ -294,7 +329,7 @@ public class AwkDecimalTest {
 		assertEquals("978082.282943545563", JRT.multiply("322.35", "3034.22454767658").toString());
 		assertEquals(new AwkDecimal(125, 3), JRT.divide("1.200000000000000000", "9.60000000000000000"));
 		assertEquals(new AwkDecimal(0, 0), JRT.mod("10.5", "0.300000000000000000"));
-		assertEquals(1999999999999L, JRT.divideToInteger("999999999999.99999", "0.5000000"));
+		assertEquals(1999999999999L, integerQuotient("999999999999.99999", "0.5000000"));
 		assertEquals(95367431640625L, JRT.pow("0.2", -20L));
 	}
 

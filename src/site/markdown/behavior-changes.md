@@ -28,8 +28,10 @@ released version automatically via .github/scripts/stamp-behavior-changes.sh.
   bits, and any `^`, used to be a double, rounded to 53 bits, and gave `18446744073709551616` and
   `57`. So did an integer read from the input, from 2^53: with `9007199254740993` as `$1`, `$1 + 0`
   gave `9007199254740992`. An integer literal of 20 digits or more is now an integer constant (`1e20` stays a double).
-  A division that does not come out even is still a double, but the expression `int(a / b)` is
-  exact, and `a - int(a / b) * b` is `a % b`, for all integers.
+  A division that does not come out even is still a double below 2^53, but with an exact integer
+  part: it is not rounded up to the next integer. From 2^53, where a double has no fractional part,
+  it is the exact integer part. `q = a / b; int(q)` is therefore always exact, and `a - int(q) * b`
+  is `a % b`, for all integers.
   Consequences to know:
     - An integer that keeps growing gets slower and larger, instead of losing its low digits. A hash
       such as `h = h * 31 + c` needs a modulo (`% 2^32`), which now gives the exact result. Past

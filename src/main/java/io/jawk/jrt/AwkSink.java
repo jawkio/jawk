@@ -25,6 +25,7 @@ package io.jawk.jrt;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.io.PrintStream;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
@@ -39,6 +40,15 @@ import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
  * </p>
  */
 public abstract class AwkSink {
+
+	/** Whether sprintf() is not overridden, {@code null} until it is known. */
+	private Boolean jawkSprintf;
+
+	/** The last values that the script gave to this sink, when it is not one of Jawk. */
+	private Object[] scriptValues = new Object[0];
+
+	/** The doubles among the fields that this sink read since then. */
+	private final List<Object> scriptFields = new ArrayList<>();
 
 	private final Locale locale;
 
@@ -175,6 +185,12 @@ public abstract class AwkSink {
 		}
 
 		@Override
+		boolean printsDecimals() {
+			// Only sprintf() reads the values
+			return true;
+		}
+
+		@Override
 		public void print(String ofs, String ors, String ofmt, Object... values) {
 			// discard
 		}
@@ -273,11 +289,91 @@ public abstract class AwkSink {
 	}
 
 	/**
+	 * Returns whether this sink receives the decimal numbers of the script as
+	 * they are, to print their exact digits. Other sinks receive doubles.
+	 *
+	 * @return {@code true} for a sink of Jawk
+	 */
+	boolean printsDecimals() {
+		return false;
+	}
+
+	/**
+	 * Returns whether {@code sprintf()} receives the decimal numbers of the script
+	 * as they are: its result goes back to the script, so it does not depend on
+	 * the sink, unless this one formats the values itself.
+	 *
+	 * @return {@code true} for the {@code sprintf()} of Jawk
+	 */
+	final boolean formatsDecimals() {
+		if (printsDecimals()) {
+			return true;
+		}
+		if (jawkSprintf == null) {
+			try {
+				jawkSprintf = getClass().getMethod("sprintf", String.class, String.class, Object[].class)
+						.getDeclaringClass() == AwkSink.class;
+			} catch (NoSuchMethodException e) {
+				throw new IllegalStateException(e);
+			}
+		}
+		return jawkSprintf;
+	}
+
+	/**
+	 * Notes the values that the script gives to this sink, for the sink to tell the
+	 * doubles that the script computed from those which stand for a decimal number.
+	 *
+	 * @param values values of the script, before their conversion for this sink
+	 */
+	final void noteScriptValues(Object... values) {
+		// The sinks of Jawk receive the decimal numbers, and threads may share them
+		if (!printsDecimals()) {
+			scriptValues = values;
+			scriptFields.clear();
+		}
+	}
+
+	/**
+	 * Notes a field that this sink reads while it prints the record.
+	 *
+	 * @param field a double of the script
+	 */
+	final void noteScriptField(Object field) {
+		if (!printsDecimals() && !isScriptValue(field)) {
+			scriptFields.add(field);
+		}
+	}
+
+	/** Returns whether a value is one of the objects that the script gave. */
+	private boolean isScriptValue(Object value) {
+		for (Object scriptValue : scriptValues) {
+			if (scriptValue == value) { // NOPMD - the very object that the script gave
+				return true;
+			}
+		}
+		for (Object field : scriptFields) {
+			if (field == value) { // NOPMD - same
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/** Returns the number that a value stands for: a decimal one for a {@link Double}, but those of the script. */
+	private Object toScriptNumber(Object value) {
+		return printsDecimals() || !(value instanceof Double) || isScriptValue(value) ? value : JRT.fromJavaNumber(value);
+	}
+
+	/**
 	 * Formats one operand of a plain AWK {@code print} statement.
 	 * <p>
 	 * Numeric values are rendered with {@code OFMT} (or as integers when they
 	 * hold an integral value). String values — including numeric strings that
 	 * originate from input — are printed verbatim, as required by POSIX.
+	 * A {@link Double} counts as the decimal number that it prints as, unless it is
+	 * the object that the script gave to this sink, in the current call, for a
+	 * number that is not a decimal one, such as {@code sqrt(2)}.
 	 * A computed {@link java.math.BigDecimal} prints with all its digits when
 	 * {@code OFMT} is the default one.
 	 * </p>
@@ -287,7 +383,7 @@ public abstract class AwkSink {
 	 * @return the textual representation AWK would print for this operand
 	 */
 	protected final String formatPrintArgument(Object value, String ofmt) {
-		return AwkPrintf.toPrintString(value, ofmt, locale);
+		return AwkPrintf.toPrintString(toScriptNumber(value), ofmt, locale);
 	}
 
 	/**
@@ -300,6 +396,10 @@ public abstract class AwkSink {
 	 * {@link AwkPrintf#sprintf(Locale, String, String, Object...)}. The
 	 * built-in sinks render {@code printf} output through this method, so
 	 * overriding it keeps {@code printf} and {@code sprintf} consistent.
+	 * A {@link Double} counts as the decimal number that it prints as, so that
+	 * {@code 0.15} is rounded as the script does, unless it is the object that the
+	 * script gave to this sink, in the current call, for a number that is not a
+	 * decimal one, such as {@code sqrt(2)}.
 	 * </p>
 	 *
 	 * @param convfmt number-to-string conversion format ({@code CONVFMT})
@@ -308,7 +408,25 @@ public abstract class AwkSink {
 	 * @return formatted text
 	 */
 	public String sprintf(String convfmt, String format, Object... values) {
-		Object[] safeValues = values == null ? new Object[0] : values;
-		return AwkPrintf.sprintf(locale, convfmt, format, safeValues);
+		Object[] numbers = new Object[values == null ? 0 : values.length];
+		for (int i = 0; i < numbers.length; i++) {
+			numbers[i] = toScriptNumber(values[i]);
+		}
+		return AwkPrintf.sprintf(locale, convfmt, format, numbers);
+	}
+
+	/**
+	 * Formats the values of the script as they are, for a sink that
+	 * {@linkplain #formatsDecimals() can}: its doubles are not decimal numbers.
+	 *
+	 * @param convfmt number-to-string conversion format ({@code CONVFMT})
+	 * @param format format string
+	 * @param values arguments supplied after the format string
+	 * @return formatted text
+	 */
+	final String formatDecimals(String convfmt, String format, Object... values) {
+		return printsDecimals() ?
+				sprintf(convfmt, format, values) :
+				AwkPrintf.sprintf(locale, convfmt, format, values == null ? new Object[0] : values);
 	}
 }

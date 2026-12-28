@@ -68,7 +68,7 @@ Use `@JawkRawValue` to receive Jawk's own representation instead.
 
 ## Refuse Arguments That Are Not Numbers
 
-An integer argument beyond 64 bits is a `BigInteger`, and a `BigDecimal` given by Java code reaches the method as the same `BigDecimal`. `JRT.toNumber()` converts any scalar to the number that AWK computes with, a `Long`, a `BigInteger`, a `Double` or a `BigDecimal`, where `JRT.toDouble()` rounds to 53 bits.
+An integer argument beyond 64 bits is a `BigInteger`, and a `BigDecimal` given by Java code reaches the method as the same `BigDecimal`. `JRT.toNumber()` converts any scalar to the number that AWK computes with, a `Long`, a `BigInteger`, an `AwkDecimal`, a `Double` or a `BigDecimal`, where `JRT.toDouble()` rounds to 53 bits. An argument that is a [decimal number](compatibility.html#decimal-arithmetic) reaches the method as a `Double`. The methods of `JRT` that read the state of the script, such as `jrtGetInputField()`, return its runtime values, where a decimal number is an `AwkDecimal`: read any number as a `Number`.
 
 `JRT.toDouble()`, `JRT.toLong()` and `JRT.toNumber()` never fail: a text without any number converts to `0`, and `"12 W"` to `12`. Two static helpers tell a number from a text, with the grammar of the arithmetic operators:
 

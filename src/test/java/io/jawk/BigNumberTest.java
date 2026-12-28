@@ -97,12 +97,12 @@ public class BigNumberTest {
 	}
 
 	@Test
-	public void ordinaryNumbersAreUnchanged() throws Exception {
-		AwkTestSupport.awkTest("Fractions remain floating-point numbers, printed with OFMT and CONVFMT")
+	public void ordinaryNumbersPrintAsUsual() throws Exception {
+		AwkTestSupport.awkTest("Fractions print with OFMT and CONVFMT")
 				.script(
-						"{ print 0.1 + 0.2 == 0.3, 1 / 3, 1234567.891 + 0, $1 * 2, 2 ^ 0.5, 2 ^ -1, 1e300 * 1e300, 2 ^ 64 * 0.5; printf \"%.1f %.1f\\n\", -$2, -undefined }")
+						"{ print 1 / 3, 1234567.891 + 0, $1 * 2, 2 ^ 0.5, 2 ^ -1, 1e300 * 1e300, 2 ^ 64 * 0.5; printf \"%.1f %.1f\\n\", -$2, -undefined }")
 				.stdin("3.14159265358979323846 0\n")
-				.expectLines("0 0.333333 1.23457e+06 6.28319 1.41421 0.5 inf 9223372036854775808", "-0.0 -0.0")
+				.expectLines("0.333333 1.23457e+06 6.28319 1.41421 0.5 inf 9223372036854775808", "-0.0 -0.0")
 				.runAndAssert();
 	}
 

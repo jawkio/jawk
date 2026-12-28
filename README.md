@@ -16,7 +16,7 @@ Jawk fully implements POSIX AWK, and adds support for the most commonly used gaw
 - Arrays of arrays (`a[i][j]`), with gawk's runtime typing rules, and typed regexp literals (`@/re/`)
 - Source inclusion with `@include`, namespaces with `@namespace` and `ns::name`, and indirect function calls such as `@functionName(args)`
 - The `BEGINFILE` / `ENDFILE` special patterns and the `nextfile` statement, with the `ERRNO` and `ARGIND` special variables, so a script can hook into the command-line file processing loop and skip unreadable files without a fatal error
-- Exact integers of any size (`print 2^100 + 1`), where gawk needs the `-M` option, and decimal arithmetic on the `BigDecimal` values given by Java code
+- Exact integers of any size (`print 2^100 + 1`), where gawk needs the `-M` option, exact decimal numbers (`0.1 + 0.2 == 0.3` is true), and `BigDecimal` arithmetic on the values given by Java code
 - The `IGNORECASE`, `SYMTAB`, and `FUNCTAB` special variables
 - The `/dev/stdout`, `/dev/stderr`, and `/dev/stdin` special filenames in redirections and `getline`, plus `/dev/null` on Windows
 

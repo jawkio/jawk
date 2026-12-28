@@ -86,6 +86,12 @@ public class JavaStringFormatAwkSink extends OutputStreamAwkSink {
 		super(printStream, locale);
 	}
 
+	@Override
+	boolean printsDecimals() {
+		// sprintf() below converts them
+		return getClass() == JavaStringFormatAwkSink.class;
+	}
+
 	/**
 	 * Formats with Java's standard {@link String#format(Locale, String, Object...)}
 	 * instead of AWK's rules. {@code convfmt} is not used: number-to-string

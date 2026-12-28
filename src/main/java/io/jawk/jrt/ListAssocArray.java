@@ -150,7 +150,7 @@ public final class ListAssocArray extends HashAssocArray {
 		if (value instanceof BigInteger) {
 			return BigArithmetic.toLongIfFits((BigInteger) value);
 		}
-		return value;
+		return JRT.fromJavaNumber(value);
 	}
 
 	/**

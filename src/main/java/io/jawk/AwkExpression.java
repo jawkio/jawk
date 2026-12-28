@@ -129,8 +129,8 @@ public class AwkExpression extends AwkTuples {
 		if (tuple instanceof Tuple.PushDoubleTuple) {
 			return JRT.toJavaScalar(Double.valueOf(((Tuple.PushDoubleTuple) tuple).getValue()));
 		}
-		if (tuple instanceof Tuple.PushBigIntegerTuple) {
-			return ((Tuple.PushBigIntegerTuple) tuple).getValue();
+		if (tuple instanceof Tuple.PushNumberTuple) {
+			return JRT.toJavaScalar(((Tuple.PushNumberTuple) tuple).getValue());
 		}
 		return null;
 	}

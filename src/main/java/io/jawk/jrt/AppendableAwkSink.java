@@ -76,6 +76,11 @@ public final class AppendableAwkSink extends AwkSink {
 	}
 
 	@Override
+	boolean printsDecimals() {
+		return true;
+	}
+
+	@Override
 	public void print(String ofs, String ors, String ofmt, Object... values) throws IOException {
 		synchronized (lock) {
 			for (int i = 0; i < values.length; i++) {

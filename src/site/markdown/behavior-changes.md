@@ -26,7 +26,8 @@ released version automatically via .github/scripts/stamp-behavior-changes.sh.
   they come from the program text, the input, a variable or Java. `print 2^64 + 1` prints
   `18446744073709551617` and `print 12345678901234567890 % 97` prints `3`. Any integer beyond 64
   bits, and any `^`, used to be a double, rounded to 53 bits, and gave `18446744073709551616` and
-  `57`. An integer literal of 20 digits or more is now an integer constant (`1e20` stays a double).
+  `57`. So did an integer read from the input, from 2^53: with `9007199254740993` as `$1`, `$1 + 0`
+  gave `9007199254740992`. An integer literal of 20 digits or more is now an integer constant (`1e20` stays a double).
   A division that does not come out even is still a double below 2^53, but with an exact integer
   part: it is not rounded up to the next integer. From 2^53, where a double has no fractional part,
   it is the exact integer part. `q = a / b; int(q)` is therefore always exact, and `a - int(q) * b`
@@ -36,6 +37,8 @@ released version automatically via .github/scripts/stamp-behavior-changes.sh.
       such as `h = h * 31 + c` needs a modulo (`% 2^32`), which now gives the exact result. Past
       1,048,576 bits (315,652 digits), a result is a double again, that is `inf`.
     - `2^1024` is an integer of 309 digits, which used to be `inf`.
+    - A loop that stops when a number no longer grows, such as `while (x * 2 > x) x *= 2`, now runs
+      a million times, up to this limit, instead of a thousand. It takes seconds.
     - `%x`, `%X`, `%o` and `%u` print all the digits of a positive integer beyond 64 bits. They
       used to fall back to `%g`, as gawk does, and still do for a negative one.
     - `eval()` returns a `java.math.BigInteger` when the result does not fit in a `Long`. It used
@@ -47,9 +50,29 @@ released version automatically via .github/scripts/stamp-behavior-changes.sh.
   everything computed from it: with `price` set to `new BigDecimal("0.10")`, `print price * 3` prints
   `0.3`, `price * 3 == 0.3` is true, and `eval("price * 3")` returns the `BigDecimal` `0.30`. The
   results keep 34 significant digits, or as many as the longest operand. `print` writes them all,
-  unless the script changes `OFMT` from its default, `%.6g`. Decimal numbers in the
-  program text and in the input are doubles, as before
+  unless the script changes `OFMT` from its default, `%.6g`
   ([#658](https://github.com/jawkio/jawk/issues/658)).
+- Decimal numbers are now exact, in the program text, in the input and in what is computed from
+  them, as long as their digits fit in 64 bits: `0.1 + 0.2 == 0.3` is true, and `5.5 % 0.1` is `0`.
+  They used to be doubles, the closest binary numbers, as in POSIX and gawk. `+`, `-`, `*`, `%`,
+  `^` with an integer, comparisons and `int()` are exact, and so is a quotient of 15 digits at most
+  (`1 / 10 + 2 / 10 == 3 / 10`). Any other result is a double, as before: `1 / 3`, `sqrt(2)`.
+  Consequences to know:
+    - `printf "%.17f", 0.1` prints `0.10000000000000000`, instead of `0.10000000000000001`.
+    - `printf` rounds the number that is written, and a half to the even digit: `printf "%.1f"`
+      prints `0.15` as `0.2` and `0.45` as `0.4`, instead of `0.1` and `0.5`.
+    - Many large results are exact integers, and print as such: `100000000.5 * 2` is one.
+    - A double that `--persist` saves, such as `sqrt(0.01)`, is restored as the decimal number that
+      it prints as, when this one has 15 digits at most.
+    - A negative number times `0` is `0` for decimal numbers too, no longer `-0`.
+    - Java code still receives a `Double` from `eval()`, `getVariable()`, sinks and extension
+      functions, and a `Double` that it gives counts as the decimal number that it prints as. The
+      runtime values are of the new type `io.jawk.jrt.AwkDecimal`, a `Number`: the elements of an
+      AWK array, what the methods of `JRT` return (`jrtGetInputField()`), and in
+      `snapshotPersistentMemory()`, a number with more digits than a `Double` holds.
+    - Precompiled scripts must be compiled again.
+
+  See [#745](https://github.com/jawkio/jawk/issues/745).
 - A global that a run only reads, and never assigns, is no longer part of the persistent memory
   (`--persist`, `AVM.snapshotPersistentMemory()`): the next run starts it unassigned, so it can
   become an array there. It used to be saved as an unassigned scalar, and the next run failed
